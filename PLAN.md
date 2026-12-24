@@ -12,7 +12,7 @@
 
 | # | 阶段 | 产出 | 设计文档 |
 |---|---|---|---|
-| 2 | 框架核心 | 模型调用、工具、skill 加载、ReAct、规划、skill 解析、调度器、结果表、事件流与日志 | `docs/design/backend/agent-framework.md` |
+| 2 | 框架核心 | 模型调用、工具、skill 加载、ReAct、规划、skill 解析、调度器、结果表、事件流与日志(已完成) | `docs/design/backend/agent-framework.md` |
 | 3 | 简历生成迁移 | `/api/resume/generate` 走新框架;生成页改造;设置页面;停用模板分析;删除旧的生成实现 | 同上(第 5.5、9、10 节) |
 | 4 | 经历提炼迁移 | 每轮对话是一次单任务运行 | 待写 |
 | 5 | 工具暴露为 MCP server | 同一批工具可被外部 MCP 客户端调用 | 待写 |

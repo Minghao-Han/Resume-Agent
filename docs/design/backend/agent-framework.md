@@ -748,17 +748,26 @@ classDiagram
 ## 12. 文件布局
 
 ```
-src/lib/framework/        框架,不含简历知识
-  llm.ts                  OpenAI 客户端、档次到模型名
+vitest.config.mts         vitest 配置
+src/lib/framework/        框架,不含简历知识;测试文件 <name>.test.ts 与被测文件同目录
+  types.ts                跨文件共用的类型
+  config.ts               从键值表解析模型配置和开关
+  jsonSchema.ts           zod 与 JSON Schema 互转
   tool.ts                 Tool 类型、注册表
-  skill.ts                读取并校验 skills/
+  skill.ts                skill 的类型、读取、合并、校验、system prompt 拼装
+  events.ts               事件类型、EventBus(有界队列、订阅者隔离)
+  subscribers.ts          控制台和 JSONL 文件两个事件订阅者
+  hooks.ts                工具钩子链与两个内置钩子(白名单、截断)
+  llm.ts                  LlmClient 接口与 OpenAI 实现,档次到模型名
   react.ts                单个任务的 ReAct 循环
-  planner.ts              规划、plan 校验
-  resolver.ts             任务 0
-  planCache.ts            缓存
+  plan.ts                 plan 的 schema 与校验(含环检测)
   scheduler.ts            入度调度、结果表
-  events.ts               事件、SSE、日志
-  run.ts                  把以上串起来
+  structuredCall.ts       强制工具提交、校验、把问题回馈给模型并重试的循环(规划与任务 0 共用)
+  planner.ts              规划
+  resolver.ts             任务 0:解析 skill
+  planCache.ts            plan 缓存
+  run.ts                  AgentRuntime 门面,把以上串起来
+  index.ts                对外导出(structuredCall.ts 为内部文件,不导出)
 src/lib/agent/tools/      简历相关的工具
 skills/                   内置的 planning、plan、step、knowledge
 <数据目录>/skills/         用户修改的和 generated/
@@ -822,6 +831,16 @@ skills/                   内置的 planning、plan、step、knowledge
 - 不保留新旧并存,迁移即删除旧实现;不做对比评测,最后跑核心路径的端到端测试:用户指定。
 - 事件用进程内的有界队列分发,发布不阻塞;控制类逻辑走单独的同步钩子:参考《AI Agent 架构》第 6 章的思路,用户指定不用 Redis。
 - 单元测试每个单元 2 到 3 个基本用例,互相隔离,一个测试只验证一点,外部依赖全部 mock:用户指定。
+- 用 `vitest.config.mts` 而不是 `.ts`:避免 ESM/CJS 配置加载警告;vitest 固定在 ^4.1.12,因为 5.x 需要 @types/node >= 22。
+- eslint 忽略列表加入 `bin/**`:CLI 启动脚本里有既有的 lint 错误,不在本模块范围内。
+- 重试循环抽成共用的 `structuredCall.ts`,不放在 planner 里:规划和任务 0 需要完全相同的循环。
+- 生成的 skill 不能覆盖任何种类的人写 skill,且名字必须匹配 `/^[a-z0-9][a-z0-9_-]*$/i`:名字会成为目录名。
+- `RUN_STARTED` 在加载和检查 skill 之前发布:早期失败也被 `RUN_STARTED`/`RUN_COMPLETED` 包住。
+- `PLAN_READY` 在规划完成后立即发布,早于 skill 解析:前端可以尽早显示流程。
+- 成功的 `submit_result` 不发布工具事件,由任务完成事件携带结果:避免重复;被拒的提交仍发布事件。
+- 以失败告终的规划或解析尝试所花的 token 不计入运行用量:错误对象不携带用量。
+- 调度器的环错误列出 Kahn 算法剩下的所有任务,包括环下游的任务:算法无法区分环上和环下游的任务。
+- 超时时不取消进行中的模型调用,其迟到的结果被丢弃,该任务不再发布事件或执行工具:接口不支持取消。
 
 ## Open questions
 

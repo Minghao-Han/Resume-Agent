@@ -38,7 +38,7 @@
 ## File Structure
 
 ```
-vitest.config.ts                      vitest 配置
+vitest.config.mts                      vitest 配置
 src/lib/framework/
   types.ts          跨文件共用的类型
   config.ts         从键值表解析模型配置和开关
@@ -64,7 +64,7 @@ src/lib/framework/
 ### Task 1: 测试工具与 check 脚本
 
 **Files:**
-- Create: `vitest.config.ts`, `src/lib/framework/smoke.test.ts`
+- Create: `vitest.config.mts`, `src/lib/framework/smoke.test.ts`
 - Modify: `package.json`(scripts、依赖)
 
 **Interfaces:**
@@ -79,7 +79,7 @@ Run: `git checkout -b agent-framework`
 Run: `npm install openai && npm install -D vitest`
 Expected: `package.json` 的 `dependencies` 多出 `openai`,`devDependencies` 多出 `vitest`,没有其他新增。
 
-- [ ] **Step 3: 写 `vitest.config.ts`**
+- [ ] **Step 3: 写 `vitest.config.mts`**
 
 `environment: "node"`;`include: ["src/**/*.test.ts"]`;`resolve.alias` 把 `@` 指到 `./src`(用 `node:path` 手写,不装插件)。
 
@@ -111,7 +111,7 @@ Expected: 类型检查、lint、测试全部通过,测试报告 1 passed。
 - [ ] **Step 7: Commit**
 
 ```bash
-git add package.json package-lock.json vitest.config.ts src/lib/framework/smoke.test.ts
+git add package.json package-lock.json vitest.config.mts src/lib/framework/smoke.test.ts
 git commit -m "chore: add vitest, openai and npm run check"
 ```
 
