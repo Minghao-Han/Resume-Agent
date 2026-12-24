@@ -1,0 +1,222 @@
+import { describe, it, expect, vi } from "vitest";
+import { z } from "zod";
+import { EventBus, type AgentEventType } from "./events";
+import type { ToolHook } from "./hooks";
+import type { LlmClient, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
+import { runTask, type TaskEnv, type TaskRequest } from "./react";
+import type { StepSkill } from "./skill";
+import { defineTool, ToolRegistry } from "./tool";
+
+type ScriptedLlm = LlmClient & { requests: LlmRequest[] };
+
+function scriptedLlm(responses: LlmResponse[]): ScriptedLlm {
+  const requests: LlmRequest[] = [];
+  let next = 0;
+  return {
+    requests,
+    async complete(request) {
+      // Snapshot: the runner keeps appending to the same message array.
+      requests.push({ ...request, messages: [...request.messages] });
+      const response = responses[next++];
+      if (!response) throw new Error("scripted LLM ran out of responses");
+      return response;
+    },
+  };
+}
+
+function toolCall(name: string, args: unknown, id = "c1"): LlmToolCall {
+  return { id, name, args };
+}
+
+function res({ text = "", toolCalls = [] }: { text?: string; toolCalls?: LlmToolCall[] }): LlmResponse {
+  return { text, toolCalls, inputTokens: 10, outputTokens: 5 };
+}
+
+type EnvOptions = {
+  extraTool?: { name: string; execute: (...args: unknown[]) => unknown };
+  extraHooks?: ToolHook[];
+  timeoutMs?: number;
+};
+
+function makeEnv(llm: LlmClient, opts: EnvOptions = {}): { env: TaskEnv; events: AgentEventType[] } {
+  const tools = new ToolRegistry();
+  tools.register(
+    defineTool({
+      name: "echo",
+      description: "Echo the text back.",
+      inputSchema: z.object({ text: z.string() }),
+      access: "read",
+      execute: async ({ text }) => ({ echoed: text }),
+    }),
+  );
+  if (opts.extraTool) {
+    const { name, execute } = opts.extraTool;
+    tools.register(
+      defineTool({ name, description: name, inputSchema: z.unknown(), access: "write", execute: async (a) => execute(a) }),
+    );
+  }
+  const bus = new EventBus({ capacity: 1000 });
+  const events: AgentEventType[] = [];
+  bus.subscribe({ name: "collector", handle: (event) => void events.push(event.type) });
+  return { env: { llm, tools, bus, extraHooks: opts.extraHooks, timeoutMs: opts.timeoutMs }, events };
+}
+
+function makeRequest(overrides: Partial<TaskRequest> = {}): TaskRequest {
+  const skill: StepSkill = {
+    kind: "step",
+    name: "lookup",
+    description: "Look something up.",
+    tools: ["echo"],
+    modelTier: "standard",
+    maxSteps: 3,
+    output: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
+    references: [],
+    generated: false,
+    prompt: "",
+  };
+  return {
+    runId: "run-1",
+    taskIndex: 1,
+    title: "Look it up",
+    skill,
+    systemPrompt: "You are a test agent.",
+    instruction: "Find the answer.",
+    input: { q: "x" },
+    deps: [],
+    ...overrides,
+  };
+}
+
+describe("runTask", () => {
+  it("runs a tool, then succeeds when a valid result is submitted", async () => {
+    const llm = scriptedLlm([
+      res({ text: "look it up", toolCalls: [toolCall("echo", { text: "a" })] }),
+      res({ toolCalls: [toolCall("submit_result", { answer: "a" })] }),
+    ]);
+    const { env, events } = makeEnv(llm);
+    const result = await runTask(makeRequest(), env);
+    await env.bus.flush();
+    expect(result).toMatchObject({ status: "succeeded", output: { answer: "a" }, steps: 2 });
+    expect(events).toEqual(["TASK_STARTED", "AGENT_THINKING", "TOOL_INVOKED", "TOOL_OBSERVATION", "TASK_COMPLETED"]);
+  });
+
+  it("refuses a tool outside the skill whitelist and lets the task continue", async () => {
+    const forbidden = vi.fn();
+    const llm = scriptedLlm([
+      res({ toolCalls: [toolCall("write_db", {})] }),
+      res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] }),
+    ]);
+    const { env } = makeEnv(llm, { extraTool: { name: "write_db", execute: forbidden } });
+    const result = await runTask(makeRequest(), env);
+    expect(forbidden).not.toHaveBeenCalled();
+    expect(result.status).toBe("succeeded");
+    expect(llm.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("write_db") });
+  });
+
+  it("gives one forced submit_result turn when steps run out", async () => {
+    const llm = scriptedLlm([
+      res({ toolCalls: [toolCall("echo", { text: "1" })] }),
+      res({ toolCalls: [toolCall("echo", { text: "2" })] }),
+      res({ toolCalls: [toolCall("echo", { text: "3" })] }),
+      res({ toolCalls: [toolCall("submit_result", { answer: "best so far" })] }),
+    ]);
+    const { env } = makeEnv(llm);
+    const result = await runTask(makeRequest(), env);
+    expect(result).toMatchObject({ status: "succeeded", output: { answer: "best so far" } });
+    expect(llm.requests[3]).toMatchObject({ forceTool: "submit_result" });
+    expect(llm.requests[3].tools.map((t) => t.name)).toEqual(["submit_result"]);
+  });
+
+  it("fails when the forced submission is still invalid", async () => {
+    const bad = res({ toolCalls: [toolCall("submit_result", { answer: 42 })] });
+    const { env } = makeEnv(scriptedLlm([bad, bad, bad, bad]));
+    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: expect.stringContaining("步数用尽") });
+  });
+
+  // Review Focus 1
+  it("returns malformed tool arguments to the model as an error observation", async () => {
+    const llm = scriptedLlm([
+      res({ toolCalls: [{ id: "c1", name: "echo", args: undefined, argsError: "Unexpected token" }] }),
+      res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] }),
+    ]);
+    const { env } = makeEnv(llm);
+    expect((await runTask(makeRequest(), env)).status).toBe("succeeded");
+    expect(llm.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Unexpected token") });
+  });
+
+  // Review Focus 2
+  it("fails the task without rejecting when the model call throws", async () => {
+    const llm = { complete: vi.fn().mockRejectedValue(new Error("401 invalid key")) };
+    const { env } = makeEnv(llm);
+    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: expect.stringContaining("401 invalid key") });
+  });
+
+  // Review Focus 3
+  it("fails the task when the model call never returns", async () => {
+    const llm = { complete: () => new Promise<never>(() => {}) };
+    const { env } = makeEnv(llm, { timeoutMs: 20 });
+    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: "任务超时。" });
+  });
+
+  // Controller ruling (c)
+  it("publishes nothing and runs no tools once the task has timed out", async () => {
+    let release: (response: LlmResponse) => void = () => {};
+    const llm = { complete: vi.fn(() => new Promise<LlmResponse>((resolve) => (release = resolve))) };
+    const { env, events } = makeEnv(llm, { timeoutMs: 20 });
+    await runTask(makeRequest(), env);
+    release(res({ text: "late", toolCalls: [toolCall("echo", { text: "late" })] }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await env.bus.flush();
+    expect(events).toEqual(["TASK_STARTED", "TASK_COMPLETED"]);
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+  });
+
+  // Controller ruling (b)
+  it("publishes TASK_COMPLETED exactly once when the task fails", async () => {
+    const llm = { complete: vi.fn().mockRejectedValue(new Error("boom")) };
+    const { env, events } = makeEnv(llm);
+    await runTask(makeRequest(), env);
+    await env.bus.flush();
+    expect(events).toEqual(["TASK_STARTED", "TASK_COMPLETED"]);
+  });
+
+  // Controller ruling (a)
+  it("turns a throwing hook into an error observation and continues", async () => {
+    const throwing: ToolHook = {
+      name: "throwing",
+      after() {
+        throw new Error("hook exploded");
+      },
+    };
+    const llm = scriptedLlm([
+      res({ toolCalls: [toolCall("echo", { text: "a" })] }),
+      res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] }),
+    ]);
+    const { env } = makeEnv(llm, { extraHooks: [throwing] });
+    expect((await runTask(makeRequest(), env)).status).toBe("succeeded");
+    expect(llm.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("hook exploded") });
+  });
+
+  // Controller ruling (a)
+  it("fails without rejecting when the skill output schema is invalid", async () => {
+    const { env } = makeEnv(scriptedLlm([]));
+    const request = makeRequest();
+    const result = await runTask({ ...request, skill: { ...request.skill, output: { type: "nonsense" } } }, env);
+    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("nonsense") });
+  });
+
+  // Controller ruling (d)
+  it("answers every tool call in an assistant message with one tool message", async () => {
+    const llm = scriptedLlm([
+      res({ toolCalls: [toolCall("echo", { text: "a" }, "c1"), toolCall("write_db", {}, "c2")] }),
+      res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] }),
+    ]);
+    const { env } = makeEnv(llm);
+    await runTask(makeRequest(), env);
+    expect(llm.requests[1].messages.slice(-3)).toMatchObject([
+      { role: "assistant", toolCalls: [{ id: "c1" }, { id: "c2" }] },
+      { role: "tool", toolCallId: "c1" },
+      { role: "tool", toolCallId: "c2" },
+    ]);
+  });
+});
