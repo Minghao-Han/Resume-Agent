@@ -106,6 +106,28 @@ describe("validateResolution", () => {
     expect(problems).toEqual([expect.stringContaining("../evil"), expect.stringContaining("tone")]);
   });
 
+  it("rejects a generated name that differs from an existing skill only in case", () => {
+    const generated = [step("Research", { generated: true })];
+    const problems = validateResolution(
+      { bindings: { 1: "Research", 2: "write" }, generated },
+      { ...input, skills: skillSet([step("research"), step("write")]) },
+    );
+    expect(problems).toContainEqual(expect.stringContaining("重名"));
+  });
+
+  it("rejects a generated name longer than 64 characters", () => {
+    const name = "a".repeat(65);
+    const generated = [step(name, { generated: true })];
+    expect(validateResolution({ bindings: { 1: name, 2: "write" }, generated }, input))
+      .toEqual([expect.stringContaining("名称不合法")]);
+  });
+
+  it("rejects a generated skill whose output schema is not an object schema", () => {
+    const generated = [step("research", { output: { type: "string" }, generated: true })];
+    expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))
+      .toEqual([expect.stringContaining("object")]);
+  });
+
   it("rejects a generated skill over the step limit", () => {
     const generated = [step("research", { maxSteps: GENERATED_MAX_STEPS + 1, generated: true })];
     expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))

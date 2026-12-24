@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validatorFromJsonSchema } from "./jsonSchema";
 import type { JsonSchema, ModelTier } from "./types";
 
 export type StepSkill = {
@@ -35,7 +36,7 @@ const skillConfigSchema = z.discriminatedUnion("kind", [
 ]);
 
 export interface SkillFs {
-  readdir(dir: string): Promise<string[]>; // [] when dir is missing
+  readdir(dir: string): Promise<string[]>; // [] when the path is missing or is not a directory
   readFile(path: string): Promise<string>;
   writeFile(path: string, content: string): Promise<void>;
   mkdir(dir: string): Promise<void>; // recursive
@@ -51,7 +52,11 @@ export class SkillLoadError extends Error {
 const GENERATED_DIR = "generated";
 const CONFIG_FILE = "skill.json";
 const PROMPT_FILE = "SKILL.md";
-const GENERATED_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
+/**
+ * Generated names become directory names: lower-case only (so case-insensitive file systems cannot
+ * merge two names) and at most 64 characters.
+ */
+export const GENERATED_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export class SkillStore {
   constructor(private readonly roots: string[], private readonly fs: SkillFs) {}
@@ -87,8 +92,9 @@ export class SkillStore {
     const dir = `${root}/${GENERATED_DIR}/${skill.name}`;
     const { prompt, ...config } = { ...skill, generated: true };
     await this.fs.mkdir(dir);
-    await this.fs.writeFile(`${dir}/${CONFIG_FILE}`, JSON.stringify(config, null, 2));
+    // skill.json last: the loader ignores a directory without it, so a failure in between is harmless.
     await this.fs.writeFile(`${dir}/${PROMPT_FILE}`, prompt);
+    await this.fs.writeFile(`${dir}/${CONFIG_FILE}`, JSON.stringify(config, null, 2));
   }
 
   private async loadDir(dir: string, set: SkillSet, humanNames: Set<string> | null): Promise<void> {
@@ -152,6 +158,17 @@ export function buildSystemPrompt(step: StepSkill, set: SkillSet): string {
   return parts.join("\n\n");
 }
 
+/** The output schema becomes submit_result's function parameters, which must be an object schema. */
+export function findOutputSchemaProblem(output: JsonSchema): string | null {
+  if (output.type !== "object") return "必须是 type 为 object 的 JSON Schema";
+  try {
+    validatorFromJsonSchema(output);
+    return null;
+  } catch (e) {
+    return `无效:${errorMessage(e)}`;
+  }
+}
+
 export function findSkillProblems(set: SkillSet, toolNames: string[]): string[] {
   const problems: string[] = [];
   for (const step of set.steps.values()) {
@@ -161,6 +178,8 @@ export function findSkillProblems(set: SkillSet, toolNames: string[]): string[] 
     for (const ref of step.references) {
       if (!set.knowledge.has(ref)) problems.push(`skill「${step.name}」引用了不存在的知识 skill「${ref}」`);
     }
+    const outputProblem = findOutputSchemaProblem(step.output);
+    if (outputProblem) problems.push(`skill「${step.name}」的结果格式${outputProblem}`);
   }
   for (const plan of set.plans.values()) {
     if (!set.steps.has(plan.outputSkill)) {

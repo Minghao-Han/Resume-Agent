@@ -132,6 +132,32 @@ describe("SkillStore", () => {
     expect(fs.files).toEqual({});
   });
 
+  it("rejects an upper-case generated skill name", async () => {
+    const store = new SkillStore(["/user"], memoryFs({}));
+    await expect(store.saveGenerated({ ...generatedSkill, name: "Research" })).rejects.toThrow(SkillLoadError);
+  });
+
+  it("leaves later loads working when saving fails after the first file is written", async () => {
+    const fs = memoryFs({});
+    let writes = 0;
+    const failing: SkillFs = {
+      ...fs,
+      writeFile: async (path, content) => {
+        if (++writes === 2) throw new Error("ENOSPC");
+        await fs.writeFile(path, content);
+      },
+    };
+    const store = new SkillStore(["/user"], failing);
+    await expect(store.saveGenerated({ ...generatedSkill, name: "research" })).rejects.toThrow("ENOSPC");
+    expect((await store.load()).steps.size).toBe(0);
+  });
+
+  it("ignores a stray file in a skills root", async () => {
+    const fs = memoryFs({ ...basicFiles(), "/builtin/README.md": "notes" });
+    const set = await new SkillStore(["/builtin"], fs).load();
+    expect(set.steps.size).toBe(1);
+  });
+
   it("round-trips a generated skill with generated=true", async () => {
     const fs = memoryFs({});
     const store = new SkillStore(["/user"], fs);
@@ -173,6 +199,26 @@ describe("findSkillProblems", () => {
     });
     const set = await new SkillStore(["/builtin"], fs).load();
     expect(findSkillProblems(set, [])).toEqual([expect.stringContaining("missing")]);
+  });
+
+  it("reports a step skill whose output schema is not an object schema", async () => {
+    const fs = memoryFs({
+      "/builtin/s/skill.json": JSON.stringify({ kind: "step", name: "s", description: "d", output: { type: "string" } }),
+      "/builtin/s/SKILL.md": "x",
+    });
+    const set = await new SkillStore(["/builtin"], fs).load();
+    expect(findSkillProblems(set, [])).toEqual([expect.stringContaining("skill「s」")]);
+  });
+
+  it("reports a step skill whose output schema cannot be turned into a validator", async () => {
+    const fs = memoryFs({
+      "/builtin/s/skill.json": JSON.stringify({
+        kind: "step", name: "s", description: "d", output: { type: "object", properties: { a: { type: "nonsense" } } },
+      }),
+      "/builtin/s/SKILL.md": "x",
+    });
+    const set = await new SkillStore(["/builtin"], fs).load();
+    expect(findSkillProblems(set, [])).toEqual([expect.stringContaining("skill「s」")]);
   });
 
   it("reports nothing for a consistent set", async () => {
