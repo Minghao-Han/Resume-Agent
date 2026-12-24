@@ -1,6 +1,9 @@
 import type { LlmClient, LlmMessage } from "./llm";
 import type { LlmToolSpec, ModelTier, Usage } from "./types";
 
+/** Default number of attempts for planning and skill resolution. */
+export const DEFAULT_MAX_ATTEMPTS = 3;
+
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; problems: string[] };
 
 export type StructuredCallInput<T> = {

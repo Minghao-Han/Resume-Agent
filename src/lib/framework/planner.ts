@@ -1,11 +1,11 @@
 import type { LlmClient } from "./llm";
 import { toJsonSchema } from "./jsonSchema";
 import { planSchema, validatePlan } from "./plan";
-import { callStructuredTool, type ParseResult } from "./structuredCall";
+import { callStructuredTool, DEFAULT_MAX_ATTEMPTS, type ParseResult } from "./structuredCall";
 import type { Plan, Usage } from "./types";
 
 export const SUBMIT_PLAN = "submit_plan";
-export const DEFAULT_MAX_ATTEMPTS = 3;
+export { DEFAULT_MAX_ATTEMPTS };
 
 export class PlanningError extends Error {
   constructor(public readonly problems: string[]) {

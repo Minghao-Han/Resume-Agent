@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { LlmClient } from "./llm";
-import { DEFAULT_MAX_ATTEMPTS } from "./planner";
 import { findOutputSchemaProblem, GENERATED_NAME_PATTERN, stepSkillConfigSchema, type SkillSet, type StepSkill } from "./skill";
-import { callStructuredTool, type ParseResult } from "./structuredCall";
+import { callStructuredTool, DEFAULT_MAX_ATTEMPTS, type ParseResult } from "./structuredCall";
 import type { Tool } from "./tool";
 import type { Plan, Usage } from "./types";
 
