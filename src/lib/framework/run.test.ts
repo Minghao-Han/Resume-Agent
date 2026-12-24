@@ -1,0 +1,200 @@
+import { describe, it, expect, vi } from "vitest";
+import { z } from "zod";
+import type { AgentFlags } from "./config";
+import { EventBus, type AgentEventType } from "./events";
+import type { LlmClient, LlmRequest, LlmResponse } from "./llm";
+import { PlanCache, type CacheFs } from "./planCache";
+import { AgentRuntime } from "./run";
+import { SkillStore, type SkillFs } from "./skill";
+import { defineTool, ToolRegistry } from "./tool";
+import type { PlanTask } from "./types";
+
+type ScriptedLlm = LlmClient & { requests: LlmRequest[] };
+
+function scriptedLlm(responses: LlmResponse[]): ScriptedLlm {
+  const requests: LlmRequest[] = [];
+  let next = 0;
+  return {
+    requests,
+    async complete(request) {
+      requests.push({ ...request, messages: [...request.messages] });
+      const response = responses[next++];
+      if (!response) throw new Error("scripted LLM ran out of responses");
+      return response;
+    },
+  };
+}
+
+function call(name: string, args: unknown): LlmResponse {
+  return { text: "", toolCalls: [{ id: `${name}-1`, name, args }], inputTokens: 10, outputTokens: 5 };
+}
+
+const planCall = (tasks: PlanTask[]) => call("submit_plan", { tasks });
+
+function resolutionCall(resolution: { bindings: Record<number, string>; generated: unknown[] }): LlmResponse {
+  const bindings = Object.entries(resolution.bindings).map(([index, skill]) => ({ index: Number(index), skill }));
+  return call("submit_resolution", { bindings, generated: resolution.generated });
+}
+
+const submit = (output: unknown) => call("submit_result", output);
+
+function fullRunScript(finalDoc: string): LlmResponse[] {
+  return [
+    planCall([
+      { index: 1, title: "read", instruction: "r", dependsOn: [] },
+      { index: 2, title: "write", instruction: "w", dependsOn: [1] },
+    ]),
+    resolutionCall({ bindings: { 1: "read", 2: "write" }, generated: [] }),
+    submit({ text: "jd" }),
+    submit({ doc: finalDoc }),
+  ];
+}
+
+function memorySkillFs(files: Record<string, string>): SkillFs & { files: Record<string, string> } {
+  return {
+    files,
+    async readdir(dir) {
+      const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+      const names = new Set<string>();
+      for (const p of Object.keys(files)) {
+        if (p.startsWith(prefix)) names.add(p.slice(prefix.length).split("/")[0]);
+      }
+      return [...names];
+    },
+    async readFile(path) {
+      if (!(path in files)) throw new Error(`ENOENT: ${path}`);
+      return files[path];
+    },
+    async writeFile(path, content) {
+      files[path] = content;
+    },
+    async mkdir() {},
+  };
+}
+
+function memoryCacheFs(): CacheFs & { files: Record<string, string> } {
+  const files: Record<string, string> = {};
+  return {
+    files,
+    readFile: async (p) => (p in files ? files[p] : null),
+    writeFile: async (p, content) => {
+      files[p] = content;
+    },
+  };
+}
+
+type StepOverrides = Record<string, Record<string, unknown>>;
+
+function skillFiles(stepOverrides: StepOverrides = {}): Record<string, string> {
+  const step = (name: string, output: Record<string, unknown>) =>
+    JSON.stringify({
+      kind: "step", name, description: `${name} desc`, tools: ["echo"], maxSteps: 3, output,
+      ...stepOverrides[name],
+    });
+  const objectWith = (key: string) => ({ type: "object", properties: { [key]: { type: "string" } }, required: [key] });
+  return {
+    "/skills/planning/skill.json": JSON.stringify({ kind: "planning", name: "planning" }),
+    "/skills/planning/SKILL.md": "How to plan.",
+    "/skills/flow/skill.json": JSON.stringify({ kind: "plan", name: "flow", outputSkill: "write" }),
+    "/skills/flow/SKILL.md": "Read, then write.",
+    "/skills/read/skill.json": step("read", objectWith("text")),
+    "/skills/read/SKILL.md": "Read the input.",
+    "/skills/write/skill.json": step("write", objectWith("doc")),
+    "/skills/write/SKILL.md": "Write the doc.",
+  };
+}
+
+const defaultFlags: AgentFlags = { maxConcurrency: 3, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 };
+
+function makeRuntime(opts: {
+  llm: LlmClient;
+  flags?: Partial<AgentFlags>;
+  cacheFs?: CacheFs & { files: Record<string, string> };
+  stepOverrides?: StepOverrides;
+}) {
+  const skillFs = memorySkillFs(skillFiles(opts.stepOverrides));
+  const cacheFs = opts.cacheFs ?? memoryCacheFs();
+  const tools = new ToolRegistry();
+  tools.register(
+    defineTool({
+      name: "echo",
+      description: "Echo the text back.",
+      inputSchema: z.object({ text: z.string() }),
+      access: "read",
+      execute: async ({ text }) => ({ echoed: text }),
+    }),
+  );
+  const bus = new EventBus({ capacity: 1000, now: () => new Date(0) });
+  const events: AgentEventType[] = [];
+  bus.subscribe({ name: "collector", handle: (event) => void events.push(event.type) });
+  const logs: string[] = [];
+  let clock = 0;
+  const runtime = new AgentRuntime({
+    llm: opts.llm,
+    tools,
+    skillStore: new SkillStore(["/skills"], skillFs),
+    planCache: new PlanCache("/cache", cacheFs),
+    bus,
+    flags: { ...defaultFlags, ...opts.flags },
+    newRunId: () => "run-1",
+    now: () => (clock += 1),
+    log: (line) => void logs.push(line),
+  });
+  return { runtime, events, logs, cacheFs, skillFs };
+}
+
+describe("AgentRuntime.runPlan", () => {
+  it("plans, resolves, runs the tasks and returns the output task's result", async () => {
+    const { runtime, events } = makeRuntime({ llm: scriptedLlm(fullRunScript("final")) });
+    const result = await runtime.runPlan("flow", { jd: "x" });
+    expect(result).toMatchObject({ status: "succeeded", output: { doc: "final" } });
+    expect([...result.resultMap.keys()]).toEqual([0, 1, 2]);
+    expect(events[0]).toBe("RUN_STARTED");
+    expect(events.at(-1)).toBe("RUN_COMPLETED");
+  });
+
+  it("skips planning and resolution when the plan cache hits", async () => {
+    const first = makeRuntime({ llm: scriptedLlm(fullRunScript("final")) });
+    await first.runtime.runPlan("flow", {});
+    const llm = scriptedLlm([submit({ text: "jd" }), submit({ doc: "again" })]);
+    const second = makeRuntime({ llm, cacheFs: first.cacheFs });
+    const result = await second.runtime.runPlan("flow", {});
+    expect(llm.requests).toHaveLength(2);
+    expect(result.resultMap.get(0)?.output).toMatchObject({ fromCache: true });
+  });
+
+  // Review Focus 2
+  it("returns a failed run instead of rejecting when planning cannot reach the model", async () => {
+    const { runtime } = makeRuntime({ llm: { complete: vi.fn().mockRejectedValue(new Error("ECONNREFUSED")) } });
+    const result = await runtime.runPlan("flow", {});
+    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("ECONNREFUSED") });
+  });
+
+  // Review Focus 5
+  it("fails before calling the model when a skill references an unknown tool", async () => {
+    const llm = { complete: vi.fn() };
+    const { runtime } = makeRuntime({ llm, stepOverrides: { read: { tools: ["no_such_tool"] } } });
+    const result = await runtime.runPlan("flow", {});
+    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("no_such_tool") });
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentRuntime.runSingleTask", () => {
+  it("runs a single task with only the most recent history", async () => {
+    const llm = scriptedLlm([submit({ doc: "edited" })]);
+    const { runtime } = makeRuntime({ llm });
+    const history = Array.from({ length: 30 }, (_, i) => ({ role: "user" as const, content: `m${i}` }));
+    const result = await runtime.runSingleTask("write", { message: "shorter" }, history);
+    expect(result).toMatchObject({ status: "succeeded", output: { doc: "edited" } });
+    const sent = JSON.stringify(llm.requests[0].messages);
+    expect(sent).toContain("m29");
+    expect(sent).not.toContain('m9"');
+  });
+
+  it("logs the whole result map when the flag is on", async () => {
+    const { runtime, logs } = makeRuntime({ llm: scriptedLlm([submit({ doc: "d" })]), flags: { logResultMap: true } });
+    await runtime.runSingleTask("write", {});
+    expect(logs.join("\n")).toContain("RESULT MAP");
+  });
+});
