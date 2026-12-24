@@ -1,0 +1,153 @@
+import { z } from "zod";
+import { validatorFromJsonSchema } from "./jsonSchema";
+import type { LlmClient } from "./llm";
+import { DEFAULT_MAX_ATTEMPTS } from "./planner";
+import { stepSkillConfigSchema, type SkillSet, type StepSkill } from "./skill";
+import { callStructuredTool, type ParseResult } from "./structuredCall";
+import type { Tool } from "./tool";
+import type { Plan, Usage } from "./types";
+
+export const SUBMIT_RESOLUTION = "submit_resolution";
+export const GENERATED_MAX_STEPS = 8;
+
+export type Resolution = { bindings: Record<number, string>; generated: StepSkill[] };
+export type ResolveInput = { plan: Plan; skills: SkillSet; tools: Tool[]; outputSkill: string };
+
+export class ResolutionError extends Error {
+  constructor(public readonly problems: string[]) {
+    super(`解析 skill 失败:${problems.join(";")}`);
+    this.name = "ResolutionError";
+  }
+}
+
+// Same rule SkillStore.saveGenerated enforces: generated names become directory names.
+const SAFE_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
+
+// `kind` and `generated` are not the model's to choose; resolveSkills sets them.
+const submissionSchema = z.object({
+  bindings: z.array(z.object({ index: z.number().int(), skill: z.string().min(1) })),
+  generated: z.array(
+    stepSkillConfigSchema.omit({ kind: true, generated: true }).extend({ prompt: z.string().min(1) }),
+  ),
+});
+
+/** Returns every problem found; empty when the resolution may be used. Trusts nothing in it. */
+export function validateResolution(resolution: Resolution, input: ResolveInput): string[] {
+  const { plan, skills, tools, outputSkill } = input;
+  const problems: string[] = [];
+  const generatedNames = new Set(resolution.generated.map((s) => s.name));
+  const taskIndexes = new Set(plan.tasks.map((t) => t.index));
+  const bindings = Object.entries(resolution.bindings).map(([index, skill]) => ({ index: Number(index), skill }));
+
+  for (const task of plan.tasks) {
+    if (resolution.bindings[task.index] === undefined) problems.push(`任务 ${task.index} 没有绑定 skill`);
+  }
+  for (const { index, skill } of bindings) {
+    if (!taskIndexes.has(index)) problems.push(`绑定了不存在的任务 ${index}`);
+    if (!skills.steps.has(skill) && !generatedNames.has(skill)) {
+      problems.push(`任务 ${index} 绑定的 skill「${skill}」不存在`);
+    }
+  }
+  const outputCount = bindings.filter((b) => b.skill === outputSkill).length;
+  if (outputCount !== 1) {
+    problems.push(`必须恰好有一个任务绑定到「${outputSkill}」,当前为 ${outputCount} 个`);
+  }
+
+  const takenNames = new Set<string>([
+    ...skills.plans.keys(), ...skills.steps.keys(), ...skills.knowledge.keys(),
+    ...(skills.planning ? [skills.planning.name] : []), outputSkill,
+  ]);
+  const toolAccess = new Map(tools.map((t) => [t.name, t.access]));
+  const boundNames = new Set(bindings.map((b) => b.skill));
+  const seenGenerated = new Set<string>();
+  for (const skill of resolution.generated) {
+    const label = `生成的 skill「${skill.name}」`;
+    if (!SAFE_NAME_PATTERN.test(skill.name)) problems.push(`${label}名称不合法,只能用字母、数字、下划线和连字符`);
+    if (takenNames.has(skill.name)) problems.push(`${label}与已有 skill 重名`);
+    if (seenGenerated.has(skill.name)) problems.push(`${label}重复生成`);
+    seenGenerated.add(skill.name);
+    if (skill.kind !== "step" || skill.generated !== true) problems.push(`${label}必须是生成的 step skill`);
+    for (const name of skill.tools) {
+      const access = toolAccess.get(name);
+      if (access === undefined) problems.push(`${label}引用了不存在的工具「${name}」`);
+      else if (access !== "read") problems.push(`${label}不能使用非只读工具「${name}」`);
+    }
+    if (!Number.isInteger(skill.maxSteps) || skill.maxSteps < 1 || skill.maxSteps > GENERATED_MAX_STEPS) {
+      problems.push(`${label}的 maxSteps 必须在 1 到 ${GENERATED_MAX_STEPS} 之间,当前为 ${skill.maxSteps}`);
+    }
+    for (const ref of skill.references) {
+      if (!skills.knowledge.has(ref)) problems.push(`${label}引用了不存在的知识 skill「${ref}」`);
+    }
+    try {
+      validatorFromJsonSchema(skill.output);
+    } catch (e) {
+      problems.push(`${label}的结果格式无效:${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (!boundNames.has(skill.name)) problems.push(`${label}没有被任何任务使用`);
+  }
+  return problems;
+}
+
+function parseSubmission(args: unknown, input: ResolveInput): ParseResult<Resolution> {
+  const parsed = submissionSchema.safeParse(args);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      problems: parsed.error.issues.map((issue) => `参数格式不正确:${issue.path.join(".") || "(根)"} ${issue.message}`),
+    };
+  }
+  const problems: string[] = [];
+  const bindings: Record<number, string> = {};
+  for (const { index, skill } of parsed.data.bindings) {
+    if (bindings[index] !== undefined) problems.push(`任务 ${index} 被绑定了多次`);
+    bindings[index] = skill;
+  }
+  const generated: StepSkill[] = parsed.data.generated.map((g) => ({ ...g, kind: "step", generated: true }));
+  const resolution: Resolution = { bindings, generated };
+  problems.push(...validateResolution(resolution, input));
+  return problems.length === 0 ? { ok: true, value: resolution } : { ok: false, problems };
+}
+
+function systemPrompt(outputSkill: string): string {
+  return [
+    "你负责为 plan 里的每个任务指定一个 step skill。",
+    "- 优先绑定已有的 step skill;只有没有合适的 skill 时,才生成新的 step skill(正文和全部配置,含结果格式)。",
+    `- 生成的 skill 只能使用权限为 read 的工具,maxSteps 不超过 ${GENERATED_MAX_STEPS},名字不能与已有 skill 重复,只能用字母、数字、下划线和连字符。`,
+    `- 最终产出必须由「${outputSkill}」完成:恰好一个任务绑定到它。`,
+    `- 完成后调用 ${SUBMIT_RESOLUTION} 提交结果。`,
+  ].join("\n");
+}
+
+function userPrompt(input: ResolveInput): string {
+  const steps = [...input.skills.steps.values()].map((s) => ({ name: s.name, description: s.description }));
+  const tools = input.tools.map((t) => ({ name: t.name, description: t.description, access: t.access }));
+  const knowledge = [...input.skills.knowledge.values()].map((k) => ({ name: k.name, description: k.description }));
+  return [
+    `plan:\n${JSON.stringify(input.plan, null, 2)}`,
+    `已有的 step skill:\n${JSON.stringify(steps, null, 2)}`,
+    `可用的工具:\n${JSON.stringify(tools, null, 2)}`,
+    `knowledge skill:\n${JSON.stringify(knowledge, null, 2)}`,
+  ].join("\n\n");
+}
+
+export async function resolveSkills(
+  input: ResolveInput,
+  env: { llm: LlmClient; maxAttempts?: number },
+): Promise<{ resolution: Resolution; usage: Usage }> {
+  const { value, usage } = await callStructuredTool({
+    llm: env.llm,
+    tier: "standard",
+    system: systemPrompt(input.outputSkill),
+    user: userPrompt(input),
+    tool: {
+      name: SUBMIT_RESOLUTION,
+      description: "提交每个任务绑定的 skill 和新生成的 skill",
+      // Input mode: fields with defaults (e.g. modelTier) stay optional for the model.
+      parameters: z.toJSONSchema(submissionSchema, { io: "input" }) as Record<string, unknown>,
+    },
+    parse: (args) => parseSubmission(args, input),
+    maxAttempts: env.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    toError: (problems) => new ResolutionError(problems),
+  });
+  return { resolution: value, usage };
+}
