@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { AgentFlags } from "./config";
 import type { EventBus } from "./events";
 import type { LlmClient } from "./llm";
-import { computeCacheKey, type PlanCache } from "./planCache";
+import { computeCacheKey, InvalidPlanNameError, type CachedPlan, type PlanCache } from "./planCache";
 import { createPlan, PlanningError } from "./planner";
-import { runTask, type TaskEnv } from "./react";
+import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskEnv } from "./react";
 import { ResolutionError, resolveSkills } from "./resolver";
 import { runSchedule, type ExecuteTask } from "./scheduler";
 import { buildSystemPrompt, findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
@@ -17,6 +17,12 @@ const RESOLVER_TASK_INDEX = 0;
 const RESOLVER_TITLE = "解析 skill";
 const RESOLVER_SKILL = "resolver";
 const SINGLE_TASK_INDEX = 1;
+/** Planning and skill resolution are each bounded like a single task. */
+const STAGE_TIMEOUT_MS = DEFAULT_TASK_TIMEOUT_MS;
+const PLANNING_TIMEOUT_ERROR = "规划超时。";
+const RESOLUTION_TIMEOUT_ERROR = "解析 skill 超时。";
+/** How long `finish` waits for subscribers to drain before giving up on them. */
+export const FLUSH_TIMEOUT_MS = 5000;
 
 export type RunResult = {
   runId: string; status: "succeeded" | "failed";
@@ -49,9 +55,23 @@ async function stage<T>(prefix: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
+    if (err instanceof StageError) throw err;
     // PlanningError and ResolutionError messages already start with their prefix.
     if (err instanceof PlanningError || err instanceof ResolutionError) throw new StageError(err.message);
     throw new StageError(`${prefix}${errorMessage(err)}`);
+  }
+}
+
+/** Settles with `work`, or rejects with StageError(`message`) after `ms`. The timer is cleared either way. */
+async function bounded<T>(work: () => Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new StageError(message)), ms);
+  });
+  try {
+    return await Promise.race([work(), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -158,7 +178,7 @@ export class AgentRuntime {
 
   /** Cache lookup, or planning + resolution + saving generated skills + cache write. Never throws. */
   private async preparePlan(run: RunContext, planName: string, planSkill: PlanSkill, set: SkillSet): Promise<Prepared> {
-    const { llm, tools, skillStore, planCache, flags } = this.deps;
+    const { llm, tools, skillStore, flags } = this.deps;
     const startedAt = this.now();
     const usage: Usage = { inputTokens: 0, outputTokens: 0 };
     const entry = (fields: Pick<TaskResult, "status" | "output" | "error">): TaskResult => ({
@@ -176,7 +196,7 @@ export class AgentRuntime {
     try {
       if (!flags.forceReplan) {
         const key = computeCacheKey(planName, set, tools.list());
-        const cached = await stage("读取 plan 缓存失败:", () => planCache.get(planName, key));
+        const cached = await this.readCache(planName, key);
         if (cached) {
           publish("PLAN_READY", { plan: cached.plan, fromCache: true });
           publish("SKILLS_RESOLVED", { bindings: cached.bindings, generated: [] });
@@ -185,17 +205,27 @@ export class AgentRuntime {
         }
       }
 
-      const planned = await stage("规划失败:", async () => {
-        if (!set.planning) throw new PlanningError(["缺少 planning skill"]);
-        return createPlan({ planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt }, { llm });
-      });
+      const planned = await stage("规划失败:", () =>
+        bounded(
+          async () => {
+            if (!set.planning) throw new PlanningError(["缺少 planning skill"]);
+            return createPlan({ planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt }, { llm });
+          },
+          STAGE_TIMEOUT_MS,
+          PLANNING_TIMEOUT_ERROR,
+        ),
+      );
       usage.inputTokens += planned.usage.inputTokens;
       usage.outputTokens += planned.usage.outputTokens;
       const { plan } = planned;
       publish("PLAN_READY", { plan, fromCache: false });
 
       const resolved = await stage("解析 skill 失败:", () =>
-        resolveSkills({ plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill }, { llm }),
+        bounded(
+          () => resolveSkills({ plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill }, { llm }),
+          STAGE_TIMEOUT_MS,
+          RESOLUTION_TIMEOUT_ERROR,
+        ),
       );
       usage.inputTokens += resolved.usage.inputTokens;
       usage.outputTokens += resolved.usage.outputTokens;
@@ -207,7 +237,7 @@ export class AgentRuntime {
       });
       // The key must come from the reloaded set: the next run's load includes the generated skills.
       const key = computeCacheKey(planName, reloaded, tools.list());
-      await stage("写入 plan 缓存失败:", () => planCache.set(planName, { key, plan, bindings }));
+      await this.writeCache(planName, { key, plan, bindings });
 
       const generatedNames = generated.map((s) => s.name);
       publish("SKILLS_RESOLVED", { bindings, generated: generatedNames });
@@ -216,6 +246,27 @@ export class AgentRuntime {
     } catch (err) {
       const error = err instanceof StageError ? err.message : `规划失败:${errorMessage(err)}`;
       return { ok: false, entry: entry({ status: "failed", error }) };
+    }
+  }
+
+  /** A cache read error is a miss; an unusable plan name stays an explicit failure. */
+  private async readCache(planName: string, key: string): Promise<CachedPlan | null> {
+    try {
+      return await this.deps.planCache.get(planName, key);
+    } catch (err) {
+      if (err instanceof InvalidPlanNameError) throw new StageError(`读取 plan 缓存失败:${err.message}`);
+      this.warn(`warning: plan cache read failed, planning instead: ${errorMessage(err)}`);
+      return null;
+    }
+  }
+
+  /** A cache write error is logged and the run goes on; an unusable plan name stays an explicit failure. */
+  private async writeCache(planName: string, value: CachedPlan): Promise<void> {
+    try {
+      await this.deps.planCache.set(planName, value);
+    } catch (err) {
+      if (err instanceof InvalidPlanNameError) throw new StageError(`写入 plan 缓存失败:${err.message}`);
+      this.warn(`warning: plan cache write failed, continuing without caching: ${errorMessage(err)}`);
     }
   }
 
@@ -280,11 +331,7 @@ export class AgentRuntime {
     const output = outcome.status === "succeeded" ? outcome.output : undefined;
     const error = outcome.status === "failed" ? outcome.error : undefined;
     this.deps.bus.publish({ type: "RUN_COMPLETED", runId: run.runId, data: { status: outcome.status, usage, output, error } });
-    try {
-      await this.deps.bus.flush();
-    } catch {
-      // flushing is best-effort; the run result stands
-    }
+    await this.flushBus();
     if (this.deps.flags.logResultMap) this.logResultMap(run.runId, resultMap);
     return {
       runId: run.runId,
@@ -293,6 +340,32 @@ export class AgentRuntime {
       resultMap,
       usage,
     };
+  }
+
+  /** Waits for subscribers to drain, at most FLUSH_TIMEOUT_MS. Best-effort: never throws. */
+  private async flushBus(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<true>((resolve) => {
+      timer = setTimeout(() => resolve(true), FLUSH_TIMEOUT_MS);
+    });
+    try {
+      const drained = this.deps.bus.flush().then(() => false as const);
+      if (await Promise.race([drained, expired])) {
+        this.warn(`warning: event subscribers did not finish within ${FLUSH_TIMEOUT_MS} ms; continuing`);
+      }
+    } catch {
+      // flushing is best-effort; the run result stands
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private warn(line: string): void {
+    try {
+      this.log(line);
+    } catch {
+      // logging must not affect the run result
+    }
   }
 
   private logResultMap(runId: string, resultMap: ResultMap): void {

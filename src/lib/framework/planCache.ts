@@ -12,6 +12,14 @@ export interface CacheFs {
   writeFile(path: string, content: string): Promise<void>; // creates parent dirs
 }
 
+/** The plan name cannot be used as a cache file name. A configuration error, not an I/O failure. */
+export class InvalidPlanNameError extends Error {
+  constructor(planName: string) {
+    super(`plan 名称不合法:${planName}`);
+    this.name = "InvalidPlanNameError";
+  }
+}
+
 const PLAN_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
 
 /** JSON with object keys sorted recursively, so the result ignores key order. */
@@ -70,7 +78,7 @@ export class PlanCache {
   }
 
   private pathFor(planName: string): string {
-    if (!PLAN_NAME_PATTERN.test(planName)) throw new Error(`plan 名称不合法:${planName}`);
+    if (!PLAN_NAME_PATTERN.test(planName)) throw new InvalidPlanNameError(planName);
     return `${this.dir}/${planName}.json`;
   }
 }
