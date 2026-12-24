@@ -1,0 +1,52 @@
+import type { z } from "zod";
+import { toJsonSchema } from "./jsonSchema";
+import type { LlmToolSpec } from "./types";
+
+export type ToolAccess = "read" | "write";
+export type ToolContext = { runId: string; taskIndex: number; input: unknown };
+
+export interface Tool<I = unknown> {
+  name: string;
+  description: string;
+  inputSchema: z.ZodType<I>;
+  access: ToolAccess;
+  execute(args: I, ctx: ToolContext): Promise<unknown>;
+}
+
+export function defineTool<I>(tool: Tool<I>): Tool<I> {
+  return tool;
+}
+
+export class ToolRegistry {
+  private readonly tools = new Map<string, Tool>();
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tools of differing arg types share one registry
+  register(tool: Tool<any>): void {
+    if (this.tools.has(tool.name)) {
+      throw new Error(`工具名称重复:${tool.name}`);
+    }
+    this.tools.set(tool.name, tool);
+  }
+
+  get(name: string): Tool | undefined {
+    return this.tools.get(name);
+  }
+
+  list(): Tool[] {
+    return [...this.tools.values()];
+  }
+
+  specs(names: string[]): LlmToolSpec[] {
+    const specs: LlmToolSpec[] = [];
+    for (const name of names) {
+      const tool = this.tools.get(name);
+      if (!tool) continue;
+      specs.push({
+        name: tool.name,
+        description: tool.description,
+        parameters: toJsonSchema(tool.inputSchema),
+      });
+    }
+    return specs;
+  }
+}
