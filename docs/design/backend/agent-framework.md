@@ -557,7 +557,7 @@ flowchart LR
 - 队列满时:可丢弃的事件直接丢掉并计数;关键事件仍然入队。可丢弃的只有 `AGENT_THINKING`。
 - 一个订阅者处理事件时抛错,只记一条警告,不影响其他订阅者,也不影响任务。
 - 总线给每个事件加上 `seq`(每次运行内从 1 递增)和时间戳,前端据此排序。
-- 运行结束前调用 `flush`,等所有队列清空,保证最后一个事件送达。
+- 运行结束前调用 `flush`,等所有队列清空,保证最后一个事件送达;最多等 5000 毫秒,超时记一条警告后照常结束运行。
 
 事件(命名沿用该章的风格):
 
@@ -570,7 +570,7 @@ flowchart LR
 | `AGENT_THINKING` | 模型输出了文字 | 文字 |
 | `TOOL_INVOKED` | 即将执行工具 | 工具名、参数 |
 | `TOOL_OBSERVATION` | 工具返回 | 是否出错、结果 |
-| `TASK_COMPLETED` | 任务结束(成功、失败或被跳过) | 状态、用量、错误 |
+| `TASK_COMPLETED` | 任务结束(成功、失败或被跳过) | 状态、用量、错误;成功的任务带结果 `output` |
 | `RUN_COMPLETED` | 运行结束 | 状态、总用量、最终结果 |
 
 所有事件带 `runId`、`seq`、时间戳,任务内事件带 `taskIndex`。
@@ -767,7 +767,7 @@ src/lib/framework/        框架,不含简历知识;测试文件 <name>.test.ts 
   resolver.ts             任务 0:解析 skill
   planCache.ts            plan 缓存
   run.ts                  AgentRuntime 门面,把以上串起来
-  index.ts                对外导出(structuredCall.ts 为内部文件,不导出)
+  index.ts                对外导出:显式列出的公开名字,其余(含 structuredCall.ts)为内部
 src/lib/agent/tools/      简历相关的工具
 skills/                   内置的 planning、plan、step、knowledge
 <数据目录>/skills/         用户修改的和 generated/
@@ -834,13 +834,20 @@ skills/                   内置的 planning、plan、step、knowledge
 - 用 `vitest.config.mts` 而不是 `.ts`:避免 ESM/CJS 配置加载警告;vitest 固定在 ^4.1.12,因为 5.x 需要 @types/node >= 22。
 - eslint 忽略列表加入 `bin/**`:CLI 启动脚本里有既有的 lint 错误,不在本模块范围内。
 - 重试循环抽成共用的 `structuredCall.ts`,不放在 planner 里:规划和任务 0 需要完全相同的循环。
-- 生成的 skill 不能覆盖任何种类的人写 skill,且名字必须匹配 `/^[a-z0-9][a-z0-9_-]*$/i`:名字会成为目录名。
+- 生成的 skill 不能覆盖任何种类的人写 skill,且名字必须匹配 `/^[a-z0-9][a-z0-9_-]{0,63}$/`(只用小写,最长 64 个字符),与已有 skill 比较重名时不分大小写:名字会成为目录名,在不分大小写的文件系统上 `Research` 会写进 `generated/research/`。
 - `RUN_STARTED` 在加载和检查 skill 之前发布:早期失败也被 `RUN_STARTED`/`RUN_COMPLETED` 包住。
 - `PLAN_READY` 在规划完成后立即发布,早于 skill 解析:前端可以尽早显示流程。
-- 成功的 `submit_result` 不发布工具事件,由任务完成事件携带结果:避免重复;被拒的提交仍发布事件。
+- 成功的 `submit_result` 不发布工具事件,成功任务的 `TASK_COMPLETED` 在 `output` 里携带结果,失败和被跳过的任务不带:避免重复,事件流和 JSONL 日志仍是完整记录,界面在任务结束时就能显示结果;被拒的提交仍发布事件。
 - 以失败告终的规划或解析尝试所花的 token 不计入运行用量:错误对象不携带用量。
-- 调度器的环错误列出 Kahn 算法剩下的所有任务,包括环下游的任务:算法无法区分环上和环下游的任务。
+- plan 校验(`plan.ts` 的 `validatePlan`)的环错误列出 Kahn 算法剩下的所有任务,包括环下游的任务:算法无法区分环上和环下游的任务;调度器本身不做环检测。
 - 超时时不取消进行中的模型调用,其迟到的结果被丢弃,该任务不再发布事件或执行工具:接口不支持取消。
+- 模型接口抛出的错误信息里,配置的密钥一律替换成 `***`,并丢弃原错误及其 `cause`;解析配置时去掉首尾空白,密钥含空白或控制字符视为缺失:SDK 的错误会原样引用请求头,密钥会进入结果、事件和日志。
+- 规划和 skill 解析各自受与单任务相同的超时(300000 毫秒)限制,超时分别报"规划超时。"和"解析 skill 超时。":从不返回的模型调用否则会让 `runPlan` 永远挂起。
+- 运行结束时的 `flush` 最多等 5000 毫秒,超时记一条警告并照常返回:一个永不结束的订阅者否则会让运行永远挂起。
+- plan 缓存读取出错当作未命中,写入出错记一条警告后继续运行;plan 名称不能用作缓存文件名时仍明确报错:缓存只是加速,不应让运行失败,但名称错误若静默处理会导致每次都重新规划。
+- step skill 的结果格式在加载时检查:必须是 `type: "object"` 且能转成校验器,否则报出 skill 名;任务 0 对生成的 skill 做同样的检查:结果格式会成为 `submit_result` 的函数参数,原先要到运行中途才发现;生成的 skill 若通不过这项检查,会让之后每次加载都失败。
+- `index.ts` 用显式的导出列表,不再 `export *`:内部函数(`runTask`、`createPlan`、`resolveSkills` 等)不成为公开接口,以后可以自由修改。
+- 保存生成的 skill 时先写 `SKILL.md` 再写 `skill.json`:加载器忽略没有 `skill.json` 的目录,两次写入之间失败也不会让之后的加载都出错。
 
 ## Open questions
 

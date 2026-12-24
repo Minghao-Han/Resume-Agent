@@ -52,6 +52,7 @@ src/lib/framework/
   react.ts          单个任务的 ReAct 循环
   plan.ts           plan 的 schema 与校验
   scheduler.ts      入度调度
+  structuredCall.ts 强制工具提交、校验、回馈问题并重试的循环(规划与任务 0 共用,内部)
   planner.ts        规划
   resolver.ts       任务 0:解析 skill
   planCache.ts      plan 缓存
