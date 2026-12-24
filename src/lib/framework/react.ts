@@ -240,6 +240,8 @@ export async function runTask(request: TaskRequest, env: TaskEnv): Promise<TaskR
     steps: state.steps,
   };
   const { status, error, steps, durationMs, inputTokens, outputTokens } = result;
-  emit("TASK_COMPLETED", { status, error, steps, durationMs, inputTokens, outputTokens });
+  // A succeeded task's result travels on this event: a valid submit_result publishes no tool events.
+  const output = outcome.ok ? { output: outcome.output } : {};
+  emit("TASK_COMPLETED", { status, error, steps, durationMs, inputTokens, outputTokens, ...output });
   return result;
 }

@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { z } from "zod";
-import { EventBus, type AgentEventType } from "./events";
+import { EventBus, type AgentEvent, type AgentEventType } from "./events";
 import type { ToolHook } from "./hooks";
 import type { LlmClient, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
 import { runTask, type TaskEnv, type TaskRequest } from "./react";
@@ -38,7 +38,10 @@ type EnvOptions = {
   timeoutMs?: number;
 };
 
-function makeEnv(llm: LlmClient, opts: EnvOptions = {}): { env: TaskEnv; events: AgentEventType[] } {
+function makeEnv(
+  llm: LlmClient,
+  opts: EnvOptions = {},
+): { env: TaskEnv; events: AgentEventType[]; published: AgentEvent[] } {
   const tools = new ToolRegistry();
   tools.register(
     defineTool({
@@ -57,8 +60,15 @@ function makeEnv(llm: LlmClient, opts: EnvOptions = {}): { env: TaskEnv; events:
   }
   const bus = new EventBus({ capacity: 1000 });
   const events: AgentEventType[] = [];
-  bus.subscribe({ name: "collector", handle: (event) => void events.push(event.type) });
-  return { env: { llm, tools, bus, extraHooks: opts.extraHooks, timeoutMs: opts.timeoutMs }, events };
+  const published: AgentEvent[] = [];
+  bus.subscribe({
+    name: "collector",
+    handle: (event) => {
+      events.push(event.type);
+      published.push(event);
+    },
+  });
+  return { env: { llm, tools, bus, extraHooks: opts.extraHooks, timeoutMs: opts.timeoutMs }, events, published };
 }
 
 function makeRequest(overrides: Partial<TaskRequest> = {}): TaskRequest {
@@ -86,6 +96,10 @@ function makeRequest(overrides: Partial<TaskRequest> = {}): TaskRequest {
     ...overrides,
   };
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("runTask", () => {
   it("runs a tool, then succeeds when a valid result is submitted", async () => {
@@ -153,20 +167,29 @@ describe("runTask", () => {
 
   // Review Focus 3
   it("fails the task when the model call never returns", async () => {
+    vi.useFakeTimers();
     const llm = { complete: () => new Promise<never>(() => {}) };
     const { env } = makeEnv(llm, { timeoutMs: 20 });
-    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: "任务超时。" });
+    const pending = runTask(makeRequest(), env);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await pending).toMatchObject({ status: "failed", error: "任务超时。" });
   });
 
   // Controller ruling (c)
   it("publishes nothing and runs no tools once the task has timed out", async () => {
+    vi.useFakeTimers();
     let release: (response: LlmResponse) => void = () => {};
     const llm = { complete: vi.fn(() => new Promise<LlmResponse>((resolve) => (release = resolve))) };
-    const { env, events } = makeEnv(llm, { timeoutMs: 20 });
-    await runTask(makeRequest(), env);
-    release(res({ text: "late", toolCalls: [toolCall("echo", { text: "late" })] }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const probe = vi.fn();
+    const { env, events } = makeEnv(llm, { timeoutMs: 20, extraTool: { name: "probe", execute: probe } });
+    const base = makeRequest();
+    const pending = runTask({ ...base, skill: { ...base.skill, tools: ["echo", "probe"] } }, env);
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    release(res({ text: "late", toolCalls: [toolCall("probe", {})] }));
+    await vi.advanceTimersByTimeAsync(0);
     await env.bus.flush();
+    expect(probe).not.toHaveBeenCalled();
     expect(events).toEqual(["TASK_STARTED", "TASK_COMPLETED"]);
     expect(llm.complete).toHaveBeenCalledTimes(1);
   });
@@ -218,5 +241,19 @@ describe("runTask", () => {
       { role: "tool", toolCallId: "c1" },
       { role: "tool", toolCallId: "c2" },
     ]);
+  });
+
+  it("puts a succeeded task's output on its TASK_COMPLETED event", async () => {
+    const { env, published } = makeEnv(scriptedLlm([res({ toolCalls: [toolCall("submit_result", { answer: "a" })] })]));
+    await runTask(makeRequest(), env);
+    await env.bus.flush();
+    expect(published.find((e) => e.type === "TASK_COMPLETED")?.data).toMatchObject({ output: { answer: "a" } });
+  });
+
+  it("puts no output on a failed task's TASK_COMPLETED event", async () => {
+    const { env, published } = makeEnv({ complete: vi.fn().mockRejectedValue(new Error("boom")) });
+    await runTask(makeRequest(), env);
+    await env.bus.flush();
+    expect(published.find((e) => e.type === "TASK_COMPLETED")?.data).not.toHaveProperty("output");
   });
 });
