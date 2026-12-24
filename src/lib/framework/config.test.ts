@@ -21,6 +21,15 @@ describe("parseLlmConfig", () => {
   it("treats empty strings as missing", () => {
     expect(parseLlmConfig({ ...full, LLM_API_KEY: "" })).toEqual({ ok: false, missing: ["LLM_API_KEY"] });
   });
+
+  it("trims surrounding whitespace from values", () => {
+    const result = parseLlmConfig({ ...full, LLM_API_KEY: " test-key-123\n", LLM_MODEL_FAST: " f " });
+    expect(result).toMatchObject({ ok: true, config: { apiKey: "test-key-123", models: { fast: "f" } } });
+  });
+
+  it("reports a key with an embedded newline as missing", () => {
+    expect(parseLlmConfig({ ...full, LLM_API_KEY: "test-key\n123" })).toEqual({ ok: false, missing: ["LLM_API_KEY"] });
+  });
 });
 
 describe("parseAgentFlags", () => {

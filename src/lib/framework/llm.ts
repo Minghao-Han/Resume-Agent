@@ -19,6 +19,9 @@ export type ChatCompletionsApi = {
   chat: { completions: { create(body: Record<string, unknown>): Promise<unknown> } };
 };
 
+const UNRECOGNIZED_REPLY_ERROR = "模型返回的内容无法识别。";
+const SCRUBBED_KEY = "***";
+
 const completionSchema = z.object({
   choices: z
     .array(
@@ -47,7 +50,8 @@ function toWireMessage(message: LlmMessage): Record<string, unknown> {
     case "assistant":
       return {
         role: "assistant",
-        content: message.content,
+        // An assistant turn that only calls tools has no text; the wire format wants null there.
+        content: message.content === "" && message.toolCalls && message.toolCalls.length > 0 ? null : message.content,
         ...(message.toolCalls && message.toolCalls.length > 0
           ? {
               tool_calls: message.toolCalls.map((call) => ({
@@ -65,7 +69,8 @@ function toWireMessage(message: LlmMessage): Record<string, unknown> {
 
 function parseToolCall(call: { id: string; function: { name: string; arguments: string } }): LlmToolCall {
   try {
-    return { id: call.id, name: call.function.name, args: JSON.parse(call.function.arguments) };
+    const raw = call.function.arguments;
+    return { id: call.id, name: call.function.name, args: raw.trim() === "" ? {} : JSON.parse(raw) };
   } catch (error) {
     return {
       id: call.id,
@@ -111,7 +116,15 @@ export class OpenAiLlmClient implements LlmClient {
     if (request.forceTool) {
       body.tool_choice = { type: "function", function: { name: request.forceTool } };
     }
-    const parsed = completionSchema.parse(await this.api.chat.completions.create(body));
+    let reply: unknown;
+    try {
+      reply = await this.api.chat.completions.create(body);
+    } catch (err) {
+      throw this.scrubbed(err);
+    }
+    const result = completionSchema.safeParse(reply);
+    if (!result.success) throw new Error(UNRECOGNIZED_REPLY_ERROR);
+    const parsed = result.data;
     const message = parsed.choices[0].message;
     return {
       text: message.content ?? "",
@@ -119,5 +132,15 @@ export class OpenAiLlmClient implements LlmClient {
       inputTokens: parsed.usage?.prompt_tokens ?? 0,
       outputTokens: parsed.usage?.completion_tokens ?? 0,
     };
+  }
+
+  /**
+   * SDK errors can quote request headers verbatim. Only the scrubbed top-level message is kept:
+   * the original error (and any nested `cause`) is dropped so the key cannot leak through it.
+   */
+  private scrubbed(err: unknown): Error {
+    const message = err instanceof Error ? err.message : String(err);
+    const key = this.config.apiKey;
+    return new Error(key ? message.split(key).join(SCRUBBED_KEY) : message);
   }
 }

@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { describe, it, expect, vi } from "vitest";
 import { OpenAiLlmClient } from "./llm";
 
@@ -73,7 +74,7 @@ describe("OpenAiLlmClient", () => {
     const body = create.mock.calls[0][0];
     expect(body).not.toHaveProperty("tools");
     expect(body.messages).toEqual([
-      { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: "{}" } }] },
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "c1", content: "done" },
     ]);
   });
@@ -82,5 +83,35 @@ describe("OpenAiLlmClient", () => {
     const { api } = fakeApi({ choices: [{ message: { content: "x" } }] });
     const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
     expect(response).toMatchObject({ inputTokens: 0, outputTokens: 0 });
+  });
+
+  it("removes the API key from an error thrown by the API", async () => {
+    const create = vi.fn().mockRejectedValue(new Error('Headers.append: "Bearer test-key-123" is an invalid header value.'));
+    const client = new OpenAiLlmClient({ ...config, apiKey: "test-key-123" }, { chat: { completions: { create } } });
+    const error = await client.complete({ tier: "fast", messages: [], tools: [] }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('Headers.append: "Bearer ***" is an invalid header value.');
+  });
+
+  it("does not carry the API key along on a nested cause", async () => {
+    const cause = new Error("invalid header: Bearer test-key-123");
+    const create = vi.fn().mockRejectedValue(new Error("Connection error.", { cause }));
+    const client = new OpenAiLlmClient({ ...config, apiKey: "test-key-123" }, { chat: { completions: { create } } });
+    const error = await client.complete({ tier: "fast", messages: [], tools: [] }).catch((e: unknown) => e);
+    expect(inspect(error, { depth: 10 })).not.toContain("test-key-123");
+  });
+
+  it("throws a readable error when the reply does not match the completion format", async () => {
+    const { api } = fakeApi({ choices: [] });
+    await expect(new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] }))
+      .rejects.toThrow("模型返回的内容无法识别。");
+  });
+
+  it("treats blank tool-call arguments as an empty object", async () => {
+    const { api } = fakeApi(
+      reply({ content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: "" } }] }),
+    );
+    const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
+    expect(response.toolCalls[0]).toEqual({ id: "c1", name: "echo", args: {} });
   });
 });

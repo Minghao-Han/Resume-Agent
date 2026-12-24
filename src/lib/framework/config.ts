@@ -12,24 +12,28 @@ export type AgentFlags = {
 
 type Source = Record<string, string | undefined>;
 
-const nonEmpty = z.string().min(1);
+const nonEmpty = z.string().trim().min(1);
+// A key with inner whitespace or control characters would end up in an HTTP header and be echoed in errors.
+const apiKey = nonEmpty.refine((value) => !/[\s\p{Cc}]/u.test(value));
 
 export function parseLlmConfig(source: Source): LlmConfigResult {
-  // Order matters: it defines the order of the `missing` list.
-  const required = ["LLM_API_KEY", "LLM_MODEL_FAST", "LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"] as const;
-  const missing = required.filter((name) => !nonEmpty.safeParse(source[name]).success);
-  if (missing.length > 0) return { ok: false, missing };
+  const fields = {
+    LLM_API_KEY: apiKey.safeParse(source.LLM_API_KEY),
+    LLM_MODEL_FAST: nonEmpty.safeParse(source.LLM_MODEL_FAST),
+    LLM_MODEL_STANDARD: nonEmpty.safeParse(source.LLM_MODEL_STANDARD),
+    LLM_MODEL_STRONG: nonEmpty.safeParse(source.LLM_MODEL_STRONG),
+  };
+  // Key order of `fields` defines the order of the `missing` list.
+  const missing = Object.entries(fields).filter(([, parsed]) => !parsed.success).map(([name]) => name);
+  const { LLM_API_KEY: key, LLM_MODEL_FAST: fast, LLM_MODEL_STANDARD: standard, LLM_MODEL_STRONG: strong } = fields;
+  if (!key.success || !fast.success || !standard.success || !strong.success) return { ok: false, missing };
   const baseUrl = nonEmpty.safeParse(source.LLM_BASE_URL);
   return {
     ok: true,
     config: {
       ...(baseUrl.success ? { baseUrl: baseUrl.data } : {}),
-      apiKey: source.LLM_API_KEY as string,
-      models: {
-        fast: source.LLM_MODEL_FAST as string,
-        standard: source.LLM_MODEL_STANDARD as string,
-        strong: source.LLM_MODEL_STRONG as string,
-      },
+      apiKey: key.data,
+      models: { fast: fast.data, standard: standard.data, strong: strong.data },
     },
   };
 }
