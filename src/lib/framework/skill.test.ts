@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   SkillStore,
+  SkillLoadError,
   buildSystemPrompt,
   findSkillProblems,
   FRAMEWORK_PROMPT_SUFFIX,
@@ -104,6 +105,31 @@ describe("SkillStore", () => {
     expect(Object.keys(fs.files)).toEqual(
       expect.arrayContaining(["/user/generated/research/skill.json", "/user/generated/research/SKILL.md"]),
     );
+  });
+
+  it("does not let a generated skill override a human skill in the same root", async () => {
+    const fs = memoryFs({
+      "/user/analyze/skill.json": stepJson, "/user/analyze/SKILL.md": "Human.",
+      "/user/generated/analyze/skill.json": stepJson, "/user/generated/analyze/SKILL.md": "Generated.",
+    });
+    const set = await new SkillStore(["/builtin", "/user"], fs).load();
+    expect(set.steps.get("analyze")).toMatchObject({ prompt: "Human.", generated: false });
+  });
+
+  it("does not let a generated skill override a human skill from an earlier root", async () => {
+    const fs = memoryFs({
+      "/builtin/analyze/skill.json": stepJson, "/builtin/analyze/SKILL.md": "Human.",
+      "/user/generated/analyze/skill.json": stepJson, "/user/generated/analyze/SKILL.md": "Generated.",
+    });
+    const set = await new SkillStore(["/builtin", "/user"], fs).load();
+    expect(set.steps.get("analyze")).toMatchObject({ prompt: "Human.", generated: false });
+  });
+
+  it("rejects an unsafe generated skill name and writes nothing", async () => {
+    const fs = memoryFs({});
+    const store = new SkillStore(["/user"], fs);
+    await expect(store.saveGenerated({ ...generatedSkill, name: "../../x" })).rejects.toThrow(SkillLoadError);
+    expect(fs.files).toEqual({});
   });
 
   it("round-trips a generated skill with generated=true", async () => {

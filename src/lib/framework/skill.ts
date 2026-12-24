@@ -51,6 +51,7 @@ export class SkillLoadError extends Error {
 const GENERATED_DIR = "generated";
 const CONFIG_FILE = "skill.json";
 const PROMPT_FILE = "SKILL.md";
+const GENERATED_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
 
 export class SkillStore {
   constructor(private readonly roots: string[], private readonly fs: SkillFs) {}
@@ -61,17 +62,27 @@ export class SkillStore {
       const entries = await this.fs.readdir(root);
       for (const entry of entries) {
         if (entry === GENERATED_DIR) continue;
-        await this.loadDir(`${root}/${entry}`, set, false);
+        await this.loadDir(`${root}/${entry}`, set, null);
       }
+    }
+    // Generated skills load last and never shadow a human skill of any kind.
+    const humanNames = new Set<string>([
+      ...set.plans.keys(), ...set.steps.keys(), ...set.knowledge.keys(),
+      ...(set.planning ? [set.planning.name] : []),
+    ]);
+    for (const root of this.roots) {
       const generated = await this.fs.readdir(`${root}/${GENERATED_DIR}`);
       for (const entry of generated) {
-        await this.loadDir(`${root}/${GENERATED_DIR}/${entry}`, set, true);
+        await this.loadDir(`${root}/${GENERATED_DIR}/${entry}`, set, humanNames);
       }
     }
     return set;
   }
 
   async saveGenerated(skill: StepSkill): Promise<void> {
+    if (!GENERATED_NAME_PATTERN.test(skill.name)) {
+      throw new SkillLoadError(`生成的 skill 名称不合法:${skill.name}`);
+    }
     const root = this.roots[this.roots.length - 1];
     const dir = `${root}/${GENERATED_DIR}/${skill.name}`;
     const { prompt, ...config } = { ...skill, generated: true };
@@ -80,7 +91,8 @@ export class SkillStore {
     await this.fs.writeFile(`${dir}/${PROMPT_FILE}`, prompt);
   }
 
-  private async loadDir(dir: string, set: SkillSet, generated: boolean): Promise<void> {
+  private async loadDir(dir: string, set: SkillSet, humanNames: Set<string> | null): Promise<void> {
+    const generated = humanNames !== null;
     const files = await this.fs.readdir(dir);
     if (!files.includes(CONFIG_FILE)) return; // not a skill directory
     const configPath = `${dir}/${CONFIG_FILE}`;
@@ -102,6 +114,7 @@ export class SkillStore {
       throw new SkillLoadError(`无法读取 ${promptPath}:${errorMessage(e)}`);
     }
     const config = parsed.data;
+    if (humanNames?.has(config.name)) return; // human skills win
     switch (config.kind) {
       case "step":
         set.steps.set(config.name, { ...config, generated: generated || config.generated, prompt });
