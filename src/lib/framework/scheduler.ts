@@ -84,7 +84,6 @@ export function runSchedule(plan: Plan, execute: ExecuteTask, options: ScheduleO
           inDegree.set(dependent, left);
           if (left === 0 && !results.has(dependent)) ready.push(dependent);
         }
-        ready.sort((a, b) => a - b);
       } else {
         skipDescendants(task.index);
       }
@@ -92,6 +91,7 @@ export function runSchedule(plan: Plan, execute: ExecuteTask, options: ScheduleO
     };
 
     const pump = (): void => {
+      ready.sort((a, b) => a - b); // always take the lowest index first
       while (running < limit && ready.length > 0) {
         const task = byIndex.get(ready.shift()!)!;
         running++;

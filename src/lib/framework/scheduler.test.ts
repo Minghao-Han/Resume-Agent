@@ -79,4 +79,11 @@ describe("runSchedule", () => {
     });
     expect(results.get(2)?.status).toBe("skipped");
   });
+
+  it("starts ready tasks in ascending index order even if plan.tasks is unsorted", async () => {
+    const started: number[] = [];
+    const execute: ExecuteTask = async (t) => { started.push(t.index); return ok(t.index); };
+    await runSchedule({ tasks: [task(3), task(1), task(2)] }, execute, { maxConcurrency: 1 });
+    expect(started).toEqual([1, 2, 3]);
+  });
 });
