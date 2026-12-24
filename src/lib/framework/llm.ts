@@ -1,0 +1,123 @@
+import OpenAI from "openai";
+import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
+import { z } from "zod";
+import type { LlmConfig } from "./config";
+import type { LlmToolSpec, ModelTier } from "./types";
+
+export type LlmToolCall = { id: string; name: string; args: unknown; argsError?: string };
+export type LlmMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string; toolCalls?: LlmToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+export type LlmRequest = { tier: ModelTier; messages: LlmMessage[]; tools: LlmToolSpec[]; forceTool?: string };
+export type LlmResponse = { text: string; toolCalls: LlmToolCall[]; inputTokens: number; outputTokens: number };
+export interface LlmClient {
+  complete(request: LlmRequest): Promise<LlmResponse>;
+}
+export type ChatCompletionsApi = {
+  chat: { completions: { create(body: Record<string, unknown>): Promise<unknown> } };
+};
+
+const completionSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({
+          content: z.string().nullish(),
+          tool_calls: z
+            .array(
+              z.object({
+                id: z.string(),
+                function: z.object({ name: z.string(), arguments: z.string() }),
+              }),
+            )
+            .nullish(),
+        }),
+      }),
+    )
+    .min(1),
+  usage: z.object({ prompt_tokens: z.number(), completion_tokens: z.number() }).nullish(),
+});
+
+function toWireMessage(message: LlmMessage): Record<string, unknown> {
+  switch (message.role) {
+    case "tool":
+      return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
+    case "assistant":
+      return {
+        role: "assistant",
+        content: message.content,
+        ...(message.toolCalls && message.toolCalls.length > 0
+          ? {
+              tool_calls: message.toolCalls.map((call) => ({
+                id: call.id,
+                type: "function",
+                function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+              })),
+            }
+          : {}),
+      };
+    default:
+      return { role: message.role, content: message.content };
+  }
+}
+
+function parseToolCall(call: { id: string; function: { name: string; arguments: string } }): LlmToolCall {
+  try {
+    return { id: call.id, name: call.function.name, args: JSON.parse(call.function.arguments) };
+  } catch (error) {
+    return {
+      id: call.id,
+      name: call.function.name,
+      args: undefined,
+      argsError: `工具参数不是合法的 JSON:${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+export class OpenAiLlmClient implements LlmClient {
+  private readonly api: ChatCompletionsApi;
+
+  constructor(
+    private readonly config: LlmConfig,
+    api?: ChatCompletionsApi,
+  ) {
+    if (api) {
+      this.api = api;
+    } else {
+      const client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseUrl, maxRetries: 2 });
+      this.api = {
+        chat: {
+          completions: {
+            create: (body) => client.chat.completions.create(body as unknown as ChatCompletionCreateParamsNonStreaming),
+          },
+        },
+      };
+    }
+  }
+
+  async complete(request: LlmRequest): Promise<LlmResponse> {
+    const body: Record<string, unknown> = {
+      model: this.config.models[request.tier],
+      messages: request.messages.map(toWireMessage),
+    };
+    if (request.tools.length > 0) {
+      body.tools = request.tools.map((tool) => ({
+        type: "function",
+        function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+      }));
+    }
+    if (request.forceTool) {
+      body.tool_choice = { type: "function", function: { name: request.forceTool } };
+    }
+    const parsed = completionSchema.parse(await this.api.chat.completions.create(body));
+    const message = parsed.choices[0].message;
+    return {
+      text: message.content ?? "",
+      toolCalls: (message.tool_calls ?? []).map(parseToolCall),
+      inputTokens: parsed.usage?.prompt_tokens ?? 0,
+      outputTokens: parsed.usage?.completion_tokens ?? 0,
+    };
+  }
+}
