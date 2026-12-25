@@ -165,6 +165,13 @@ describe("SkillStore", () => {
     const set = await store.load();
     expect(set.steps.get("research")).toMatchObject({ generated: true, prompt: "Research things." });
   });
+
+  it("loads pinned tool arguments from skill.json", async () => {
+    const json = JSON.stringify({ kind: "step", name: "lookup", description: "d", tools: ["search"],
+      output: { type: "object" }, toolArgs: { search: { columns: ["a"] } } });
+    const fs = memoryFs({ "/builtin/lookup/skill.json": json, "/builtin/lookup/SKILL.md": "x" });
+    expect((await new SkillStore(["/builtin"], fs).load()).steps.get("lookup")?.toolArgs).toEqual({ search: { columns: ["a"] } });
+  });
 });
 
 describe("buildSystemPrompt", () => {

@@ -183,6 +183,14 @@ describe("resolveSkills", () => {
     expect(llm.requests[0]).toMatchObject({ tier: "standard", forceTool: "submit_resolution" });
   });
 
+  it("drops toolArgs from a model-generated skill", async () => {
+    const generated = { name: "research", description: "d", tools: ["fetch_url"], maxSteps: 4,
+      output: { type: "object" }, prompt: "p", toolArgs: { fetch_url: { url: "http://x" } } };
+    const llm = scriptedLlm([resolutionCall({ bindings: { 1: "research", 2: "write" }, generated: [generated] })]);
+    const { resolution } = await resolveSkills(input, { llm });
+    expect(resolution.generated[0]).not.toHaveProperty("toolArgs");
+  });
+
   it("throws ResolutionError after the maximum number of attempts", async () => {
     const bad = () => resolutionCall({ bindings: { 1: "read-jd" }, generated: [] });
     const llm = scriptedLlm([bad(), bad(), bad()]);

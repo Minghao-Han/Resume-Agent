@@ -1,0 +1,70 @@
+import { toJsonSchema, validatorFromJsonSchema } from "./jsonSchema";
+import type { SkillSet } from "./skill";
+import type { Tool } from "./tool";
+import type { JsonSchema, LlmToolSpec } from "./types";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The spec without the pinned top-level properties (dropped from `properties` and `required`). Does not mutate `spec`. */
+export function hidePinnedParams(spec: LlmToolSpec, pinned: Record<string, unknown> | undefined): LlmToolSpec {
+  if (!pinned || Object.keys(pinned).length === 0) return spec;
+  const isPinned = (key: string) => Object.hasOwn(pinned, key);
+  const parameters: JsonSchema = { ...spec.parameters };
+  if (isPlainObject(parameters.properties)) {
+    parameters.properties = Object.fromEntries(Object.entries(parameters.properties).filter(([key]) => !isPinned(key)));
+  }
+  if (Array.isArray(parameters.required)) {
+    const required = parameters.required.filter((key) => typeof key !== "string" || !isPinned(key));
+    if (required.length > 0) parameters.required = required;
+    else delete parameters.required;
+  }
+  return { ...spec, parameters };
+}
+
+/** Pinned values merged over the model's arguments; non-object arguments are replaced by the pinned object. */
+export function applyPinnedArgs(args: unknown, pinned: Record<string, unknown> | undefined): unknown {
+  if (!pinned) return args;
+  return isPlainObject(args) ? { ...args, ...pinned } : { ...pinned };
+}
+
+function fitsSchema(schema: unknown, value: unknown): boolean {
+  if (!isPlainObject(schema)) return false;
+  try {
+    return validatorFromJsonSchema(schema).safeParse(value).success;
+  } catch {
+    return false;
+  }
+}
+
+/** Problems with every step skill's toolArgs, each naming the skill. */
+export function findToolArgProblems(set: SkillSet, tools: Tool[]): string[] {
+  const problems: string[] = [];
+  for (const step of set.steps.values()) {
+    if (!step.toolArgs) continue;
+    // Only a human-written skill file may pin arguments; the resolver never produces them.
+    if (step.generated) {
+      problems.push(`生成的 skill「${step.name}」不能固定工具参数`);
+      continue;
+    }
+    for (const [toolName, pinned] of Object.entries(step.toolArgs)) {
+      if (!step.tools.includes(toolName)) {
+        problems.push(`skill「${step.name}」为不在其 tools 里的工具「${toolName}」固定了参数`);
+        continue;
+      }
+      const tool = tools.find((t) => t.name === toolName);
+      if (!tool) continue; // an unregistered tool is reported by findSkillProblems
+      const schema = toJsonSchema(tool.inputSchema);
+      const properties = isPlainObject(schema.properties) ? schema.properties : {};
+      for (const [key, value] of Object.entries(pinned)) {
+        if (!Object.hasOwn(properties, key)) {
+          problems.push(`skill「${step.name}」为工具「${toolName}」固定了它没有的参数「${key}」`);
+        } else if (!fitsSchema(properties[key], value)) {
+          problems.push(`skill「${step.name}」为工具「${toolName}」固定的参数「${key}」不符合该工具的参数格式`);
+        }
+      }
+    }
+  }
+  return problems;
+}

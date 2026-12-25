@@ -43,6 +43,14 @@ function withPlanPrompt(s: SkillSet, name: string, prompt: string): SkillSet {
   return c;
 }
 
+/** A copy of `s` whose first step skill has `key` set to `value`. */
+function withStepField(s: SkillSet, key: keyof StepSkill, value: unknown): SkillSet {
+  const c = cloneOf(s);
+  const [name, first] = [...s.steps][0];
+  c.steps.set(name, { ...first, [key]: value });
+  return c;
+}
+
 function memoryCacheFs(initial: Record<string, string> = {}): CacheFs & { files: Record<string, string> } {
   const files = { ...initial };
   return {
@@ -94,6 +102,11 @@ describe("computeCacheKey", () => {
   it("changes the key when a tool's tags change", () => {
     const tagged = tools.map((t) => (t.name === "read_a" ? { ...t, tags: ["network"] } : t));
     expect(computeCacheKey("resume", set, tagged)).not.toBe(computeCacheKey("resume", set, tools));
+  });
+  it("changes the key when a step skill's pinned tool arguments change", () => {
+    const a = withStepField(set, "toolArgs", { read_a: { mode: "x" } });
+    const b = withStepField(set, "toolArgs", { read_a: { mode: "y" } });
+    expect(computeCacheKey("resume", a, tools)).not.toBe(computeCacheKey("resume", b, tools));
   });
   it("works without a planning skill or plan skill", () => {
     const c = cloneOf(set);

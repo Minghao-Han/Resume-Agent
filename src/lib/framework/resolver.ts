@@ -23,11 +23,12 @@ export class ResolutionError extends Error {
   }
 }
 
-// `kind` and `generated` are not the model's to choose; resolveSkills sets them.
+// `kind` and `generated` are not the model's to choose; resolveSkills sets them. Pinned tool arguments
+// belong to human-written skill files only: omitted, so zod drops them if the model sends them anyway.
 const submissionSchema = z.object({
   bindings: z.array(z.object({ index: z.number().int(), skill: z.string().min(1) })),
   generated: z.array(
-    stepSkillConfigSchema.omit({ kind: true, generated: true }).extend({ prompt: z.string().min(1) }),
+    stepSkillConfigSchema.omit({ kind: true, generated: true, toolArgs: true }).extend({ prompt: z.string().min(1) }),
   ),
 });
 

@@ -33,7 +33,7 @@ function res({ text = "", toolCalls = [] }: { text?: string; toolCalls?: LlmTool
 }
 
 type EnvOptions = {
-  extraTool?: { name: string; execute: (...args: unknown[]) => unknown };
+  extraTool?: { name: string; execute: (...args: unknown[]) => unknown; inputSchema?: z.ZodType };
   extraHooks?: ToolHook[];
   timeoutMs?: number;
 };
@@ -53,9 +53,9 @@ function makeEnv(
     }),
   );
   if (opts.extraTool) {
-    const { name, execute } = opts.extraTool;
+    const { name, execute, inputSchema = z.unknown() } = opts.extraTool;
     tools.register(
-      defineTool({ name, description: name, inputSchema: z.unknown(), access: "write", execute: async (a) => execute(a) }),
+      defineTool({ name, description: name, inputSchema, access: "write", execute: async (a, ctx) => execute(a, ctx) }),
     );
   }
   const bus = new EventBus({ capacity: 1000 });
@@ -255,5 +255,47 @@ describe("runTask", () => {
     await runTask(makeRequest(), env);
     await env.bus.flush();
     expect(published.find((e) => e.type === "TASK_COMPLETED")?.data).not.toHaveProperty("output");
+  });
+});
+
+describe("runTask with pinned tool arguments", () => {
+  const search = {
+    name: "search",
+    inputSchema: z.object({ query: z.string(), columns: z.array(z.enum(["a", "b", "c"])).min(1) }),
+    execute: vi.fn(async (args: unknown) => args),
+  };
+  const pinned: StepSkill = {
+    ...makeRequest().skill, output: { type: "object" }, tools: ["search"], toolArgs: { search: { columns: ["a"] } },
+  };
+
+  afterEach(() => {
+    search.execute.mockClear();
+  });
+
+  it("does not show pinned parameters to the model", async () => {
+    const llm = scriptedLlm([res({ toolCalls: [toolCall("submit_result", {})] })]);
+    await runTask(makeRequest({ skill: pinned }), makeEnv(llm, { extraTool: search }).env);
+    const offered = llm.requests[0].tools.find((t) => t.name === "search")!;
+    expect(Object.keys(offered.parameters.properties as object)).toEqual(["query"]);
+  });
+
+  it("runs the tool with the pinned value even when the model sends another", async () => {
+    const llm = scriptedLlm([
+      res({ toolCalls: [toolCall("search", { query: "x", columns: ["c"] })] }),
+      res({ toolCalls: [toolCall("submit_result", {})] }),
+    ]);
+    await runTask(makeRequest({ skill: pinned }), makeEnv(llm, { extraTool: search }).env);
+    expect(search.execute).toHaveBeenCalledWith({ query: "x", columns: ["a"] }, expect.anything());
+  });
+
+  it("publishes the merged arguments on TOOL_INVOKED", async () => {
+    const llm = scriptedLlm([
+      res({ toolCalls: [toolCall("search", { query: "x" })] }),
+      res({ toolCalls: [toolCall("submit_result", {})] }),
+    ]);
+    const { env, published } = makeEnv(llm, { extraTool: search });
+    await runTask(makeRequest({ skill: pinned }), env);
+    await env.bus.flush();
+    expect(published.find((e) => e.type === "TOOL_INVOKED")?.data.args).toEqual({ query: "x", columns: ["a"] });
   });
 });

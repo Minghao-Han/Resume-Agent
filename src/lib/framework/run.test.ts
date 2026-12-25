@@ -226,6 +226,14 @@ describe("AgentRuntime.runPlan", () => {
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
+  it("fails before calling the model when a skill pins an argument its tool does not have", async () => {
+    const llm = { complete: vi.fn() };
+    const { runtime } = makeRuntime({ llm, stepOverrides: { read: { toolArgs: { echo: { volume: 11 } } } } });
+    const result = await runtime.runPlan("flow", {});
+    expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/read.*echo.*volume/) });
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
   it("fails before calling the model when a skill under generated/ uses a write tool", async () => {
     const llm = { complete: vi.fn() };
     const save = defineTool({ name: "save", description: "s", inputSchema: z.object({}), access: "write", execute: async () => null });

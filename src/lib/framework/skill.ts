@@ -6,6 +6,8 @@ export type StepSkill = {
   kind: "step"; name: string; description: string; tools: string[];
   modelTier: ModelTier; maxSteps: number; output: JsonSchema;
   references: string[]; generated: boolean; prompt: string;
+  /** Per tool: top-level arguments fixed by the skill file, hidden from the model and merged over its call. */
+  toolArgs?: Record<string, Record<string, unknown>>;
 };
 export type PlanSkill = { kind: "plan"; name: string; outputSkill: string; prompt: string };
 export type KnowledgeSkill = { kind: "knowledge"; name: string; description: string; prompt: string };
@@ -26,6 +28,7 @@ export const stepSkillConfigSchema = z.object({
   output: z.record(z.string(), z.unknown()),
   references: z.array(z.string()).default([]),
   generated: z.boolean().default(false),
+  toolArgs: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
 });
 
 const skillConfigSchema = z.discriminatedUnion("kind", [

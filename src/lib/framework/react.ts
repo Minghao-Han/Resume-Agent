@@ -5,6 +5,7 @@ import { validatorFromJsonSchema } from "./jsonSchema";
 import type { LlmClient, LlmMessage, LlmResponse, LlmToolCall } from "./llm";
 import type { StepSkill } from "./skill";
 import type { ToolContext, ToolRegistry } from "./tool";
+import { applyPinnedArgs, hidePinnedParams } from "./toolArgs";
 import type { ChatMessage, DepResult, LlmToolSpec, TaskResult } from "./types";
 
 export const DEFAULT_TASK_TIMEOUT_MS = 300000;
@@ -80,7 +81,8 @@ function submitResultSpec(skill: StepSkill): LlmToolSpec {
 }
 
 function buildToolSpecs(skill: StepSkill, tools: ToolRegistry): LlmToolSpec[] {
-  return [...tools.specs(skill.tools), submitResultSpec(skill)];
+  const specs = tools.specs(skill.tools).map((spec) => hidePinnedParams(spec, skill.toolArgs?.[spec.name]));
+  return [...specs, submitResultSpec(skill)];
 }
 
 function makeHooks(allowed: string[], extra: ToolHook[] = []): HookChain {
@@ -113,8 +115,16 @@ async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): 
   }
 }
 
+/** The call with the skill's pinned arguments merged over the model's; events, hooks and the tool all see this. */
+function withPinnedArgs(call: LlmToolCall, skill: StepSkill): LlmToolCall {
+  const pinned = skill.toolArgs?.[call.name];
+  if (!pinned || call.name === SUBMIT_RESULT || call.argsError) return call;
+  return { ...call, args: applyPinnedArgs(call.args, pinned) };
+}
+
 /** Runs one tool call with its events and tool message; returns the output on a valid submission. */
-async function processToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): Promise<CallOutcome> {
+async function processToolCall(modelCall: LlmToolCall, turn: Turn, hooks: HookChain): Promise<CallOutcome> {
+  const call = withPinnedArgs(modelCall, turn.request.skill);
   const isSubmit = call.name === SUBMIT_RESULT;
   if (!isSubmit) turn.publish("TOOL_INVOKED", { tool: call.name, args: call.args });
   const outcome = await handleToolCall(call, turn, hooks);

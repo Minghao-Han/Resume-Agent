@@ -12,6 +12,7 @@ import { ResolutionError, resolveSkills } from "./resolver";
 import { runSchedule, type ExecuteTask } from "./scheduler";
 import { buildSystemPrompt, findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
 import type { ToolRegistry } from "./tool";
+import { findToolArgProblems } from "./toolArgs";
 import type { ChatMessage, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
 
 export const HISTORY_LIMIT = 20;
@@ -182,6 +183,7 @@ export class AgentRuntime {
     for (const step of set.steps.values()) {
       if (step.generated) problems.push(...findGeneratedToolProblems(step, tools, this.deps.generatedSkillPolicy));
     }
+    problems.push(...findToolArgProblems(set, tools));
     if (problems.length > 0) return { ok: false, error: `skill 配置有问题:${problems.join(";")}` };
     return { ok: true, set };
   }
