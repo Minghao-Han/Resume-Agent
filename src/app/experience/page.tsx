@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChatPanel, type ChatMessage, type MentionItem } from "@/components/ChatPanel";
-import { RunProgress } from "@/components/RunProgress";
+import { InlineActivity } from "@/components/InlineActivity";
 import { toast } from "@/lib/toast";
 import { ApiError, apiGet, apiPost, apiPut, apiDelete } from "@/lib/apiClient";
 import type { DistillResult, HighlightResult } from "@/lib/distillResult";
 import {
-  applyDistillOutcome, chatRequest, distillOutcome, extractMessage, extractRequest, reduceDistillRunView,
-  streamDistill, withChatMessage, type DistillRequest,
+  applyDistillOutcome, CHAT_ACTIVITY, chatRequest, distillOutcome, EXTRACT_ACTIVITY, extractMessage, extractRequest,
+  isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillRequest,
 } from "@/lib/experienceDistill";
 import type { WireEvent } from "@/lib/generationEvents";
 import { generateErrorOutcome } from "@/lib/generatePageView";
+import type { ActivityPhrases, ChatActivity } from "@/lib/inlineActivity";
 import { initialRunView, type RunView } from "@/lib/runView";
 import { missingLabels } from "@/lib/settings/settingsView";
 import { useReportDirty, UNSAVED_CHANGES_MESSAGE } from "@/lib/unsavedChanges";
@@ -70,12 +71,12 @@ export default function ExperiencePage() {
   const [savedSnapshot, setSavedSnapshot] = useState<Experience>(EMPTY);
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [runView, dispatch] = useReducer(reduceDistillRunView, initialRunView);
-  // Bumped per request so the progress panel forgets the previous run's expand/collapse choices.
-  const [runKey, setRunKey] = useState(0);
-  const [connectionLost, setConnectionLost] = useState(false);
-  // Hidden again when the user switches to another experience mid-run.
-  const [showProgress, setShowProgress] = useState(false);
+  // The running turn's view and wording, shown as the live activity line at the end of the chat.
+  const [liveView, setLiveView] = useState<RunView<DistillResult>>(initialRunView);
+  const [livePhrases, setLivePhrases] = useState<ActivityPhrases>(CHAT_ACTIVITY);
+  // Each finished run, by the chat index of the assistant message it produced. Local only: chatHistory is
+  // saved and sent as plain role/content, so the activity lives beside it, not in it.
+  const [activities, setActivities] = useState<Record<number, ChatActivity<DistillResult>>>({});
   const [configMissing, setConfigMissing] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -100,7 +101,7 @@ export default function ExperiencePage() {
   /** A turn's result belongs to the experience it was started for: switching away drops it. */
   function stopReading() {
     abortRef.current?.abort();
-    setShowProgress(false);
+    setActivities({});
     setConfigMissing([]);
   }
 
@@ -120,28 +121,30 @@ export default function ExperiencePage() {
   }
 
   /** Streams one turn; `userMessage` is what the conversation shows for it. */
-  async function runTurn(request: DistillRequest, userMessage: string) {
+  async function runTurn(request: DistillRequest, userMessage: string, phrases: ActivityPhrases) {
     const controller = new AbortController();
     abortRef.current = controller;
+    const at = replyIndex(current);
+    const keep = (activity: ChatActivity<DistillResult>) => setActivities((a) => ({ ...a, [at]: activity }));
     setConfigMissing([]);
-    setConnectionLost(false);
-    setRunKey((k) => k + 1);
-    setShowProgress(true);
+    setLiveView(initialRunView);
+    setLivePhrases(phrases);
     setSending(true);
     setCurrent((c) => withChatMessage(c, "user", userMessage));
-    // The same pure reducer as the panel, folded locally so the final result is at hand when the stream ends.
+    // Folded locally so the final view is at hand when the stream ends; the live line gets every step.
     let view: RunView<DistillResult> = initialRunView;
     let runStarted = false;
     const onEvent = (event: WireEvent) => {
       if (event.type === "RUN_STARTED") runStarted = true;
       view = reduceDistillRunView(view, event);
-      dispatch(event);
+      setLiveView(view);
     };
     try {
       await streamDistill(request, onEvent, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const outcome = distillOutcome(view.result);
       if (outcome.toast) toast(outcome.toast);
+      keep({ view, connectionLost: false });
       setCurrent((c) => applyDistillOutcome(c, outcome));
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -149,7 +152,7 @@ export default function ExperiencePage() {
       if ("missing" in outcome) {
         setConfigMissing(outcome.missing);
       } else {
-        setConnectionLost(outcome.connectionLost);
+        if (view.phase !== "idle") keep({ view, connectionLost: outcome.connectionLost });
         toast(outcome.message);
         setCurrent((c) => withChatMessage(c, "assistant", `⚠️ ${outcome.message}`));
       }
@@ -160,11 +163,11 @@ export default function ExperiencePage() {
 
   async function extract() {
     if (!current.rawInput.trim()) return;
-    await runTurn(extractRequest(current), extractMessage(current));
+    await runTurn(extractRequest(current), extractMessage(current), EXTRACT_ACTIVITY);
   }
 
   async function sendChat(text: string, mentionedIds: string[] = []) {
-    await runTurn(chatRequest(current, text, mentionedIds), text);
+    await runTurn(chatRequest(current, text, mentionedIds), text, CHAT_ACTIVITY);
   }
 
   function clearChatHistory() {
@@ -172,6 +175,7 @@ export default function ExperiencePage() {
     if (current.chatHistory.length === 0) return;
     if (!confirm("清空对话历史？已提取的 highlights 不会被删除，但对话上下文会丢失。")) return;
     setCurrent((c) => ({ ...c, chatHistory: [] }));
+    setActivities({});
     toast("已清空对话");
   }
 
@@ -376,11 +380,6 @@ export default function ExperiencePage() {
               </Link>
             </p>
           )}
-          {configMissing.length === 0 && showProgress && (
-            <div className="max-h-[50%] shrink-0 overflow-y-auto px-3 pt-2">
-              <RunProgress key={runKey} view={runView} connectionLost={connectionLost} />
-            </div>
-          )}
           <ChatPanel
             className="min-h-0 flex-1"
             messages={current.chatHistory}
@@ -390,6 +389,15 @@ export default function ExperiencePage() {
             mentionables={current.highlights.map(
               (h, i): MentionItem => ({ id: String(i), label: h.title || `Highlight ${i + 1}` })
             )}
+            isHidden={isExtractMessage}
+            beforeMessage={(i) => {
+              const activity = activities[i];
+              return activity ? (
+                <InlineActivity view={activity.view} phrases={CHAT_ACTIVITY} live={false} connectionLost={activity.connectionLost} />
+              ) : null;
+            }}
+            pending={<InlineActivity view={liveView} phrases={livePhrases} live />}
+            scrollKey={liveView.lastSeq}
           />
         </div>
       </div>

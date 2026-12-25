@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type MentionItem = { id: string; label: string };
@@ -14,6 +14,14 @@ type Props = {
   className?: string;
   /** When provided, typing "@" opens a picker over these items (e.g. highlights to target). */
   mentionables?: MentionItem[];
+  /** Messages kept in `messages` but not shown (e.g. the pasted experience on /experience). */
+  isHidden?: (message: ChatMessage, index: number) => boolean;
+  /** Rendered directly above message `index` (e.g. the run activity of an assistant reply). */
+  beforeMessage?: (index: number) => ReactNode;
+  /** Shown at the end of the list while sending, instead of the default "思考中…" line. */
+  pending?: ReactNode;
+  /** Changes of this value also scroll the list to the bottom (e.g. a live status line updating). */
+  scrollKey?: unknown;
 };
 
 type ActiveMention = { start: number; query: string };
@@ -29,7 +37,9 @@ function detectMention(value: string, cursor: number): ActiveMention | null {
   return { start: atIndex, query };
 }
 
-export function ChatPanel({ messages, onSend, sending, placeholder, className, mentionables }: Props) {
+export function ChatPanel({
+  messages, onSend, sending, placeholder, className, mentionables, isHidden, beforeMessage, pending, scrollKey,
+}: Props) {
   const [input, setInput] = useState("");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
@@ -40,13 +50,15 @@ export function ChatPanel({ messages, onSend, sending, placeholder, className, m
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, sending]);
+  }, [messages, sending, scrollKey]);
 
   useEffect(() => {
     if (pendingCursorRef.current === null || !textareaRef.current) return;
     textareaRef.current.selectionStart = textareaRef.current.selectionEnd = pendingCursorRef.current;
     pendingCursorRef.current = null;
   }, [input]);
+
+  const shown = messages.map((m, i) => ({ m, i })).filter(({ m, i }) => !isHidden?.(m, i));
 
   const matches =
     mentionables && activeMention
@@ -109,23 +121,25 @@ export function ChatPanel({ messages, onSend, sending, placeholder, className, m
 
   return (
     <div className={`flex min-h-0 flex-col ${className ?? ""}`}>
-      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-        {messages.length === 0 && (
+      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-2">
+        {shown.length === 0 && !(sending && pending !== undefined) && (
           <p className="p-2 text-sm text-neutral-500">{placeholder ?? "说点什么开始对话…"}</p>
         )}
-        {messages.map((m, i) => (
-          <div
-            key={i}
-            className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${
-              m.role === "user"
-                ? "ml-auto bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-                : "bg-neutral-100 dark:bg-neutral-800"
-            }`}
-          >
-            {m.content}
-          </div>
+        {shown.map(({ m, i }) => (
+          <Fragment key={i}>
+            {beforeMessage?.(i)}
+            <div
+              className={`max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ${
+                m.role === "user"
+                  ? "ml-auto bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                  : "bg-neutral-100 dark:bg-neutral-800"
+              }`}
+            >
+              {m.content}
+            </div>
+          </Fragment>
         ))}
-        {sending && <div className="px-2 text-xs text-neutral-500">思考中…，请勿离开页面</div>}
+        {sending && (pending ?? <div className="px-2 text-xs text-neutral-500">思考中…，请勿离开页面</div>)}
       </div>
       <div className="relative flex gap-2 border-t border-neutral-200 p-2 dark:border-neutral-800">
         {activeMention && matches.length > 0 && (

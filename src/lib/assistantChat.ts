@@ -3,6 +3,7 @@ import { z } from "zod";
 import { assistantResultSchema, type AssistantResult } from "./assistantResult";
 import type { WireEvent } from "./generationEvents";
 import { streamRun, type StreamOptions } from "./generateClient";
+import { skillNameArg, THINKING_LINE, type ActivityPhrases } from "./inlineActivity";
 import { createRunViewReducer } from "./runView";
 
 const ENDPOINT = "/api/assistant";
@@ -34,8 +35,13 @@ export function readStoredMessages(raw: string | null): ChatMessage[] {
   return parsed.success ? parsed.data.messages : [];
 }
 
+/** Only role and content: what the drawer keeps beside a message (its run activity) is neither saved nor sent. */
+function plain(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map(({ role, content }) => ({ role, content }));
+}
+
 export function storedState(messages: ChatMessage[]): string {
-  return JSON.stringify({ messages });
+  return JSON.stringify({ messages: plain(messages) });
 }
 
 /** ChatPanel's mention ids that name a skill of the list, once each. */
@@ -48,7 +54,7 @@ export function mentionedSkills(ids: string[], mentionables: MentionItem[]): str
 export function assistantRequest(
   messages: ChatMessage[], text: string, mentionedIds: string[], mentionables: MentionItem[],
 ): AssistantRequest {
-  return { message: text, mentionedSkills: mentionedSkills(mentionedIds, mentionables), history: messages.slice(-SENT_HISTORY) };
+  return { message: text, mentionedSkills: mentionedSkills(mentionedIds, mentionables), history: plain(messages.slice(-SENT_HISTORY)) };
 }
 
 /** The assistant message a finished turn adds. `null`: RUN_FINISHED arrived without a result of the expected shape. */
@@ -66,6 +72,17 @@ export function parseMentionables(data: unknown): MentionItem[] {
 
 /** The progress-panel reducer of the drawer: RUN_FINISHED carries an AssistantResult. */
 export const reduceAssistantRunView = createRunViewReducer(assistantResultSchema);
+
+/** How the drawer's inline run activity names the assistant's skill tools. */
+export const ASSISTANT_ACTIVITY: ActivityPhrases = {
+  start: THINKING_LINE,
+  tools: {
+    list_skills: { label: "查看 skill 列表", live: "正在查看 skill 列表" },
+    read_skill: { label: "读取 skill", live: "正在读取 skill", arg: skillNameArg },
+    write_skill: { label: "写入 skill", live: "正在写入 skill", arg: skillNameArg },
+    delete_skill: { label: "删除 skill", live: "正在删除 skill", arg: skillNameArg },
+  },
+};
 
 export function streamAssistant(body: AssistantRequest, onEvent: (event: WireEvent) => void, opts?: StreamOptions): Promise<void> {
   return streamRun(ENDPOINT, body, onEvent, opts);

@@ -2,6 +2,7 @@
 import { distillResultSchema, type DistillResult, type HighlightResult } from "./distillResult";
 import type { WireEvent } from "./generationEvents";
 import { streamRun, type StreamOptions } from "./generateClient";
+import { THINKING_LINE, type ActivityPhrases } from "./inlineActivity";
 import { createRunViewReducer } from "./runView";
 
 const ENDPOINT = "/api/experience/distill";
@@ -41,6 +42,14 @@ function recentHistory(draft: DistillDraft): ChatMessage[] {
 /** The user message the conversation shows for "提取 Highlights". */
 export function extractMessage(draft: DistillDraft): string {
   return `Type: ${draft.type}\nTitle: ${draft.title}\nOrganization: ${draft.org}\n\nRaw description:\n${draft.rawInput}`;
+}
+
+// The shape extractMessage produces; the title and organization inputs are single-line.
+const EXTRACT_MESSAGE = /^Type: (?:intern|project)\nTitle: [^\n]*\nOrganization: [^\n]*\n\nRaw description:\n/;
+
+/** Whether a message is one "提取 Highlights" added (the pasted experience): the chat does not show it. */
+export function isExtractMessage(message: ChatMessage): boolean {
+  return message.role === "user" && EXTRACT_MESSAGE.test(message.content);
 }
 
 /** "提取 Highlights": a fresh extraction from the raw text; the conversation so far goes along as history. */
@@ -83,7 +92,16 @@ export function applyDistillOutcome<T extends DistillDraft>(draft: T, outcome: D
   return outcome.highlights ? { ...next, highlights: outcome.highlights } : next;
 }
 
-/** The progress-panel reducer of /experience: RUN_FINISHED carries a DistillResult. */
+/** The chat index the assistant reply of a turn started now gets: after the turn's own user message. */
+export function replyIndex(draft: Pick<DistillDraft, "chatHistory">): number {
+  return draft.chatHistory.length + 1;
+}
+
+/** The inline run activity's wording: the run has no tools, only the model's thoughts and its submission. */
+export const EXTRACT_ACTIVITY: ActivityPhrases = { start: "正在提取 Highlights…", tools: {} };
+export const CHAT_ACTIVITY: ActivityPhrases = { start: THINKING_LINE, tools: {} };
+
+/** The run-view reducer of /experience: RUN_FINISHED carries a DistillResult. */
 export const reduceDistillRunView = createRunViewReducer(distillResultSchema);
 
 export function streamDistill(body: DistillRequest, onEvent: (event: WireEvent) => void, opts?: StreamOptions): Promise<void> {

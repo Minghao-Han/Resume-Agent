@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import { ChatPanel, type ChatMessage, type MentionItem } from "./ChatPanel";
-import { RunProgress } from "./RunProgress";
+import { InlineActivity } from "./InlineActivity";
 import { apiGet } from "@/lib/apiClient";
 import {
-  assistantOutcome, assistantRequest, parseMentionables, readStoredMessages, reduceAssistantRunView, storedState,
-  streamAssistant,
+  ASSISTANT_ACTIVITY, assistantOutcome, assistantRequest, parseMentionables, readStoredMessages, reduceAssistantRunView,
+  storedState, streamAssistant,
 } from "@/lib/assistantChat";
 import type { AssistantResult } from "@/lib/assistantResult";
 import type { WireEvent } from "@/lib/generationEvents";
 import { generateErrorOutcome } from "@/lib/generatePageView";
+import type { ChatActivity } from "@/lib/inlineActivity";
 import { initialRunView, type RunView } from "@/lib/runView";
 import { missingLabels } from "@/lib/settings/settingsView";
 import { toast } from "@/lib/toast";
@@ -24,21 +25,21 @@ const PANEL_HEIGHT = 512;
 const GAP = 12;
 const DRAG_THRESHOLD = 4;
 
+/** A chat message plus, for an assistant reply, the run that produced it (local only: never saved or sent). */
+type DrawerMessage = ChatMessage & { activity?: ChatActivity<AssistantResult> };
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
 export function AssistantDrawer() {
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<DrawerMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [sending, setSending] = useState(false);
   const [mentionables, setMentionables] = useState<MentionItem[]>([]);
-  const [runView, dispatch] = useReducer(reduceAssistantRunView, initialRunView);
-  // Bumped per turn so the progress panel forgets the previous run's expand/collapse choices.
-  const [runKey, setRunKey] = useState(0);
-  const [connectionLost, setConnectionLost] = useState(false);
-  const [showProgress, setShowProgress] = useState(false);
+  // The running turn's view, shown as the live activity line at the end of the conversation.
+  const [liveView, setLiveView] = useState<RunView<AssistantResult>>(initialRunView);
   const [configMissing, setConfigMissing] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   // Vertical position only — horizontally the tab always stays flush against
@@ -89,7 +90,6 @@ export function AssistantDrawer() {
   function clearConversation() {
     if (sending) return;
     setMessages([]);
-    setShowProgress(false);
     setConfigMissing([]);
     toast("已清空对话");
   }
@@ -99,34 +99,33 @@ export function AssistantDrawer() {
     const controller = new AbortController();
     abortRef.current = controller;
     setConfigMissing([]);
-    setConnectionLost(false);
-    setRunKey((k) => k + 1);
-    setShowProgress(true);
+    setLiveView(initialRunView);
     setSending(true);
     setMessages((m) => [...m, { role: "user", content: text }]);
-    // The same pure reducer as the panel, folded locally so the final result is at hand when the stream ends.
+    // Folded locally so the final view is at hand when the stream ends; the live line gets every step.
     let view: RunView<AssistantResult> = initialRunView;
     let runStarted = false;
     const onEvent = (event: WireEvent) => {
       if (event.type === "RUN_STARTED") runStarted = true;
       view = reduceAssistantRunView(view, event);
-      dispatch(event);
+      setLiveView(view);
     };
     try {
       await streamAssistant(request, onEvent, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const outcome = assistantOutcome(view.result);
       if (outcome.toast) toast(outcome.toast);
-      setMessages((m) => [...m, { role: "assistant", content: outcome.message }]);
+      const activity = { view, connectionLost: false };
+      setMessages((m) => [...m, { role: "assistant", content: outcome.message, activity }]);
     } catch (err) {
       if (controller.signal.aborted) return;
       const outcome = generateErrorOutcome(err, runStarted);
       if ("missing" in outcome) {
         setConfigMissing(outcome.missing);
       } else {
-        setConnectionLost(outcome.connectionLost);
         toast(outcome.message);
-        setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${outcome.message}` }]);
+        const activity = view.phase === "idle" ? undefined : { view, connectionLost: outcome.connectionLost };
+        setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${outcome.message}`, activity }]);
       }
     } finally {
       if (abortRef.current === controller) setSending(false);
@@ -214,11 +213,6 @@ export function AssistantDrawer() {
               </Link>
             </p>
           )}
-          {configMissing.length === 0 && showProgress && (
-            <div className="max-h-[40%] shrink-0 overflow-y-auto px-3 pt-2">
-              <RunProgress key={runKey} view={runView} connectionLost={connectionLost} />
-            </div>
-          )}
           <ChatPanel
             className="min-h-0 flex-1"
             messages={messages}
@@ -226,6 +220,14 @@ export function AssistantDrawer() {
             sending={sending}
             placeholder="让我查看或修改 skills/ 下的 skill…"
             mentionables={mentionables}
+            beforeMessage={(i) => {
+              const activity = messages[i]?.activity;
+              return activity ? (
+                <InlineActivity view={activity.view} phrases={ASSISTANT_ACTIVITY} live={false} connectionLost={activity.connectionLost} />
+              ) : null;
+            }}
+            pending={<InlineActivity view={liveView} phrases={ASSISTANT_ACTIVITY} live />}
+            scrollKey={liveView.lastSeq}
           />
         </div>
       )}

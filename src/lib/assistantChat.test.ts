@@ -37,6 +37,11 @@ describe("storedState", () => {
   it("saves only the messages", () => {
     expect(JSON.parse(storedState(history))).toEqual({ messages: history });
   });
+
+  it("does not save what the drawer keeps beside a message", () => {
+    const withActivity = [{ ...history[1], activity: { view: initialRunView, connectionLost: false } }];
+    expect(JSON.parse(storedState(withActivity))).toEqual({ messages: [history[1]] });
+  });
 });
 
 describe("mentionedSkills", () => {
@@ -55,6 +60,11 @@ describe("assistantRequest", () => {
   it("sends at most the last 20 messages", () => {
     const long = Array.from({ length: 30 }, (_, i): ChatMessage => ({ role: "user", content: `m${i}` }));
     expect(assistantRequest(long, "x", [], mentionables).history).toEqual(long.slice(-20));
+  });
+
+  it("sends only the role and content of each earlier message", () => {
+    const withActivity = [{ ...history[1], activity: { view: initialRunView, connectionLost: false } }];
+    expect(assistantRequest(withActivity, "x", [], mentionables).history).toEqual([history[1]]);
   });
 });
 

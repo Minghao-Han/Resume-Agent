@@ -2,8 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import type { DistillResult } from "./distillResult";
 import {
   applyDistillOutcome, chatRequest, distillOutcome, extractMessage, extractRequest, mentionedIndexes,
-  reduceDistillRunView, streamDistill, withChatMessage, type DistillDraft,
+  isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillDraft, EXTRACT_ACTIVITY,
 } from "./experienceDistill";
+import { liveStatusLine } from "./inlineActivity";
 import { initialRunView } from "./runView";
 
 const highlight = {
@@ -106,6 +107,43 @@ describe("reduceDistillRunView", () => {
   it("stores a distill result as the final result", () => {
     const event = { type: "RUN_FINISHED" as const, seq: 2, ts: "t", data: succeeded };
     expect(reduceDistillRunView(initialRunView, event).result).toEqual(succeeded);
+  });
+});
+
+describe("isExtractMessage", () => {
+  const draft: DistillDraft = {
+    type: "intern", title: "后端实习", org: "N7", rawInput: "做了缓存\n\n提升 30%", highlights: [], chatHistory: [],
+  };
+
+  it("recognises the message the extract button adds", () => {
+    expect(isExtractMessage({ role: "user", content: extractMessage(draft) })).toBe(true);
+  });
+
+  it("recognises it with empty title and organization", () => {
+    expect(isExtractMessage({ role: "user", content: extractMessage({ ...draft, title: "", org: "" }) })).toBe(true);
+  });
+
+  it("leaves a message the user typed alone", () => {
+    expect(isExtractMessage({ role: "user", content: "第二条再量化一下" })).toBe(false);
+  });
+
+  it("leaves an assistant message alone even if it looks the same", () => {
+    expect(isExtractMessage({ role: "assistant", content: extractMessage(draft) })).toBe(false);
+  });
+});
+
+describe("replyIndex", () => {
+  it("is the index after the user message the turn adds", () => {
+    expect(replyIndex({ chatHistory: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }] })).toBe(3);
+  });
+});
+
+describe("EXTRACT_ACTIVITY", () => {
+  it("says it is extracting before the first step", () => {
+    const view = { ...initialRunView, phase: "running" as const, tasks: [
+      { index: 1, title: "t", skill: "s", generated: false, status: "running" as const, entries: [] },
+    ] };
+    expect(liveStatusLine(view, EXTRACT_ACTIVITY)).toBe("正在提取 Highlights…");
   });
 });
 
