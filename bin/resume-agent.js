@@ -62,7 +62,7 @@ function ensureDataDir() {
 // no matter which cwd the user launches from, DATABASE_URL always points at
 // the fixed, per-user data directory.
 // ---------------------------------------------------------------------------
-function setEnv({ dbPath, storageDir }) {
+function setEnv({ dataDir, dbPath, storageDir }) {
   // Prisma's `file:` datasource URLs are always documented/used with forward
   // slashes, regardless of platform (see the checked-in .env's
   // `file:./dev.db`) — on Windows, `dbPath` from path.join() is backslash-
@@ -78,8 +78,11 @@ function setEnv({ dbPath, storageDir }) {
   // If app code elsewhere also reads/writes storage/resumes via a relative
   // path, it should read this env var too, instead of joining process.cwd().
   process.env.RESUME_STORAGE_DIR = storageDir;
+  // The agent runtime reads its .env, user skills, plan cache and run logs from here.
+  process.env.RESUME_AGENT_DATA_DIR = dataDir;
   log(`DATABASE_URL = ${process.env.DATABASE_URL}`);
   log(`RESUME_STORAGE_DIR = ${process.env.RESUME_STORAGE_DIR}`);
+  log(`RESUME_AGENT_DATA_DIR = ${process.env.RESUME_AGENT_DATA_DIR}`);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,147 @@
+// Composition root of the agent framework: the only place it touches the real disk.
+import * as fsp from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  AgentRuntime, consoleSubscriber, EventBus, jsonlSubscriber, OpenAiLlmClient, PlanCache, SkillStore,
+  type AgentFlags, type CacheFs, type EventSubscriber, type GeneratedSkillPolicy, type LlmClient, type LlmConfig,
+  type SkillFs, type ToolRegistry,
+} from "@/lib/framework";
+import { LlmSettingsStore, type EnvFileFs } from "@/lib/settings/llmSettings";
+
+/** The subset of node:fs/promises the app uses; tests pass a fake. */
+export interface DiskFs {
+  readdir(path: string): Promise<string[]>;
+  readFile(path: string, encoding: "utf8"): Promise<string>;
+  writeFile(path: string, content: string, options?: { mode?: number }): Promise<void>;
+  appendFile(path: string, content: string): Promise<void>;
+  mkdir(path: string, options: { recursive: true }): Promise<unknown>;
+  rename(from: string, to: string): Promise<void>;
+  chmod(path: string, mode: number): Promise<void>;
+}
+
+export const nodeDisk: DiskFs = {
+  readdir: (path) => fsp.readdir(path),
+  readFile: (path, encoding) => fsp.readFile(path, encoding),
+  writeFile: (path, content, options) => fsp.writeFile(path, content, options),
+  appendFile: (path, content) => fsp.appendFile(path, content),
+  mkdir: (path, options) => fsp.mkdir(path, options),
+  rename: (from, to) => fsp.rename(from, to),
+  chmod: (path, mode) => fsp.chmod(path, mode),
+};
+
+const OWNER_ONLY = 0o600;
+
+function hasCode(err: unknown, ...codes: string[]): boolean {
+  return err instanceof Error && codes.includes((err as NodeJS.ErrnoException).code ?? "");
+}
+
+async function readOrNull(disk: DiskFs, path: string): Promise<string | null> {
+  try {
+    return await disk.readFile(path, "utf8");
+  } catch (err) {
+    if (hasCode(err, "ENOENT")) return null;
+    throw err;
+  }
+}
+
+export function createSkillFs(disk: DiskFs = nodeDisk): SkillFs {
+  return {
+    async readdir(dir) {
+      try {
+        return await disk.readdir(dir);
+      } catch (err) {
+        // A missing root, or a stray file such as README.md in a skills root, holds no skills.
+        if (hasCode(err, "ENOENT", "ENOTDIR")) return [];
+        throw err;
+      }
+    },
+    readFile: (path) => disk.readFile(path, "utf8"),
+    writeFile: (path, content) => disk.writeFile(path, content),
+    async mkdir(dir) {
+      await disk.mkdir(dir, { recursive: true });
+    },
+  };
+}
+
+export function createCacheFs(disk: DiskFs = nodeDisk): CacheFs {
+  return {
+    readFile: (path) => readOrNull(disk, path),
+    async writeFile(path, content) {
+      await disk.mkdir(dirname(path), { recursive: true });
+      await disk.writeFile(path, content);
+    },
+  };
+}
+
+export function createEnvFileFs(disk: DiskFs = nodeDisk): EnvFileFs {
+  return {
+    read: (path) => readOrNull(disk, path),
+    async write(path, content) {
+      const temp = `${path}.tmp`;
+      await disk.mkdir(dirname(path), { recursive: true });
+      await disk.writeFile(temp, content, { mode: OWNER_ONLY });
+      await disk.rename(temp, path);
+      // The mode option only applies when the temp file is created; make sure the result is owner-only.
+      await disk.chmod(path, OWNER_ONLY);
+    },
+  };
+}
+
+export function createAppendFile(disk: DiskFs = nodeDisk): (path: string, line: string) => Promise<void> {
+  return async (path, line) => {
+    await disk.mkdir(dirname(path), { recursive: true });
+    await disk.appendFile(path, line);
+  };
+}
+
+export type AppPaths = { dataDir: string; envFile: string; skillRoots: string[]; planCacheDir: string; runLogDir: string };
+
+export function resolveAppPaths(env: Record<string, string | undefined>, cwd: string): AppPaths {
+  const dataDir = env.RESUME_AGENT_DATA_DIR || cwd;
+  // bin/resume-agent.js pins cwd to the package root, so <cwd>/skills holds the built-in skills.
+  const builtInRoot = join(cwd, "skills");
+  const userRoot = join(dataDir, "skills");
+  return {
+    dataDir,
+    envFile: join(dataDir, ".env"),
+    skillRoots: userRoot === builtInRoot ? [builtInRoot] : [builtInRoot, userRoot],
+    planCacheDir: join(dataDir, "storage", "agent", "plan-cache"),
+    runLogDir: join(dataDir, "storage", "agent", "runs"),
+  };
+}
+
+export function defaultAppPaths(): AppPaths {
+  return resolveAppPaths(process.env, process.cwd());
+}
+
+export function defaultLlmSettingsStore(): LlmSettingsStore {
+  return new LlmSettingsStore(defaultAppPaths().envFile, createEnvFileFs(), process.env);
+}
+
+export type RunSetup = { runtime: AgentRuntime; bus: EventBus };
+
+export function createRun(opts: {
+  config: LlmConfig; flags: AgentFlags; paths: AppPaths; tools: ToolRegistry;
+  policy?: GeneratedSkillPolicy; subscribers?: EventSubscriber[];
+  llm?: LlmClient; disk?: DiskFs; log?: (line: string) => void;
+}): RunSetup {
+  const { config, flags, paths, tools, policy, subscribers = [], disk = nodeDisk } = opts;
+  const log = opts.log ?? ((line: string) => console.log(line));
+
+  const bus = new EventBus({ capacity: flags.eventQueueCapacity });
+  bus.subscribe(consoleSubscriber(log));
+  if (flags.logResultMap) bus.subscribe(jsonlSubscriber(paths.runLogDir, createAppendFile(disk)));
+  for (const subscriber of subscribers) bus.subscribe(subscriber);
+
+  const runtime = new AgentRuntime({
+    llm: opts.llm ?? new OpenAiLlmClient(config),
+    tools,
+    skillStore: new SkillStore(paths.skillRoots, createSkillFs(disk)),
+    planCache: new PlanCache(paths.planCacheDir, createCacheFs(disk)),
+    bus,
+    flags,
+    log,
+    generatedSkillPolicy: policy,
+  });
+  return { runtime, bus };
+}
