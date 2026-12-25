@@ -3,9 +3,6 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { errorResponse } from "@/lib/apiError";
 
-// The `calibration` column is left over from the retired template analysis; nothing reads it.
-const OMIT_UNUSED = { calibration: true } as const;
-
 type RouteParams = { params: Promise<{ id: string }> };
 
 const updateSchema = z.object({
@@ -17,7 +14,7 @@ const updateSchema = z.object({
 export async function GET(_request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
-    const template = await prisma.resumeTemplate.findUnique({ where: { id }, omit: OMIT_UNUSED });
+    const template = await prisma.resumeTemplate.findUnique({ where: { id } });
     if (!template) return NextResponse.json({ error: "not found" }, { status: 404 });
     return NextResponse.json(template);
   } catch (err) {
@@ -32,7 +29,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
     if (body.isDefault) {
       await prisma.resumeTemplate.updateMany({ data: { isDefault: false } });
     }
-    const updated = await prisma.resumeTemplate.update({ where: { id }, data: body, omit: OMIT_UNUSED });
+    const updated = await prisma.resumeTemplate.update({ where: { id }, data: body });
     return NextResponse.json(updated);
   } catch (err) {
     return errorResponse(err);
