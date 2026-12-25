@@ -16,19 +16,19 @@ function toolsTagged(toolNames: string[], tag: string, tools: ToolInfo[]): strin
 export function findGeneratedToolProblems(
   skill: { name: string; tools: string[] }, tools: ToolInfo[], policy?: GeneratedSkillPolicy,
 ): string[] {
-  const label = `生成的 skill「${skill.name}」`;
+  const label = `Generated skill "${skill.name}"`;
   const problems: string[] = [];
   const access = new Map(tools.map((t) => [t.name, t.access]));
   for (const name of skill.tools) {
     const toolAccess = access.get(name);
-    if (toolAccess !== undefined && toolAccess !== "read") problems.push(`${label}不能使用非只读工具「${name}」`);
+    if (toolAccess !== undefined && toolAccess !== "read") problems.push(`${label} may not use the non-read-only tool "${name}"`);
   }
   for (const { sink, source } of policy?.isolate ?? []) {
     const sinkTools = toolsTagged(skill.tools, sink, tools);
     const sourceTools = toolsTagged(skill.tools, source, tools);
     if (sinkTools.length > 0 && sourceTools.length > 0) {
       problems.push(
-        `${label}不能同时使用「${sink}」类工具(${sinkTools.join("、")})和「${source}」类工具(${sourceTools.join("、")})`,
+        `${label} may not use "${sink}" tools (${sinkTools.join(", ")}) together with "${source}" tools (${sourceTools.join(", ")})`,
       );
     }
   }
@@ -79,7 +79,7 @@ export function findTaintedDependencyProblems(input: {
       for (const upstream of upstreamOf(task.index, plan)) {
         if (toolsTagged(toolsOfTask(upstream), source, tools).length === 0) continue;
         problems.push(
-          `任务 ${task.index} 使用生成的 skill「${skill}」(含「${sink}」类工具),不能依赖使用「${source}」类工具的任务 ${upstream}`,
+          `Task ${task.index} uses generated skill "${skill}" (which has "${sink}" tools) and may not depend on task ${upstream}, which uses "${source}" tools`,
         );
       }
     }

@@ -23,7 +23,7 @@ describe("truncateHook", () => {
   it("truncates an oversized result and says so", () => {
     const result = new HookChain([truncateHook(10)]).after(call("echo"), "x".repeat(50), ctx);
     expect(String(result).startsWith("x".repeat(10))).toBe(true);
-    expect(String(result)).toContain("已截断");
+    expect(String(result)).toContain("[Truncated");
   });
 
   it("returns a small result unchanged, keeping its type", () => {
@@ -34,7 +34,7 @@ describe("truncateHook", () => {
   it("measures non-string results by JSON length", () => {
     const result = new HookChain([truncateHook(10)]).after(call("echo"), { a: "y".repeat(50) }, ctx);
     expect(typeof result).toBe("string");
-    expect(String(result)).toContain("已截断");
+    expect(String(result)).toContain("[Truncated");
   });
 });
 

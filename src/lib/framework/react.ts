@@ -20,8 +20,8 @@ export type TaskEnv = {
   extraHooks?: ToolHook[]; now?: () => number; timeoutMs?: number;
 };
 
-const NO_TOOL_CALL_REMINDER = "请调用工具继续,或调用 submit_result 提交结果。";
-const STEPS_EXHAUSTED_NOTICE = "步数已用尽,请立即调用 submit_result 提交你目前最好的结果。";
+const NO_TOOL_CALL_REMINDER = "Call a tool to continue, or call submit_result to submit the result.";
+const STEPS_EXHAUSTED_NOTICE = "You have reached the step limit. Call submit_result now to submit your best result so far.";
 const STEPS_EXHAUSTED_ERROR = "步数用尽且未提交合格的结果。";
 const TIMEOUT_ERROR = "任务超时。";
 
@@ -66,8 +66,8 @@ function toToolContent(observation: unknown): string {
 function buildMessages(request: TaskRequest): LlmMessage[] {
   const parts = [
     request.instruction,
-    `运行输入:\n${toJson(request.input)}`,
-    ...request.deps.map((dep) => `任务 ${dep.index}(${dep.title})的结果:\n${toJson(dep.output)}`),
+    `Run input:\n${toJson(request.input)}`,
+    ...request.deps.map((dep) => `Result of task ${dep.index} (${dep.title}):\n${toJson(dep.output)}`),
   ];
   return [
     { role: "system", content: request.systemPrompt },
@@ -77,7 +77,7 @@ function buildMessages(request: TaskRequest): LlmMessage[] {
 }
 
 function submitResultSpec(skill: StepSkill): LlmToolSpec {
-  return { name: SUBMIT_RESULT, description: "提交本任务的最终结果。", parameters: skill.output };
+  return { name: SUBMIT_RESULT, description: "Submit the final result of this task.", parameters: skill.output };
 }
 
 function buildToolSpecs(skill: StepSkill, tools: ToolRegistry): LlmToolSpec[] {
@@ -92,7 +92,7 @@ function makeHooks(allowed: string[], extra: ToolHook[] = []): HookChain {
 function checkSubmission(args: unknown, validateOutput: z.ZodType): CallOutcome {
   const parsed = validateOutput.safeParse(args);
   if (parsed.success) return { observation: null, isError: false, submitted: parsed.data };
-  return { observation: `提交的结果不符合格式要求:\n${z.prettifyError(parsed.error)}`, isError: true };
+  return { observation: `The submitted result does not match the required format:\n${z.prettifyError(parsed.error)}`, isError: true };
 }
 
 async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): Promise<CallOutcome> {
@@ -104,14 +104,14 @@ async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): 
     if (!decision.allow) return fail(decision.reason);
     if (call.name === SUBMIT_RESULT) return checkSubmission(call.args, turn.validateOutput);
     const tool = turn.env.tools.get(call.name);
-    if (!tool) return fail(`工具 ${call.name} 未注册。`);
+    if (!tool) return fail(`Tool ${call.name} is not registered.`);
     const parsed = tool.inputSchema.safeParse(call.args);
-    if (!parsed.success) return fail(`工具参数不合法:\n${z.prettifyError(parsed.error)}`);
+    if (!parsed.success) return fail(`Invalid tool arguments:\n${z.prettifyError(parsed.error)}`);
     if (turn.state.finished) return fail(TIMEOUT_ERROR);
     const result = await tool.execute(parsed.data, turn.ctx);
     return { observation: hooks.after(hookCall, result, turn.ctx), isError: false };
   } catch (err) {
-    return fail(`工具调用出错:${errorMessage(err)}`);
+    return fail(`Tool call failed: ${errorMessage(err)}`);
   }
 }
 

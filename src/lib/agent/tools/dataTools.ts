@@ -11,7 +11,7 @@ const getHighlightsSchema = z.object({
   fields: z
     .array(z.enum(HIGHLIGHT_FIELDS))
     .min(1)
-    .refine((fields) => new Set(fields).size === fields.length, { message: "fields 不能重复" }),
+    .refine((fields) => new Set(fields).size === fields.length, { message: "fields must not contain duplicates" }),
 });
 
 const templateInputSchema = z.looseObject({ templateId: z.string().min(1) });
@@ -35,12 +35,13 @@ export function createDataTools(data: ResumeData): Tool[] {
       name: "get_highlights",
       description:
         `Fetch specific highlights by highlight id (1 to ${MAX_HIGHLIGHT_IDS}). Each result has its id, its ` +
-        "experience's header and only the columns named in fields. " +
-        `Selectable columns: ${HIGHLIGHT_FIELDS.join(", ")}. Ids that do not exist are listed in missing.`,
+        "experience's header and only the requested columns: the ones named in fields, or, when the fields " +
+        "parameter is not offered, a preset set of columns. " +
+        `Columns: ${HIGHLIGHT_FIELDS.join(", ")}. Ids that do not exist are listed in missing.`,
       inputSchema: getHighlightsSchema,
       execute: async ({ ids, fields }) => {
         const highlights = await data.getHighlights(ids, fields);
-        if (highlights.length === 0) return { error: "没有找到这些 id 对应的亮点。" };
+        if (highlights.length === 0) return { error: "No highlights were found for these ids." };
         const found = new Set(highlights.map((h) => h.id));
         return { highlights, missing: ids.filter((id) => !found.has(id)) };
       },
@@ -60,9 +61,9 @@ export function createDataTools(data: ResumeData): Tool[] {
       inputSchema: z.object({}),
       execute: async (_args, ctx) => {
         const input = templateInputSchema.safeParse(ctx.input);
-        if (!input.success) return { error: "运行输入缺少 templateId。" };
+        if (!input.success) return { error: "The run input is missing templateId." };
         const source = await data.getTemplateSource(input.data.templateId);
-        if (source === null) return { error: "模板不存在。" };
+        if (source === null) return { error: "The template does not exist." };
         return { source: sanitizeTemplateSource(source, await data.getProfile()) };
       },
     }),

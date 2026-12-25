@@ -285,7 +285,7 @@ describe("AgentRuntime.runPlan", () => {
     expect(result).toMatchObject({ status: "succeeded", output: { doc: "fresh" } });
     expect(result.resultMap.get(0)?.output).toMatchObject({ fromCache: false });
     expect([...result.resultMap.values()].map((r) => r.skill)).not.toContain("probe");
-    expect(logs).toContainEqual(expect.stringContaining("任务 2"));
+    expect(logs).toContainEqual(expect.stringContaining("Task 2"));
   });
 
   it("fails with a timeout when planning never returns", async () => {

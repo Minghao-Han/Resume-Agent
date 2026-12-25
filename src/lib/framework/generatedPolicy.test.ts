@@ -27,7 +27,7 @@ describe("findGeneratedToolProblems", () => {
 
   it("rejects a non-read tool even without a policy", () => {
     expect(findGeneratedToolProblems({ name: "writer", tools: ["save"] }, tools)).toEqual([
-      "生成的 skill「writer」不能使用非只读工具「save」",
+      'Generated skill "writer" may not use the non-read-only tool "save"',
     ]);
   });
 });
@@ -42,7 +42,7 @@ describe("findTaintedDependencyProblems", () => {
 
   it("rejects a generated sink skill whose task depends indirectly on a source task", () => {
     const problems = findTaintedDependencyProblems({ ...chain, generatedNames: new Set(["research"]) });
-    expect(problems).toEqual([expect.stringMatching(/任务 3.*research.*任务 1/)]);
+    expect(problems).toEqual([expect.stringMatching(/Task 3.*research.*task 1/)]);
   });
 
   it("does not restrict hand-written skills", () => {

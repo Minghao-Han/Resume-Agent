@@ -22,20 +22,20 @@ export function validatePlan(plan: Plan): string[] {
   const n = tasks.length;
 
   if (n < 1 || n > MAX_PLAN_TASKS) {
-    return [`任务数量必须在 1 到 ${MAX_PLAN_TASKS} 之间,当前为 ${n}`];
+    return [`The number of tasks must be between 1 and ${MAX_PLAN_TASKS}; it is ${n}`];
   }
 
   const indexErrors: string[] = [];
   const seen = new Set<number>();
   for (const t of tasks) {
-    if (seen.has(t.index)) indexErrors.push(`任务序号 ${t.index} 重复`);
+    if (seen.has(t.index)) indexErrors.push(`Task index ${t.index} is duplicated`);
     seen.add(t.index);
   }
   for (let i = 1; i <= n; i++) {
-    if (!seen.has(i)) indexErrors.push(`任务序号必须恰为 1 到 ${n},缺少 ${i}`);
+    if (!seen.has(i)) indexErrors.push(`Task indexes must be exactly 1 to ${n}; ${i} is missing`);
   }
   for (const t of tasks) {
-    if (t.index < 1 || t.index > n) indexErrors.push(`任务序号 ${t.index} 超出 1 到 ${n} 的范围`);
+    if (t.index < 1 || t.index > n) indexErrors.push(`Task index ${t.index} is outside the range 1 to ${n}`);
   }
   if (indexErrors.length > 0) return indexErrors;
 
@@ -43,9 +43,9 @@ export function validatePlan(plan: Plan): string[] {
   for (const t of tasks) {
     const deps = new Set<number>();
     for (const d of t.dependsOn) {
-      if (d === t.index) depErrors.push(`任务 ${t.index} 不能依赖自身`);
-      else if (!seen.has(d)) depErrors.push(`任务 ${t.index} 依赖的任务 ${d} 不存在`);
-      if (deps.has(d)) depErrors.push(`任务 ${t.index} 重复依赖任务 ${d}`);
+      if (d === t.index) depErrors.push(`Task ${t.index} cannot depend on itself`);
+      else if (!seen.has(d)) depErrors.push(`Task ${t.index} depends on task ${d}, which does not exist`);
+      if (deps.has(d)) depErrors.push(`Task ${t.index} depends on task ${d} more than once`);
       deps.add(d);
     }
   }
@@ -66,7 +66,7 @@ export function validatePlan(plan: Plan): string[] {
   }
   if (remaining.size > 0) {
     const left = [...remaining.keys()].sort((a, b) => a - b).join(", ");
-    return [`任务依赖中存在环,涉及任务 ${left}`];
+    return [`The task dependencies contain a cycle involving tasks ${left}`];
   }
   return [];
 }

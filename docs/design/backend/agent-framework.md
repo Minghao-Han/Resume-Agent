@@ -1126,6 +1126,7 @@ src/app/experience/page.tsx            经历页
 - 进度面板的任务行加上模型档次("强档模型"等,取自 `TASK_STARTED` 的 `modelTier`),生成页也一样:owner 要看到用的是哪个模型;具体模型名在设置页里,事件里只有档次。
 - 新增的 step skill 会出现在 plan 运行时任务 0 的候选列表里,并改变 plan 缓存的键:生成流程会重新规划一次;`extract-highlights` 的说明只针对经历原文,不会被绑定到生成流程的任务上。
 - `core.ts` 仍被 `typstServerCompile.ts` 引用(取 `PROJECT_ROOT`),所以 `compile_document` 间接加载了 Agent SDK,留到阶段 6 移除 SDK 时处理:本阶段不得改动 `core.ts` 的 Agent SDK 部分。
+- 发给模型的文字(skill、代码里的 prompt、工具说明和给模型的反馈)一律用英文;给用户看的文字保持中文(owner 决定)。
 
 ## Open questions
 

@@ -10,7 +10,7 @@ describe("validatePlan", () => {
   });
 
   it("rejects a dependency cycle", () => {
-    expect(validatePlan({ tasks: [task(1, [2]), task(2, [1])] })).toEqual([expect.stringContaining("环")]);
+    expect(validatePlan({ tasks: [task(1, [2]), task(2, [1])] })).toEqual([expect.stringContaining("cycle")]);
   });
 
   it("lists only the tasks left in the cycle", () => {
@@ -39,7 +39,7 @@ describe("validatePlan", () => {
 
   it("skips cycle detection when an earlier check fails", () => {
     const errors = validatePlan({ tasks: [task(1, [2, 9]), task(2, [1])] });
-    expect(errors.some((e) => e.includes("环"))).toBe(false);
+    expect(errors.some((e) => e.includes("cycle"))).toBe(false);
     expect(errors).not.toEqual([]);
   });
 });

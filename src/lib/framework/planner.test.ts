@@ -49,7 +49,7 @@ describe("createPlan", () => {
     const llm = scriptedLlm([planCall(cyclic), planCall(valid)]);
     const { plan } = await createPlan(input, { llm });
     expect(plan.tasks).toEqual(valid);
-    expect(JSON.stringify(llm.requests[1].messages)).toContain("环");
+    expect(JSON.stringify(llm.requests[1].messages)).toContain("cycle");
   });
 
   it("gives up after the maximum number of attempts", async () => {

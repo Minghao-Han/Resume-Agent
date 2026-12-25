@@ -54,7 +54,7 @@ describe("data tools", () => {
 
   it("returns an error result when none of the ids exist", async () => {
     const tool = byName(createDataTools(fakeData()), "get_highlights");
-    expect(await tool.execute({ ids: ["nope"], fields: ["title"] }, ctx)).toEqual({ error: "没有找到这些 id 对应的亮点。" });
+    expect(await tool.execute({ ids: ["nope"], fields: ["title"] }, ctx)).toEqual({ error: "No highlights were found for these ids." });
   });
 
   it("accepts between 1 and 20 highlight ids", () => {
@@ -71,13 +71,21 @@ describe("data tools", () => {
     expect(schema.safeParse({ ids: ["h1"], fields: ["rawInput"] }).success).toBe(false);
   });
 
-  it("rejects a repeated field name", () => {
-    expect(schema.safeParse({ ids: ["h1"], fields: ["title", "title"] }).success).toBe(false);
+  it("rejects a repeated field name with an English message for the model", () => {
+    const parsed = schema.safeParse({ ids: ["h1"], fields: ["title", "title"] });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]?.message).toBe("fields must not contain duplicates");
   });
 
   it("lists every selectable column in the tool description", () => {
     const { description } = byName(createDataTools(fakeData()), "get_highlights");
     for (const field of HIGHLIGHT_FIELDS) expect(description).toContain(field);
+  });
+
+  it("describes the columns correctly whether or not fields is offered to the model", () => {
+    const { description } = byName(createDataTools(fakeData()), "get_highlights");
+    expect(description).toContain("requested columns");
+    expect(description).toMatch(/not offered.*preset/);
   });
 
   it("returns the run's template with personal fields rewritten from the profile", async () => {
@@ -88,6 +96,11 @@ describe("data tools", () => {
 
   it("reports a run input without a template id as an error result", async () => {
     const tool = byName(createDataTools(fakeData()), "get_template");
-    expect(await tool.execute({}, { ...ctx, input: {} })).toEqual({ error: expect.stringContaining("templateId") });
+    expect(await tool.execute({}, { ...ctx, input: {} })).toEqual({ error: "The run input is missing templateId." });
+  });
+
+  it("reports a missing template as an error result", async () => {
+    const tool = byName(createDataTools(fakeData()), "get_template");
+    expect(await tool.execute({}, ctx)).toEqual({ error: "The template does not exist." });
   });
 });

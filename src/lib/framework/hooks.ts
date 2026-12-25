@@ -41,7 +41,7 @@ export function whitelistHook(allowed: string[]): ToolHook {
     name: "whitelist",
     before(call) {
       if (call.name === SUBMIT_RESULT || set.has(call.name)) return { allow: true };
-      return { allow: false, reason: `工具 ${call.name} 不在本步骤的可用工具中。` };
+      return { allow: false, reason: `Tool ${call.name} is not among the tools available in this step.` };
     },
   };
 }
@@ -52,7 +52,7 @@ export function truncateHook(maxChars: number = MAX_TOOL_RESULT_CHARS): ToolHook
     after(_call, result) {
       const text = typeof result === "string" ? result : (JSON.stringify(result) ?? "");
       if (text.length <= maxChars) return result;
-      return `${text.slice(0, maxChars)}\n[已截断,原文共 ${text.length} 字符]`;
+      return `${text.slice(0, maxChars)}\n[Truncated; the original is ${text.length} characters long]`;
     },
   };
 }

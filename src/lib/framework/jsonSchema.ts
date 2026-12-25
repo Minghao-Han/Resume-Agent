@@ -17,6 +17,6 @@ export function validatorFromJsonSchema(schema: JsonSchema): z.ZodType {
     return z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    throw new InvalidSchemaError(`无效的 JSON Schema:${reason}`);
+    throw new InvalidSchemaError(`Invalid JSON Schema: ${reason}`);
   }
 }

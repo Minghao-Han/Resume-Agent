@@ -146,9 +146,9 @@ function errorMessage(e: unknown): string {
 }
 
 export const FRAMEWORK_PROMPT_SUFFIX = [
-  "完成后必须调用 submit_result 工具提交结果,参数必须符合它的格式。",
-  "每次调用工具前,先用一两句话说明你为什么这样做。",
-  "不要编造工具结果里没有的事实。",
+  "When you are done, you must call the submit_result tool to submit the result; its arguments must match its schema.",
+  "Before each tool call, first explain in one or two sentences why you are making it.",
+  "Do not invent facts that are not in the tool results.",
 ].join("\n");
 
 export function buildSystemPrompt(step: StepSkill, set: SkillSet): string {
@@ -163,12 +163,12 @@ export function buildSystemPrompt(step: StepSkill, set: SkillSet): string {
 
 /** The output schema becomes submit_result's function parameters, which must be an object schema. */
 export function findOutputSchemaProblem(output: JsonSchema): string | null {
-  if (output.type !== "object") return "必须是 type 为 object 的 JSON Schema";
+  if (output.type !== "object") return "must be a JSON Schema whose type is object";
   try {
     validatorFromJsonSchema(output);
     return null;
   } catch (e) {
-    return `无效:${errorMessage(e)}`;
+    return `is invalid: ${errorMessage(e)}`;
   }
 }
 
@@ -182,7 +182,7 @@ export function findSkillProblems(set: SkillSet, toolNames: string[]): string[] 
       if (!set.knowledge.has(ref)) problems.push(`skill「${step.name}」引用了不存在的知识 skill「${ref}」`);
     }
     const outputProblem = findOutputSchemaProblem(step.output);
-    if (outputProblem) problems.push(`skill「${step.name}」的结果格式${outputProblem}`);
+    if (outputProblem) problems.push(`skill「${step.name}」的结果格式有问题:${outputProblem}`);
   }
   for (const plan of set.plans.values()) {
     if (!set.steps.has(plan.outputSkill)) {

@@ -19,7 +19,7 @@ function parsePlan(args: unknown): ParseResult<Plan> {
   if (!parsed.success) {
     return {
       ok: false,
-      problems: parsed.error.issues.map((issue) => `参数不符合 plan 格式:${issue.path.join(".") || "(根)"} ${issue.message}`),
+      problems: parsed.error.issues.map((issue) => `The arguments do not match the plan format: ${issue.path.join(".") || "(root)"} ${issue.message}`),
     };
   }
   const problems = validatePlan(parsed.data);
@@ -34,8 +34,8 @@ export async function createPlan(
     llm: env.llm,
     tier: "strong",
     system: input.planningPrompt,
-    user: `请为下面的流程制定 plan:\n\n${input.planPrompt}`,
-    tool: { name: SUBMIT_PLAN, description: "提交制定好的 plan", parameters: toJsonSchema(planSchema) },
+    user: `Make a plan for the following workflow:\n\n${input.planPrompt}`,
+    tool: { name: SUBMIT_PLAN, description: "Submit the plan you made", parameters: toJsonSchema(planSchema) },
     parse: parsePlan,
     maxAttempts: env.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
     toError: (problems) => new PlanningError(problems),

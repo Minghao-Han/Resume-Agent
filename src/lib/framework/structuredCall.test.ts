@@ -48,7 +48,7 @@ describe("callStructuredTool", () => {
     expect(value).toBe("good");
     const reply = llm.requests[1].messages[3];
     expect(reply).toMatchObject({ role: "tool", toolCallId: "o" });
-    expect(reply.content).toContain("没有调用 submit");
+    expect(reply.content).toContain("Did not call submit");
   });
 
   it("treats maxAttempts below 1 as a single attempt", async () => {

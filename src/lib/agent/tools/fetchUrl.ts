@@ -16,7 +16,7 @@ export type FetchUrlDeps = {
 
 export type FetchUrlResult = { url: string; text: string; truncated: boolean } | { error: string };
 
-const NO_TEXT_ERROR = "页面没有可读的正文(可能需要登录,或内容由脚本渲染)。请改为直接粘贴 JD 文本。";
+const NO_TEXT_ERROR = "The page has no readable body text (it may require a login, or its content is rendered by scripts). Paste the JD text directly instead.";
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 const TEXT_TYPES = new Set([...HTML_TYPES, "text/plain"]);
 
@@ -112,20 +112,20 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
  */
 async function assertPublicUrl(url: URL, lookup: FetchUrlDeps["lookup"], signal: AbortSignal): Promise<void> {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Refusal(`只支持 http 和 https 链接,拒绝访问:${url.protocol}`);
+    throw new Refusal(`Only http and https links are supported; access refused: ${url.protocol}`);
   }
   let host = url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
   let end = host.length;
   while (end > 0 && host[end - 1] === ".") end--; // every trailing dot: "foo.localhost.." is still localhost
   host = host.slice(0, end);
-  const refused = new Refusal(`拒绝访问本机或内网地址:${url.hostname}`);
+  const refused = new Refusal(`Access to a local or private-network address is refused: ${url.hostname}`);
   if (isIP(host)) {
     if (isBlockedAddress(host)) throw refused;
     return;
   }
   if (host === "localhost" || host.endsWith(".localhost")) throw refused;
   const addresses = await withAbort(lookup(host), signal);
-  if (addresses.length === 0) throw new Refusal(`无法解析域名:${url.hostname}`);
+  if (addresses.length === 0) throw new Refusal(`Could not resolve the domain name: ${url.hostname}`);
   if (addresses.some(isBlockedAddress)) throw refused;
 }
 
@@ -217,7 +217,7 @@ async function fetchPage(rawUrl: string, deps: FetchUrlDeps): Promise<FetchUrlRe
   try {
     url = new URL(rawUrl);
   } catch {
-    return { error: `不是有效的链接:${rawUrl}` };
+    return { error: `Not a valid link: ${rawUrl}` };
   }
 
   for (let hop = 0; ; hop++) {
@@ -227,21 +227,21 @@ async function fetchPage(rawUrl: string, deps: FetchUrlDeps): Promise<FetchUrlRe
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => undefined);
-      if (!location) return { error: `页面返回重定向 HTTP ${response.status},但没有给出目标地址。` };
-      if (hop >= FETCH_MAX_REDIRECTS) return { error: `重定向次数超过 ${FETCH_MAX_REDIRECTS} 次,已停止。` };
+      if (!location) return { error: `The page returned redirect HTTP ${response.status} but gave no target address.` };
+      if (hop >= FETCH_MAX_REDIRECTS) return { error: `Stopped after more than ${FETCH_MAX_REDIRECTS} redirects.` };
       url = new URL(location, url);
       continue;
     }
 
     if (response.status < 200 || response.status >= 300) {
       await response.body?.cancel().catch(() => undefined);
-      return { error: `页面返回 HTTP ${response.status},无法读取。` };
+      return { error: `The page returned HTTP ${response.status} and cannot be read.` };
     }
 
     const { type, charset } = mediaType(response);
     if (!TEXT_TYPES.has(type)) {
       await response.body?.cancel().catch(() => undefined);
-      return { error: `不支持的内容类型:${type || "未知"}。只能读取网页或纯文本,请改为直接粘贴 JD 文本。` };
+      return { error: `Unsupported content type: ${type || "unknown"}. Only web pages and plain text can be read; paste the JD text directly instead.` };
     }
 
     const { bytes, capped } = await readCapped(response, signal);
@@ -271,9 +271,9 @@ export function createFetchUrlTool(deps: FetchUrlDeps): Tool<{ url: string }> {
       } catch (err) {
         if (err instanceof Refusal) return { error: err.message };
         if (err instanceof Error && err.name === "TimeoutError") {
-          return { error: `读取网页超时(超过 ${deps.timeoutMs ?? FETCH_TIMEOUT_MS} 毫秒)。` };
+          return { error: `Reading the page timed out (after more than ${deps.timeoutMs ?? FETCH_TIMEOUT_MS} ms).` };
         }
-        return { error: `读取网页失败:${err instanceof Error ? err.message : String(err)}` };
+        return { error: `Reading the page failed: ${err instanceof Error ? err.message : String(err)}` };
       }
     },
   });

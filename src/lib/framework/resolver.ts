@@ -41,17 +41,17 @@ export function validateResolution(resolution: Resolution, input: ResolveInput):
   const bindings = Object.entries(resolution.bindings).map(([index, skill]) => ({ index: Number(index), skill }));
 
   for (const task of plan.tasks) {
-    if (resolution.bindings[task.index] === undefined) problems.push(`任务 ${task.index} 没有绑定 skill`);
+    if (resolution.bindings[task.index] === undefined) problems.push(`Task ${task.index} is not bound to a skill`);
   }
   for (const { index, skill } of bindings) {
-    if (!taskIndexes.has(index)) problems.push(`绑定了不存在的任务 ${index}`);
+    if (!taskIndexes.has(index)) problems.push(`A binding names task ${index}, which does not exist`);
     if (!skills.steps.has(skill) && !generatedNames.has(skill)) {
-      problems.push(`任务 ${index} 绑定的 skill「${skill}」不存在`);
+      problems.push(`Task ${index} is bound to skill "${skill}", which does not exist`);
     }
   }
   const outputCount = bindings.filter((b) => b.skill === outputSkill).length;
   if (outputCount !== 1) {
-    problems.push(`必须恰好有一个任务绑定到「${outputSkill}」,当前为 ${outputCount} 个`);
+    problems.push(`Exactly one task must be bound to "${outputSkill}"; there are ${outputCount}`);
   }
 
   // Lower-cased: on a case-insensitive file system names differing only in case share a directory.
@@ -65,28 +65,28 @@ export function validateResolution(resolution: Resolution, input: ResolveInput):
   const boundNames = new Set(bindings.map((b) => b.skill));
   const seenGenerated = new Set<string>();
   for (const skill of resolution.generated) {
-    const label = `生成的 skill「${skill.name}」`;
+    const label = `Generated skill "${skill.name}"`;
     if (!GENERATED_NAME_PATTERN.test(skill.name)) {
-      problems.push(`${label}名称不合法,只能用小写字母、数字、下划线和连字符,最长 64 个字符`);
+      problems.push(`${label} has an invalid name: use only lower-case letters, digits, underscores and hyphens, at most 64 characters`);
     }
-    if (takenNames.has(skill.name.toLowerCase())) problems.push(`${label}与已有 skill 重名`);
-    if (seenGenerated.has(skill.name)) problems.push(`${label}重复生成`);
+    if (takenNames.has(skill.name.toLowerCase())) problems.push(`${label} has the same name as an existing skill`);
+    if (seenGenerated.has(skill.name)) problems.push(`${label} is generated more than once`);
     seenGenerated.add(skill.name);
-    if (skill.kind !== "step" || skill.generated !== true) problems.push(`${label}必须是生成的 step skill`);
+    if (skill.kind !== "step" || skill.generated !== true) problems.push(`${label} must be a generated step skill`);
     for (const name of skill.tools) {
-      if (!toolNames.has(name)) problems.push(`${label}引用了不存在的工具「${name}」`);
+      if (!toolNames.has(name)) problems.push(`${label} refers to tool "${name}", which does not exist`);
     }
     problems.push(...findGeneratedToolProblems(skill, tools, policy));
     if (!Number.isInteger(skill.maxSteps) || skill.maxSteps < 1 || skill.maxSteps > GENERATED_MAX_STEPS) {
-      problems.push(`${label}的 maxSteps 必须在 1 到 ${GENERATED_MAX_STEPS} 之间,当前为 ${skill.maxSteps}`);
+      problems.push(`${label} must have maxSteps between 1 and ${GENERATED_MAX_STEPS}; it is ${skill.maxSteps}`);
     }
     for (const ref of skill.references) {
-      if (!skills.knowledge.has(ref)) problems.push(`${label}引用了不存在的知识 skill「${ref}」`);
+      if (!skills.knowledge.has(ref)) problems.push(`${label} refers to knowledge skill "${ref}", which does not exist`);
     }
     // Same check the loader applies: a generated skill that fails it would break every later load.
     const outputProblem = findOutputSchemaProblem(skill.output);
-    if (outputProblem) problems.push(`${label}的结果格式${outputProblem}`);
-    if (!boundNames.has(skill.name)) problems.push(`${label}没有被任何任务使用`);
+    if (outputProblem) problems.push(`${label}: its output schema ${outputProblem}`);
+    if (!boundNames.has(skill.name)) problems.push(`${label} is not used by any task`);
   }
 
   // Skills saved by earlier runs are generated too, and bound by the same policy.
@@ -104,13 +104,13 @@ function parseSubmission(args: unknown, input: ResolveInput): ParseResult<Resolu
   if (!parsed.success) {
     return {
       ok: false,
-      problems: parsed.error.issues.map((issue) => `参数格式不正确:${issue.path.join(".") || "(根)"} ${issue.message}`),
+      problems: parsed.error.issues.map((issue) => `The arguments have the wrong format: ${issue.path.join(".") || "(root)"} ${issue.message}`),
     };
   }
   const problems: string[] = [];
   const bindings: Record<number, string> = {};
   for (const { index, skill } of parsed.data.bindings) {
-    if (bindings[index] !== undefined) problems.push(`任务 ${index} 被绑定了多次`);
+    if (bindings[index] !== undefined) problems.push(`Task ${index} is bound more than once`);
     bindings[index] = skill;
   }
   const generated: StepSkill[] = parsed.data.generated.map((g) => ({ ...g, kind: "step", generated: true }));
@@ -122,15 +122,15 @@ function parseSubmission(args: unknown, input: ResolveInput): ParseResult<Resolu
 function systemPrompt(outputSkill: string, policy?: GeneratedSkillPolicy): string {
   const isolation = (policy?.isolate ?? []).map(
     ({ sink, source }) =>
-      `- 生成的 skill 不能同时使用标签含「${sink}」和含「${source}」的工具;绑定到含「${sink}」类工具的生成 skill 的任务,不能直接或间接依赖使用「${source}」类工具的任务。`,
+      `- A generated skill may not use tools tagged "${sink}" together with tools tagged "${source}"; a task bound to a generated skill with "${sink}" tools may not depend, directly or indirectly, on a task that uses "${source}" tools.`,
   );
   return [
-    "你负责为 plan 里的每个任务指定一个 step skill。",
-    "- 优先绑定已有的 step skill;只有没有合适的 skill 时,才生成新的 step skill(正文和全部配置,含结果格式)。",
-    `- 生成的 skill 只能使用权限为 read 的工具,maxSteps 不超过 ${GENERATED_MAX_STEPS},名字不能与已有 skill 重复,只能用小写字母、数字、下划线和连字符,最长 64 个字符。`,
+    "Your job is to assign one step skill to every task in the plan.",
+    "- Prefer binding an existing step skill; generate a new step skill (its body and its full configuration, output schema included) only when no suitable skill exists.",
+    `- A generated skill may only use tools whose access is read, its maxSteps may not exceed ${GENERATED_MAX_STEPS}, and its name must not repeat an existing skill's name and may use only lower-case letters, digits, underscores and hyphens, at most 64 characters.`,
     ...isolation,
-    `- 最终产出必须由「${outputSkill}」完成:恰好一个任务绑定到它。`,
-    `- 完成后调用 ${SUBMIT_RESOLUTION} 提交结果。`,
+    `- The final output must be produced by "${outputSkill}": exactly one task is bound to it.`,
+    `- When you are done, call ${SUBMIT_RESOLUTION} to submit the result.`,
   ].join("\n");
 }
 
@@ -140,8 +140,8 @@ function userPrompt(input: ResolveInput): string {
   const knowledge = [...input.skills.knowledge.values()].map((k) => ({ name: k.name, description: k.description }));
   return [
     `plan:\n${JSON.stringify(input.plan, null, 2)}`,
-    `已有的 step skill:\n${JSON.stringify(steps, null, 2)}`,
-    `可用的工具:\n${JSON.stringify(tools, null, 2)}`,
+    `Existing step skills:\n${JSON.stringify(steps, null, 2)}`,
+    `Available tools:\n${JSON.stringify(tools, null, 2)}`,
     `knowledge skill:\n${JSON.stringify(knowledge, null, 2)}`,
   ].join("\n\n");
 }
@@ -157,7 +157,7 @@ export async function resolveSkills(
     user: userPrompt(input),
     tool: {
       name: SUBMIT_RESOLUTION,
-      description: "提交每个任务绑定的 skill 和新生成的 skill",
+      description: "Submit the skill bound to each task and the newly generated skills",
       // Input mode: fields with defaults (e.g. modelTier) stay optional for the model.
       parameters: z.toJSONSchema(submissionSchema, { io: "input" }) as Record<string, unknown>,
     },

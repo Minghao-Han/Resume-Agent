@@ -21,7 +21,7 @@ export type StructuredCallInput<T> = {
 };
 
 function formatProblems(toolName: string, problems: string[]): string {
-  return `提交的内容不合格,请修正后再次调用 ${toolName}:\n${problems.map((p) => `- ${p}`).join("\n")}`;
+  return `The submission is invalid. Fix it and call ${toolName} again:\n${problems.map((p) => `- ${p}`).join("\n")}`;
 }
 
 /**
@@ -46,7 +46,7 @@ export async function callStructuredTool<T>(input: StructuredCallInput<T>): Prom
 
     const submitted = response.toolCalls.find((call) => call.name === tool.name);
     if (!submitted) {
-      problems = [`没有调用 ${tool.name} 提交结果`];
+      problems = [`Did not call ${tool.name} to submit the result`];
     } else if (submitted.argsError) {
       problems = [submitted.argsError];
     } else {
@@ -61,7 +61,7 @@ export async function callStructuredTool<T>(input: StructuredCallInput<T>): Prom
       messages.push({ role: "user", content: feedback });
     } else {
       for (const call of response.toolCalls) {
-        const content = !submitted || call === submitted ? feedback : `请只调用 ${tool.name}`;
+        const content = !submitted || call === submitted ? feedback : `Call only ${tool.name}`;
         messages.push({ role: "tool", toolCallId: call.id, content });
       }
     }

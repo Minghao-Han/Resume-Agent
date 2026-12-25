@@ -45,14 +45,14 @@ describe("fetch_url tool", () => {
   it("refuses a host name that resolves to a private address", async () => {
     const fetch = vi.fn();
     const result = await run({ fetch, lookup: async () => ["10.0.0.5"] }, "https://intranet.example.com/");
-    expect(result).toEqual({ error: expect.stringContaining("内网") });
+    expect(result).toEqual({ error: expect.stringContaining("private-network") });
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("refuses a host name when any one of its addresses is private", async () => {
     const fetch = vi.fn();
     const result = await run({ fetch, lookup: async () => ["93.184.216.34", "127.0.0.1"] }, "https://mixed.example.com/");
-    expect(result).toEqual({ error: expect.stringContaining("内网") });
+    expect(result).toEqual({ error: expect.stringContaining("private-network") });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -60,7 +60,7 @@ describe("fetch_url tool", () => {
   it("refuses a redirect to an internal address", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } }));
     const result = await run({ fetch, lookup: publicLookup }, "https://jobs.example.com/1");
-    expect(result).toEqual({ error: expect.stringContaining("内网") });
+    expect(result).toEqual({ error: expect.stringContaining("private-network") });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -84,7 +84,7 @@ describe("fetch_url tool", () => {
 
   it("refuses a name that resolves to no address", async () => {
     const fetch = vi.fn();
-    expect(await run({ fetch, lookup: async () => [] }, "https://empty.example.com/")).toEqual({ error: expect.stringContaining("解析") });
+    expect(await run({ fetch, lookup: async () => [] }, "https://empty.example.com/")).toEqual({ error: expect.stringContaining("Could not resolve") });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -118,7 +118,7 @@ describe("fetch_url tool", () => {
   it("stops after too many redirects", async () => {
     const fetch = vi.fn().mockImplementation(async () => new Response(null, { status: 302, headers: { location: "/again" } }));
     const result = await run({ fetch, lookup: publicLookup }, "https://jobs.example.com/1");
-    expect(result).toEqual({ error: expect.stringContaining("重定向") });
+    expect(result).toEqual({ error: expect.stringContaining("redirects") });
     expect(fetch).toHaveBeenCalledTimes(6);
   });
 
@@ -131,7 +131,7 @@ describe("fetch_url tool", () => {
   it("reports a page with no readable text as an error", async () => {
     const fetch = vi.fn().mockResolvedValue(html('<html><div id="root"></div><script src="app.js"></script></html>'));
     expect(await run({ fetch, lookup: publicLookup }, "https://jobs.example.com/1")).toEqual({
-      error: "页面没有可读的正文(可能需要登录,或内容由脚本渲染)。请改为直接粘贴 JD 文本。",
+      error: "The page has no readable body text (it may require a login, or its content is rendered by scripts). Paste the JD text directly instead.",
     });
   });
 
@@ -140,7 +140,7 @@ describe("fetch_url tool", () => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
     }));
     expect(await run({ fetch, lookup: publicLookup, timeoutMs: 5 }, "https://jobs.example.com/1")).toEqual({
-      error: expect.stringContaining("超时"),
+      error: expect.stringContaining("timed out"),
     });
   });
 

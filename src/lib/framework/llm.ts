@@ -76,7 +76,7 @@ function parseToolCall(call: { id: string; function: { name: string; arguments: 
       id: call.id,
       name: call.function.name,
       args: undefined,
-      argsError: `工具参数不是合法的 JSON:${error instanceof Error ? error.message : String(error)}`,
+      argsError: `The tool arguments are not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
 }

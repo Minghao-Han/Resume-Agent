@@ -112,14 +112,14 @@ describe("validateResolution", () => {
       { bindings: { 1: "Research", 2: "write" }, generated },
       { ...input, skills: skillSet([step("research"), step("write")]) },
     );
-    expect(problems).toContainEqual(expect.stringContaining("重名"));
+    expect(problems).toContainEqual(expect.stringContaining("same name as an existing skill"));
   });
 
   it("rejects a generated name longer than 64 characters", () => {
     const name = "a".repeat(65);
     const generated = [step(name, { generated: true })];
     expect(validateResolution({ bindings: { 1: name, 2: "write" }, generated }, input))
-      .toEqual([expect.stringContaining("名称不合法")]);
+      .toEqual([expect.stringContaining("invalid name")]);
   });
 
   it("rejects a generated skill whose output schema is not an object schema", () => {
@@ -155,7 +155,7 @@ describe("validateResolution", () => {
       policy: { isolate: [{ sink: "network", source: "personal-data" }] },
     };
     const problems = validateResolution({ bindings: { 1: "survey", 2: "research", 3: "write" }, generated: [] }, tagged);
-    expect(problems).toEqual([expect.stringMatching(/任务 2.*research.*任务 1/)]);
+    expect(problems).toEqual([expect.stringMatching(/Task 2.*research.*task 1/)]);
   });
 });
 
