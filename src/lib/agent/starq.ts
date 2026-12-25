@@ -10,7 +10,7 @@ const SERVER_NAME = "starq";
 const TOOL_NAME = "submit_highlights";
 const FULL_TOOL_NAME = `mcp__${SERVER_NAME}__${TOOL_NAME}`;
 
-// See resumeGen.ts for why this is needed: `tools`/`allowedTools` don't
+// Why this is needed: `tools`/`allowedTools` don't
 // restrict MCP-server tools inherited via settingSources, so without an
 // explicit canUseTool allowlist this session could reach the user's other
 // MCP integrations (e.g. Google Drive) despite having nothing to do with them.

@@ -3,6 +3,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { errorResponse } from "@/lib/apiError";
 
+// The `calibration` column is left over from the retired template analysis; nothing reads it.
+const OMIT_UNUSED = { calibration: true } as const;
+
 type RouteParams = { params: Promise<{ id: string }> };
 
 const updateSchema = z.object({
@@ -14,7 +17,7 @@ const updateSchema = z.object({
 export async function GET(_request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
-    const template = await prisma.resumeTemplate.findUnique({ where: { id } });
+    const template = await prisma.resumeTemplate.findUnique({ where: { id }, omit: OMIT_UNUSED });
     if (!template) return NextResponse.json({ error: "not found" }, { status: 404 });
     return NextResponse.json(template);
   } catch (err) {
@@ -26,19 +29,10 @@ export async function PUT(request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
     const body = updateSchema.parse(await request.json());
-    const existing = await prisma.resumeTemplate.findUnique({ where: { id } });
     if (body.isDefault) {
       await prisma.resumeTemplate.updateMany({ data: { isDefault: false } });
     }
-    // A plain rename shouldn't invalidate a perfectly good existing
-    // calibration — only clear it when the actual Typst source changed
-    // (the user re-runs "分析模板" explicitly if they want a fresh one;
-    // this app no longer recalibrates automatically on every save).
-    const sourceChanged = existing?.typstSource !== body.typstSource;
-    const updated = await prisma.resumeTemplate.update({
-      where: { id },
-      data: sourceChanged ? { ...body, calibration: null } : body,
-    });
+    const updated = await prisma.resumeTemplate.update({ where: { id }, data: body, omit: OMIT_UNUSED });
     return NextResponse.json(updated);
   } catch (err) {
     return errorResponse(err);

@@ -150,8 +150,7 @@ export function insertAutoHeightOverride(source: string): string {
  * Counts characters in a template's body content only (everything after the
  * declarations boundary — see findBodyStartIndex), as a simple, robust
  * proxy for "how much content is here" that doesn't need to semantically
- * parse bullets/entries. Used to bracket a per-template char-count range
- * that reliably fills one page (see templateCalibration.ts).
+ * parse bullets/entries.
  */
 export function countBodyChars(source: string): number {
   return source.length - findBodyStartIndex(source);
@@ -161,7 +160,7 @@ export function countBodyChars(source: string): number {
  * Compiles `source` with the page height forced to auto-fit its content, and
  * returns the resulting content height in pt (the LAST page's height — see
  * insertAutoHeightOverride's note on the page break this causes). Returns
- * null if compilation fails (e.g. malformed synthetic calibration content).
+ * null if compilation fails.
  */
 export async function measureAutoHeight(source: string): Promise<number | null> {
   try {
@@ -169,27 +168,6 @@ export async function measureAutoHeight(source: string): Promise<number | null> 
     const heights = [...svg.matchAll(/data-page-height="([\d.]+)"/g)].map((m) => parseFloat(m[1]));
     if (heights.length === 0) return null;
     return heights[heights.length - 1];
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Compiles the template as-is (real, fixed page settings — no override) with
- * a trivial placeholder body appended, and returns its real page height in
- * pt. This is the only reliable way to learn a template's actual page
- * dimensions, since e.g. `paper: "us-letter"` handed to an imported
- * package's function is opaque to us at the source-text level.
- */
-export async function measureRealPageHeight(templateSource: string): Promise<number | null> {
-  // Plain paragraph text only — deliberately avoids any heading syntax or
-  // template-specific helper functions (e.g. `==`, `#work(...)`), since this
-  // only needs to compile without error, not resemble real resume content.
-  const trivialBody = `${templateSource}\n\nPlaceholder content.\n`;
-  try {
-    const { svg } = await compileToSvg(trivialBody);
-    const match = svg.match(/data-page-height="([\d.]+)"/);
-    return match ? parseFloat(match[1]) : null;
   } catch {
     return null;
   }

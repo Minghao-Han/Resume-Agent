@@ -3,9 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { errorResponse } from "@/lib/apiError";
 
+// The `calibration` column is left over from the retired template analysis; nothing reads it.
+const OMIT_UNUSED = { calibration: true } as const;
+
 export async function GET() {
   try {
-    const templates = await prisma.resumeTemplate.findMany({ orderBy: { updatedAt: "desc" } });
+    const templates = await prisma.resumeTemplate.findMany({ orderBy: { updatedAt: "desc" }, omit: OMIT_UNUSED });
     return NextResponse.json(templates);
   } catch (err) {
     return errorResponse(err);
@@ -24,10 +27,7 @@ export async function POST(request: Request) {
     if (body.isDefault) {
       await prisma.resumeTemplate.updateMany({ data: { isDefault: false } });
     }
-    // No calibration trigger here — a fresh template has no char_range yet;
-    // the user runs "分析模板" (POST /api/templates/:id/analyze) explicitly
-    // when they want one, rather than every save silently paying for it.
-    const created = await prisma.resumeTemplate.create({ data: body });
+    const created = await prisma.resumeTemplate.create({ data: body, omit: OMIT_UNUSED });
     return NextResponse.json(created);
   } catch (err) {
     return errorResponse(err);
