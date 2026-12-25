@@ -65,6 +65,30 @@ describe("findToolArgProblems", () => {
     ]);
   });
 
+  it("reports a pinned value that breaks a refinement of the tool's schema", () => {
+    const refined = defineTool({
+      name: "search", description: "Search", access: "read",
+      inputSchema: z.object({ query: z.string(), tags: z.array(z.string()).refine((a) => a.length <= 2, "too many") }),
+      execute: async (args) => args,
+    });
+    expect(findToolArgProblems(setWith({ toolArgs: { search: { tags: ["a", "b", "c"] } } }), [refined])).toEqual([
+      expect.stringMatching(/lookup.*search.*tags/),
+    ]);
+  });
+
+  it("accepts a valid pinned value whose property schema is a reference", () => {
+    const referenced = defineTool({
+      name: "search", description: "Search", access: "read",
+      inputSchema: z.object({ query: z.string(), mode: z.enum(["x", "y"]).meta({ id: "PinMode" }) }),
+      execute: async (args) => args,
+    });
+    expect(findToolArgProblems(setWith({ toolArgs: { search: { mode: "x" } } }), [referenced])).toEqual([]);
+  });
+
+  it("does not report a required argument the skill leaves to the model", () => {
+    expect(findToolArgProblems(setWith({ toolArgs: { search: { columns: ["c"] } } }), [search])).toEqual([]);
+  });
+
   it("reports pinned arguments on a generated skill", () => {
     const set = setWith({ generated: true, toolArgs: { search: { columns: ["a"] } } });
     expect(findToolArgProblems(set, [search])).toEqual([expect.stringMatching(/生成的 skill「lookup」.*固定/)]);

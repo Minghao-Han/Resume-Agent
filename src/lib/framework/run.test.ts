@@ -411,6 +411,14 @@ describe("AgentRuntime.runSingleTask", () => {
     expect(sent).not.toContain('m9"');
   });
 
+  it("fails a single-task run before calling the model when its skill has an invalid pin", async () => {
+    const llm = { complete: vi.fn() };
+    const { runtime } = makeRuntime({ llm, stepOverrides: { read: { toolArgs: { echo: { volume: 11 } } } } });
+    const result = await runtime.runSingleTask("read", {});
+    expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/read.*echo.*volume/) });
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
   it("logs the whole result map when the flag is on", async () => {
     const { runtime, logs } = makeRuntime({ llm: scriptedLlm([submit({ doc: "d" })]), flags: { logResultMap: true } });
     await runtime.runSingleTask("write", {});

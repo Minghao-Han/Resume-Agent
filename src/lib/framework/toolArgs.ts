@@ -1,4 +1,4 @@
-import { toJsonSchema, validatorFromJsonSchema } from "./jsonSchema";
+import { toJsonSchema } from "./jsonSchema";
 import type { SkillSet } from "./skill";
 import type { Tool } from "./tool";
 import type { JsonSchema, LlmToolSpec } from "./types";
@@ -29,13 +29,16 @@ export function applyPinnedArgs(args: unknown, pinned: Record<string, unknown> |
   return isPlainObject(args) ? { ...args, ...pinned } : { ...pinned };
 }
 
-function fitsSchema(schema: unknown, value: unknown): boolean {
-  if (!isPlainObject(schema)) return false;
-  try {
-    return validatorFromJsonSchema(schema).safeParse(value).success;
-  } catch {
-    return false;
+/** Pinned keys the tool's own zod schema rejects; issues on keys left to the model do not count. */
+function rejectedPinnedKeys(tool: Tool, pinned: Record<string, unknown>): Set<string> {
+  const parsed = tool.inputSchema.safeParse(pinned);
+  const rejected = new Set<string>();
+  if (parsed.success) return rejected;
+  for (const issue of parsed.error.issues) {
+    const key = issue.path[0];
+    if (typeof key === "string" && Object.hasOwn(pinned, key)) rejected.add(key);
   }
+  return rejected;
 }
 
 /** Problems with every step skill's toolArgs, each naming the skill. */
@@ -57,10 +60,11 @@ export function findToolArgProblems(set: SkillSet, tools: Tool[]): string[] {
       if (!tool) continue; // an unregistered tool is reported by findSkillProblems
       const schema = toJsonSchema(tool.inputSchema);
       const properties = isPlainObject(schema.properties) ? schema.properties : {};
-      for (const [key, value] of Object.entries(pinned)) {
+      const rejected = rejectedPinnedKeys(tool, pinned);
+      for (const key of Object.keys(pinned)) {
         if (!Object.hasOwn(properties, key)) {
           problems.push(`skill「${step.name}」为工具「${toolName}」固定了它没有的参数「${key}」`);
-        } else if (!fitsSchema(properties[key], value)) {
+        } else if (rejected.has(key)) {
           problems.push(`skill「${step.name}」为工具「${toolName}」固定的参数「${key}」不符合该工具的参数格式`);
         }
       }
