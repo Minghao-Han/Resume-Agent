@@ -1,3 +1,8 @@
+/**
+ * @deprecated Template analysis is retired (docs/design/backend/agent-framework.md §9.1).
+ * Kept in the repository on purpose; no page or route of the app calls it any more.
+ * Do not use it from new code.
+ */
 // Pure, dependency-free char-count range math — kept as its own leaf module
 // (rather than living in templateCalibration.ts, which imports resumeGen.ts
 // for the calibration LLM call) so both templateCalibration.ts and

@@ -1,3 +1,8 @@
+/**
+ * @deprecated Template analysis is retired (docs/design/backend/agent-framework.md §9.1).
+ * Kept in the repository on purpose; no page or route of the app calls it any more.
+ * Do not use it from new code.
+ */
 import { z } from "zod";
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { runAgentTurn, PROJECT_ROOT, type AgentTurnUsage } from "./core";

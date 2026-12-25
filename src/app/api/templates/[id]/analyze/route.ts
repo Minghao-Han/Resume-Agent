@@ -1,3 +1,8 @@
+/**
+ * @deprecated Template analysis is retired (docs/design/backend/agent-framework.md §9.1).
+ * Kept in the repository on purpose: this route still exists, but no page of the app
+ * calls it any more. Do not use it from new code.
+ */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { analyzeAndStoreTemplate } from "@/lib/agent/templateCalibration";

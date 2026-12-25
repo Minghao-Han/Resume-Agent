@@ -1,3 +1,8 @@
+/**
+ * @deprecated Template analysis is retired (docs/design/backend/agent-framework.md §9.1).
+ * Kept in the repository on purpose; no page or route of the app calls it any more.
+ * Do not use it from new code.
+ */
 import { prisma } from "@/lib/db";
 import { startResumeGeneration, type ExperienceForPrompt, type PersonalInfoForPrompt } from "./resumeGen";
 import { runConvergenceLoop, MIN_FILL_RATIO } from "./autoConverge";
