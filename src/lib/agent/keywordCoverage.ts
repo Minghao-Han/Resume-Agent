@@ -1,4 +1,4 @@
-import type { ExperienceForPrompt } from "./resumeGen";
+export type KeywordSource = { title: string; highlights: { title: string; tags: string[] }[] };
 
 export type KeywordGap = {
   /** The highlight tag that matched the JD but isn't backed by a bullet. */
@@ -40,7 +40,7 @@ function stripSkillsSection(typstSource: string): string {
  */
 export function checkKeywordCoverage(
   jdText: string,
-  experiences: ExperienceForPrompt[],
+  experiences: KeywordSource[],
   typstSource: string
 ): KeywordGap[] {
   const tagDisplay = new Map<string, string>(); // lowercased tag -> original casing
