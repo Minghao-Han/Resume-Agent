@@ -5,6 +5,7 @@ export function parseEnv(content: string): Record<string, string> {
 }
 
 function formatLine(key: string, value: string): string {
+  if (/['\r\n]/.test(value)) throw new Error(`Value for ${key} contains a quote or a line break.`);
   // Single quotes are literal in dotenv, so the value needs no escaping (callers reject values containing one).
   return value === "" ? `${key}=` : `${key}='${value}'`;
 }
@@ -19,7 +20,7 @@ export function updateEnv(content: string, updates: Record<string, string>): str
   const lines: string[] = [];
   for (const line of content === "" ? [] : content.replace(/\n$/, "").split("\n")) {
     const key = lineKey(line);
-    if (key === null || !(key in updates)) {
+    if (key === null || !Object.hasOwn(updates, key)) {
       lines.push(line);
     } else if (pending.delete(key)) {
       lines.push(formatLine(key, updates[key]));

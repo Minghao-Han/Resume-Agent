@@ -89,8 +89,21 @@ export async function testConnection(
   config: LlmConfig,
   deps: { makeClient: (config: LlmConfig) => LlmClient; timeoutMs?: number },
 ): Promise<Record<ModelTier, TierTestResult>> {
-  const client = deps.makeClient(config);
   const timeoutMs = deps.timeoutMs ?? TEST_TIMEOUT_MS;
+
+  // An error must never carry the key; the client already scrubs it, this is defence in depth.
+  function failure(error: unknown): TierTestResult {
+    const message = error instanceof Error ? error.message : "连接失败。";
+    return { ok: false, error: config.apiKey === "" ? message : message.split(config.apiKey).join("***") };
+  }
+
+  let client: LlmClient;
+  try {
+    client = deps.makeClient(config);
+  } catch (error) {
+    const result = failure(error);
+    return { fast: result, standard: result, strong: result };
+  }
 
   async function testTier(tier: ModelTier): Promise<TierTestResult> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -104,9 +117,7 @@ export async function testConnection(
       ]);
       return { ok: true };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "连接失败。";
-      // Defence in depth: the client already scrubs the key, but an error must never carry it.
-      return { ok: false, error: message.split(config.apiKey).join("***") };
+      return failure(error);
     } finally {
       clearTimeout(timer);
     }

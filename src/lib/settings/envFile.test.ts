@@ -14,6 +14,16 @@ describe("updateEnv", () => {
     expect(parseEnv(content)).toEqual({ LLM_BASE_URL: "https://api.example.com/v1#x", LLM_MODEL_FAST: "" });
   });
 
+  it("keeps an unrelated line whose key names an Object property", () => {
+    expect(updateEnv("constructor=1\ntoString=2\n", { A: "3" })).toBe("constructor=1\ntoString=2\nA='3'\n");
+  });
+
+  it("refuses a value that would inject a line or break the quoting", () => {
+    expect(() => updateEnv("", { A: "x\nB=1" })).toThrow();
+    expect(() => updateEnv("", { A: "x\ry" })).toThrow();
+    expect(() => updateEnv("", { A: "it's" })).toThrow();
+  });
+
   it("keeps one line when a key was defined twice", () => {
     expect(updateEnv("A=1\nA=2\n", { A: "3" })).toBe("A='3'\n");
   });

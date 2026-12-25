@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import type { LlmRequest } from "@/lib/framework";
 import { parseEnv } from "./envFile";
 import {
@@ -83,6 +83,27 @@ const config = { apiKey: "k", models: { fast: "f", standard: "s", strong: "g" } 
 const reply = { text: "ok", toolCalls: [], inputTokens: 1, outputTokens: 1 };
 
 describe("testConnection", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("masks the key in an error message", async () => {
+    const makeClient = () => ({ complete: async () => { throw new Error("bad key test-key-123"); } });
+    const result = await testConnection({ ...config, apiKey: "test-key-123" }, { makeClient });
+    expect(result.fast).toEqual({ ok: false, error: "bad key ***" });
+  });
+
+  it("leaves the message alone when the key is empty", async () => {
+    const makeClient = () => ({ complete: async () => { throw new Error("boom"); } });
+    expect((await testConnection({ ...config, apiKey: "" }, { makeClient })).fast).toEqual({ ok: false, error: "boom" });
+  });
+
+  it("reports a throwing client factory per tier with the key masked", async () => {
+    const makeClient = () => { throw new Error("cannot build with test-key-123"); };
+    const failed = { ok: false, error: "cannot build with ***" };
+    expect(await testConnection({ ...config, apiKey: "test-key-123" }, { makeClient })).toEqual({
+      fast: failed, standard: failed, strong: failed,
+    });
+  });
+
   it("reports each tier separately", async () => {
     const makeClient = () => ({
       complete: async (r: LlmRequest) => { if (r.tier === "strong") throw new Error("model not found"); return reply; },
@@ -98,6 +119,5 @@ describe("testConnection", () => {
     const pending = testConnection(config, { makeClient, timeoutMs: 20000 });
     await vi.advanceTimersByTimeAsync(20000);
     expect((await pending).fast).toEqual({ ok: false, error: "连接超时。" });
-    vi.useRealTimers();
   });
 });
