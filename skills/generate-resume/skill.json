@@ -1,0 +1,23 @@
+{
+  "kind": "step",
+  "name": "generate-resume",
+  "description": "根据 JD 的分析和选中的亮点,按运行输入里的模板生成完整、可编译的 Typst 简历,编译检查通过后提交源码和简短说明。",
+  "tools": ["get_template", "get_highlights", "get_profile", "compile_document"],
+  "modelTier": "strong",
+  "maxSteps": 12,
+  "references": ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"],
+  "toolArgs": {
+    "get_highlights": { "fields": ["title", "resumeBullet", "tags", "skills"] }
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "typstSource": { "type": "string", "description": "完整的 Typst 源码:最后一次 compile_document 返回的 sanitizedSource" },
+      "company": { "type": "string", "description": "目标公司名;不知道时为空字符串" },
+      "role": { "type": "string", "description": "目标职位名;不知道时为空字符串" },
+      "explanation": { "type": "string", "description": "2 到 4 句中文,说明这份简历突出了什么、做了哪些取舍,以及需要用户补充的占位内容或未解决的编译错误" }
+    },
+    "required": ["typstSource", "company", "role", "explanation"],
+    "additionalProperties": false
+  }
+}

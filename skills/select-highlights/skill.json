@@ -1,0 +1,30 @@
+{
+  "kind": "step",
+  "name": "select-highlights",
+  "description": "对照 JD 的分析和经历概要,选出这份简历要用的亮点,并为每条给出入选理由。",
+  "tools": [],
+  "modelTier": "standard",
+  "maxSteps": 3,
+  "references": ["resume-jd-reading"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "selections": {
+        "type": "array",
+        "description": "入选的亮点,按简历中的分区与经历顺序排列",
+        "items": {
+          "type": "object",
+          "properties": {
+            "experienceId": { "type": "string", "description": "亮点所属经历的 id,照抄经历概要" },
+            "highlightId": { "type": "string", "description": "亮点 id,照抄经历概要" },
+            "reason": { "type": "string", "description": "一句中文:这条亮点对应 JD 的哪项要求或关键词" }
+          },
+          "required": ["experienceId", "highlightId", "reason"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["selections"],
+    "additionalProperties": false
+  }
+}

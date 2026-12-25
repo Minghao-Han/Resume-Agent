@@ -1,0 +1,24 @@
+{
+  "kind": "step",
+  "name": "read-jd",
+  "description": "读取职位描述(JD)的正文:运行输入的 jdIsUrl 为真时用 fetch_url 抓取 jdText 指向的网页并提交正文,否则直接提交 jdText。",
+  "tools": [
+    "fetch_url"
+  ],
+  "modelTier": "fast",
+  "maxSteps": 4,
+  "output": {
+    "type": "object",
+    "properties": {
+      "jdText": {
+        "type": "string",
+        "minLength": 1,
+        "description": "JD 正文,不能为空"
+      }
+    },
+    "required": [
+      "jdText"
+    ],
+    "additionalProperties": false
+  }
+}

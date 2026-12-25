@@ -14,6 +14,8 @@
     "prisma.config.ts",
     "public",
     "scripts",
+    "skills",
+    "!skills/generated",
     "src/generated/prisma",
     ".claude/CLAUDE.md",
     ".claude/skills"

@@ -1,0 +1,20 @@
+{
+  "kind": "step",
+  "name": "review-resume",
+  "description": "对照用户保存的数据核实生成的简历里的事实,对照 JD 的要求检查覆盖情况,列出发现的问题;只报告,不修改简历。",
+  "tools": ["get_highlights", "get_profile"],
+  "modelTier": "fast",
+  "maxSteps": 6,
+  "references": ["resume-jd-reading"],
+  "toolArgs": {
+    "get_highlights": { "fields": ["title", "result", "quantify", "resumeBullet", "skills"] }
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "issues": { "type": "array", "items": { "type": "string" }, "description": "发现的问题,每条一句中文;没有问题时为空列表" }
+    },
+    "required": ["issues"],
+    "additionalProperties": false
+  }
+}

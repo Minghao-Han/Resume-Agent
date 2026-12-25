@@ -1,0 +1,203 @@
+import { describe, it, expect } from "vitest";
+import path from "node:path";
+import {
+  AgentRuntime, EventBus, PlanCache, SkillStore,
+  type CacheFs, type LlmClient, type LlmRequest, type LlmResponse, type PlanTask, type SkillSet,
+} from "@/lib/framework";
+import { createSkillFs } from "./runtime";
+import { buildResumeTools, type ResumeToolDeps } from "./tools";
+import { RESUME_SKILL_POLICY } from "./tools/policy";
+import type { TypstEngine } from "./typstCheck";
+
+// The one test that reads the real disk: the repository's own skills/ folder, read-only.
+const skillsDir = path.join(process.cwd(), "skills");
+const load = () => new SkillStore([skillsDir], createSkillFs()).load();
+
+const SAVED_BULLET_SENTENCE =
+  "每条 bullet 直接使用 get_highlights 返回的该亮点的 resumeBullet 原文,只允许为贴近 JD 的用词做轻微的措辞调整,不得加入 resumeBullet 里没有的内容。";
+
+// ---------- scripted model ----------
+
+type ScriptedLlm = LlmClient & { toolsOfferedTo(skill: string): string[] };
+
+function call(name: string, args: unknown): LlmResponse {
+  return { text: "", toolCalls: [{ id: `${name}-1`, name, args }], inputTokens: 10, outputTokens: 5 };
+}
+const planCall = (tasks: PlanTask[]) => call("submit_plan", { tasks });
+const resolutionCall = (bindings: Record<number, string>) =>
+  call("submit_resolution", {
+    bindings: Object.entries(bindings).map(([index, skill]) => ({ index: Number(index), skill })),
+    generated: [],
+  });
+const submit = (output: unknown) => call("submit_result", output);
+
+function firstLine(prompt: string): string {
+  return prompt.split("\n").find((line) => line.trim() !== "")!.trim();
+}
+
+/**
+ * Answers the first calls in order (planning, resolution); after that, by the step skill whose
+ * prompt's first line appears in the request's system message (tasks may run concurrently).
+ */
+function scriptedLlm(ordered: LlmResponse[], bySkill: Record<string, LlmResponse>, set: SkillSet): ScriptedLlm {
+  const offered = new Map<string, string[]>();
+  let next = 0;
+  return {
+    async complete(request: LlmRequest) {
+      if (next < ordered.length) return ordered[next++];
+      const system = request.messages.find((m) => m.role === "system")?.content ?? "";
+      const matches = Object.keys(bySkill).filter((name) => system.includes(firstLine(set.steps.get(name)!.prompt)));
+      if (matches.length !== 1) throw new Error(`cannot tell which skill is asking: ${matches.join(", ")}`);
+      offered.set(matches[0], request.tools.map((t) => t.name));
+      return bySkill[matches[0]];
+    },
+    toolsOfferedTo: (skill) => offered.get(skill) ?? [],
+  };
+}
+
+function memoryCacheFs(): CacheFs {
+  const files: Record<string, string> = {};
+  return {
+    readFile: async (p) => (p in files ? files[p] : null),
+    writeFile: async (p, content) => {
+      files[p] = content;
+    },
+  };
+}
+
+function fakeToolDeps(): ResumeToolDeps {
+  const engine: TypstEngine = {
+    compileToSvg: async () => ({ svg: `<g class="typst-page" data-page-height="792"></g>`, pageCount: 1 }),
+    measureAutoHeight: async () => 720,
+    countBodyChars: (s) => s.length,
+  };
+  return {
+    data: {
+      listExperiences: async () => [],
+      getHighlights: async () => [],
+      getProfile: async () => ({
+        name: "", phone: "", email: "", location: "", github: "", linkedin: "", educations: [], skills: [],
+      }),
+      getTemplateSource: async () => "= Template",
+    },
+    engine,
+    fetch: async () => {
+      throw new Error("no network in tests");
+    },
+    lookup: async () => [],
+  };
+}
+
+function makeRuntime(llm: LlmClient): AgentRuntime {
+  return new AgentRuntime({
+    llm, tools: buildResumeTools(fakeToolDeps()), skillStore: new SkillStore([skillsDir], createSkillFs()),
+    planCache: new PlanCache("/cache", memoryCacheFs()), bus: new EventBus({ capacity: 1000 }),
+    flags: { maxConcurrency: 3, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 },
+    generatedSkillPolicy: RESUME_SKILL_POLICY, log: () => {},
+  });
+}
+
+const resume = { typstSource: "= Resume", company: "Acme", role: "Backend Engineer", explanation: "说明" };
+
+// ---------- tests ----------
+
+describe("built-in skills", () => {
+  it("loads the planning skill, the resume-generation plan and the four knowledge skills", async () => {
+    const set = await load();
+    expect(set.planning?.name).toBe("planning");
+    expect(set.plans.get("resume-generation")?.outputSkill).toBe("generate-resume");
+    expect([...set.knowledge.keys()].sort()).toEqual(
+      ["resume-bullet-writing", "resume-jd-reading", "resume-one-page-fitting", "resume-typst-writing"],
+    );
+  });
+
+  it.each([
+    ["read-jd", "fast", 4, ["fetch_url"], []],
+    ["analyze-jd", "fast", 3, [], ["resume-jd-reading"]],
+    ["survey-experiences", "fast", 4, ["list_experiences", "get_profile"], []],
+    ["select-highlights", "standard", 3, [], ["resume-jd-reading"]],
+    ["generate-resume", "strong", 12, ["get_template", "get_highlights", "get_profile", "compile_document"],
+      ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
+    ["review-resume", "fast", 6, ["get_highlights", "get_profile"], ["resume-jd-reading"]],
+    ["refine-resume", "strong", 12, ["get_template", "get_highlights", "get_profile", "compile_document"],
+      ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
+  ])("configures %s as designed", async (name, modelTier, maxSteps, tools, references) => {
+    expect((await load()).steps.get(name)).toMatchObject({ modelTier, maxSteps, tools, references, generated: false });
+  });
+
+  it.each(["generate-resume", "refine-resume"])("pins the highlight columns of %s to the saved bullet", async (name) => {
+    expect((await load()).steps.get(name)!.toolArgs).toEqual({
+      get_highlights: { fields: ["title", "resumeBullet", "tags", "skills"] },
+    });
+  });
+
+  it.each(["generate-resume", "refine-resume"])("tells %s to use the saved bullet as written", async (name) => {
+    expect((await load()).steps.get(name)!.prompt).toContain(SAVED_BULLET_SENTENCE);
+  });
+
+  it("pins the highlight columns review-resume checks facts against", async () => {
+    expect((await load()).steps.get("review-resume")!.toolArgs).toEqual({
+      get_highlights: { fields: ["title", "result", "quantify", "resumeBullet", "skills"] },
+    });
+  });
+
+  it("pins the highlight columns in every step skill that can fetch highlights", async () => {
+    for (const skill of (await load()).steps.values()) {
+      if (!skill.tools.includes("get_highlights")) continue;
+      expect(skill.toolArgs?.get_highlights?.fields, skill.name).toEqual(expect.any(Array));
+    }
+  });
+
+  it("gives the model no say over which columns to fetch and no customisation notes", async () => {
+    for (const skill of (await load()).steps.values()) {
+      expect(skill.prompt, skill.name).not.toMatch(/fields|可修改|如需改为|你可以改成|你可以决定/);
+    }
+  });
+
+  it("ignores the human-only README in the skills root", async () => {
+    const set = await load();
+    expect([...set.steps.keys(), ...set.knowledge.keys(), ...set.plans.keys()]).not.toContain("README.md");
+  });
+
+  it("keeps page-length rules in the one-page knowledge skill only", async () => {
+    const set = await load();
+    const others = [set.planning!, ...set.plans.values(), ...set.steps.values(),
+      ...[...set.knowledge.values()].filter((k) => k.name !== "resume-one-page-fitting")];
+    for (const skill of others) expect(skill.prompt, skill.name).not.toMatch(/一页|单页|one[- ]page|single[- ]page/i);
+  });
+
+  it("runs the whole built-in plan with a scripted model", async () => {
+    const set = await load();
+    const llm = scriptedLlm([
+      planCall([
+        { index: 1, title: "读取 JD", instruction: "读取 JD", dependsOn: [] },
+        { index: 2, title: "分析 JD", instruction: "分析 JD", dependsOn: [1] },
+        { index: 3, title: "浏览经历库", instruction: "浏览经历库", dependsOn: [] },
+        { index: 4, title: "选定亮点", instruction: "选定亮点", dependsOn: [2, 3] },
+        { index: 5, title: "生成简历", instruction: "生成简历", dependsOn: [2, 4] },
+        { index: 6, title: "检查", instruction: "检查", dependsOn: [2, 5] },
+      ]),
+      resolutionCall({ 1: "read-jd", 2: "analyze-jd", 3: "survey-experiences", 4: "select-highlights",
+        5: "generate-resume", 6: "review-resume" }),
+    ], {
+      "read-jd": submit({ jdText: "Backend Engineer at Acme" }),
+      "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: ["3 年经验"] }),
+      "survey-experiences": submit({ experiences: [], profile: {} }),
+      "select-highlights": submit({ selections: [{ experienceId: "e1", highlightId: "h1", reason: "匹配" }] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, set);
+    const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
+    expect(result).toMatchObject({ status: "succeeded", output: resume });
+    expect(llm.toolsOfferedTo("generate-resume")).toEqual(
+      ["get_template", "get_highlights", "get_profile", "compile_document", "submit_result"],
+    );
+  });
+
+  it("runs refine-resume as a single task", async () => {
+    const llm = scriptedLlm([], { "refine-resume": submit(resume) }, await load());
+    const result = await makeRuntime(llm).runSingleTask("refine-resume",
+      { templateId: "t1", jdText: "x", jdIsUrl: false, currentTypstSource: "= Old", message: "更短一些" }, []);
+    expect(result).toMatchObject({ status: "succeeded", output: resume });
+  });
+});

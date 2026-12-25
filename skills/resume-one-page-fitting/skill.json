@@ -1,0 +1,5 @@
+{
+  "kind": "knowledge",
+  "name": "resume-one-page-fitting",
+  "description": "把简历调整到恰好一页并填满:以 compile_document 返回的 pageCount 为 1 且 fillRatio 不低于 0.9 为目标;超出时先调版式再按固定优先级删减内容,不足时按三档补充,每次修改后重新编译。"
+}

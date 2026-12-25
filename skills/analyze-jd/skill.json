@@ -1,0 +1,20 @@
+{
+  "kind": "step",
+  "name": "analyze-jd",
+  "description": "分析 JD 正文,提炼目标公司、职位、关键词和要求。",
+  "tools": [],
+  "modelTier": "fast",
+  "maxSteps": 3,
+  "references": ["resume-jd-reading"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "company": { "type": "string", "description": "目标公司名;读不出来时为空字符串" },
+      "role": { "type": "string", "description": "目标职位名;读不出来时为空字符串" },
+      "keywords": { "type": "array", "items": { "type": "string" }, "description": "JD 中最重要的技能和领域关键词,按重要性排序,沿用 JD 原文的写法" },
+      "requirements": { "type": "array", "items": { "type": "string" }, "description": "JD 的要求,每条一句,必需的在前、加分的在后" }
+    },
+    "required": ["company", "role", "keywords", "requirements"],
+    "additionalProperties": false
+  }
+}

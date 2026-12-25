@@ -1,0 +1,46 @@
+{
+  "kind": "step",
+  "name": "survey-experiences",
+  "description": "列出用户保存的全部经历与亮点概要,并读取个人信息,原样整理后提交,不做筛选。",
+  "tools": ["list_experiences", "get_profile"],
+  "modelTier": "fast",
+  "maxSteps": 4,
+  "output": {
+    "type": "object",
+    "properties": {
+      "experiences": {
+        "type": "array",
+        "description": "list_experiences 返回的全部经历,顺序不变",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "org": { "type": "string" },
+            "type": { "type": "string", "description": "intern 为工作或实习经历,project 为项目" },
+            "startDate": { "type": "string" },
+            "endDate": { "type": "string" },
+            "highlights": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "title": { "type": "string" },
+                  "summary": { "type": "string", "description": "已保存的 bullet" },
+                  "tags": { "type": "array", "items": { "type": "string" } },
+                  "skills": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["id", "title", "summary", "tags", "skills"]
+              }
+            }
+          },
+          "required": ["id", "title", "org", "type", "startDate", "endDate", "highlights"]
+        }
+      },
+      "profile": { "type": "object", "description": "get_profile 返回的 profile 原样" }
+    },
+    "required": ["experiences", "profile"],
+    "additionalProperties": false
+  }
+}
