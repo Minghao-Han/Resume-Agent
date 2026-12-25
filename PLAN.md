@@ -34,6 +34,7 @@
 - 设计文档先只写中文,开发结束后补英文版。
 - 模型配置由设置页面写入数据目录的 `.env` 文件。
 - 模板分析功能已整体删除(owner 决定)。
+- 数据库可选用远程 Turso(libSQL):`.env` 或设置页填了 `TURSO_DATABASE_URL` 就连 Turso,没填就和以前一样用本地文件;远程结构由自带的迁移运行器应用,可把本地数据复制到空的 Turso 库(owner 同意新增依赖 `@prisma/adapter-libsql`)。见 `docs/design/backend/database.md`。
 
 ## 不做
 

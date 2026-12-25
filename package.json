@@ -16,7 +16,9 @@
     "scripts",
     "skills",
     "!skills/generated",
-    "src/generated/prisma"
+    "src/generated/prisma",
+    "src/lib/database/core.mjs",
+    "src/lib/database/url.mjs"
   ],
   "scripts": {
     "dev": "next dev",
@@ -35,6 +37,7 @@
     "@myriaddreamin/typst-ts-web-compiler": "^0.7.0",
     "@myriaddreamin/typst.ts": "^0.7.0",
     "@prisma/adapter-better-sqlite3": "^7.9.1",
+    "@prisma/adapter-libsql": "^7.9.1",
     "@prisma/client": "^7.9.1",
     "@uiw/react-codemirror": "^4.25.11",
     "dotenv": "^17.4.2",

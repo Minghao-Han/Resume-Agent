@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { pathToFileURL } = require('url');
 
 // ---------------------------------------------------------------------------
 // Package-relative paths (once published, this script lives at
@@ -167,6 +168,50 @@ function runMigrations(dataDir) {
 }
 
 // ---------------------------------------------------------------------------
+// Step 3b: when a Turso database is configured, bring its schema up to date
+//
+// `prisma migrate deploy` (Prisma 7.9.1) only accepts `file:` URLs for SQLite
+// (a libsql:// URL fails with P1013), so the remote schema is handled by the
+// app's own runner in src/lib/database/core.mjs — the same code the settings
+// page's "应用数据库结构" runs. It applies only migrations that are not yet
+// recorded in `_prisma_migrations` (rows written by Prisma itself count), each
+// in one transaction with its bookkeeping row, and never drops or resets
+// anything. The local file step above stays exactly as it was; with no
+// TURSO_DATABASE_URL this step does nothing at all.
+//
+// The configuration is read the way the server reads it: the process
+// environment with the data-dir .env values of the Turso keys on top.
+// ---------------------------------------------------------------------------
+async function runTursoMigrations(dataDir) {
+  const core = await import(pathToFileURL(path.join(PACKAGE_ROOT, 'src', 'lib', 'database', 'core.mjs')).href);
+  const envPath = path.join(dataDir, '.env');
+  const fileValues = fs.existsSync(envPath) ? require('dotenv').parse(fs.readFileSync(envPath)) : null;
+  const selection = core.selectDatabase(core.databaseSource(process.env, fileValues));
+  if (selection.kind === 'local') return;
+  if (selection.kind === 'invalid') {
+    fail(`TURSO_DATABASE_URL 不可用:${selection.error}请在 ${envPath} 里改正或清空它。`);
+  }
+
+  // Only the host is printed; the token is never printed or logged.
+  log(`Using the Turso database at ${new URL(selection.url).host} — checking its schema...`);
+  const mask = (text) => (selection.authToken === '' ? text : text.split(selection.authToken).join('***'));
+  const { createClient } = require('@libsql/client');
+  const db = core.libsqlExecutor(createClient({ url: selection.url, authToken: selection.authToken || undefined }));
+  try {
+    const result = await core.applyMigrations(db, core.readMigrationFiles(MIGRATIONS_DIR, fs));
+    if (result.applied.length > 0) log(`Applied ${result.applied.length} migration(s) to Turso: ${result.applied.join(', ')}`);
+    if (result.checksumMismatch.length > 0) {
+      log(`Warning: these applied migrations differ from their recorded checksum (left as they are): ${result.checksumMismatch.join(', ')}`);
+    }
+    log('Turso schema up to date.');
+  } catch (err) {
+    fail(`Turso 数据库结构更新失败:${mask(err instanceof Error ? err.message : String(err))}`);
+  } finally {
+    db.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Step 5: open the default browser, cross-platform (no extra dependency)
 // ---------------------------------------------------------------------------
 function openBrowser(url) {
@@ -318,7 +363,7 @@ function startServer() {
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--version') || args.includes('-v')) {
     console.log(PACKAGE_VERSION);
@@ -338,6 +383,10 @@ function main() {
         'Environment variables:',
         '  PORT            Port to listen on (default 3000)',
         '  HOST            Host to bind to (default localhost)',
+        '',
+        'Database (optional, also read from ~/.resume-agent/.env):',
+        '  TURSO_DATABASE_URL  Use this Turso database (libsql://, https:// or wss://) instead of the local file',
+        '  TURSO_AUTH_TOKEN    Its auth token',
       ].join('\n')
     );
     return;
@@ -347,8 +396,9 @@ function main() {
   const paths = ensureDataDir();
   setEnv(paths);
   runMigrations(paths.dataDir);
+  await runTursoMigrations(paths.dataDir);
   ensureNativeVendorModules();
   startServer();
 }
 
-main();
+main().catch((err) => fail('Unexpected error during launch', err));

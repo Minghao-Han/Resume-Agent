@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ChangeEvent, ReactNode } from "react";
+import type { ChangeEvent } from "react";
+import { DatabaseSettingsCard } from "@/components/DatabaseSettingsCard";
+import { SettingsRow as Row } from "@/components/SettingsRow";
 import { toast } from "@/lib/toast";
 import { ApiError, apiGet, apiPost, apiPut } from "@/lib/apiClient";
 import { useReportDirty } from "@/lib/unsavedChanges";
@@ -26,11 +28,12 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [results, setResults] = useState<ResultLine[]>([]);
+  const [databaseDirty, setDatabaseDirty] = useState(false);
   // Bumped when a save starts: a test that began before it reports on an old configuration.
   const saveCount = useRef(0);
 
   const changed = view && form ? changedFields(form, view) : [];
-  useReportDirty(changed.length > 0);
+  useReportDirty(changed.length > 0 || databaseDirty);
 
   useEffect(() => {
     apiGet<unknown>(SETTINGS_PATH)
@@ -100,7 +103,8 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto h-full max-w-2xl overflow-y-auto p-6">
-      <h1 className="mb-6 text-xl font-semibold">设置 · 模型</h1>
+      <h1 className="mb-6 text-xl font-semibold">设置</h1>
+      <h2 className="mb-3 text-base font-semibold">模型</h2>
       <div className="card flex flex-col gap-4">
         {view.missing.length > 0 ? (
           <p className="text-sm text-amber-600">模型配置不完整(缺少:{missingLabels(view.missing)})。</p>
@@ -144,23 +148,9 @@ export default function SettingsPage() {
           </ul>
         )}
       </div>
-    </div>
-  );
-}
 
-function Row({ label, hint, changed, children }: { label: string; hint?: string; changed: boolean; children: ReactNode }) {
-  return (
-    <label className="grid grid-cols-[6rem_1fr] items-start gap-x-3 gap-y-1 text-sm">
-      <span className="pt-2 text-neutral-600 dark:text-neutral-400">{label}</span>
-      <span className="flex flex-col gap-1">
-        {children}
-        {(hint || changed) && (
-          <span className="text-xs text-neutral-500">
-            {changed && <span className="mr-2 text-amber-600">(已改动)</span>}
-            {hint}
-          </span>
-        )}
-      </span>
-    </label>
+      <h2 className="mb-3 mt-8 text-base font-semibold">数据库</h2>
+      <DatabaseSettingsCard onDirtyChange={setDatabaseDirty} />
+    </div>
   );
 }

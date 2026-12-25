@@ -50,6 +50,17 @@ npm run build && npm run start   # 生产模式，同样只在本机运行
 |---|---|---|
 | 生成简历(含对话修改)、经历蒸馏、悬浮助手 | 「设置」页里配置的、任何兼容 OpenAI 接口的模型 | 在「设置」页填接口地址(可留空)、API 密钥和快/中/强三档模型名,保存后点「测试连接」。配置存在数据目录的 `.env` 文件里(安装版是 `~/.resume-agent/.env`,源码运行是仓库根目录的 `.env`),保存后立即生效。不需要 Claude Code CLI |
 
+### 可选:使用 Turso 远程数据库
+
+默认用本地 SQLite 文件。在数据目录的 `.env` 里(或「设置」页的「数据库」一节)填上下面两项就改连 [Turso](https://turso.tech),不填就和以前完全一样:
+
+| `.env` 键 | 含义 |
+|---|---|
+| `TURSO_DATABASE_URL` | Turso 地址,`libsql://`、`https://` 或 `wss://` 开头;为空 = 用本地文件(`DATABASE_URL`) |
+| `TURSO_AUTH_TOKEN` | Turso 令牌,只存在 `.env` 里,不会显示或返回给浏览器 |
+
+`resume-agent` 启动时会自动给 Turso 应用缺少的迁移(`prisma migrate deploy` 不支持 libSQL 远程库,用的是应用自带的迁移运行器);源码运行时在「设置」页点「应用数据库结构」。「把本地数据复制到 Turso」只在远程所有表都为空时执行,不会改动本地文件。详见 [`docs/design/backend/database.md`](./docs/design/backend/database.md)。
+
 **建议的初次使用流程**：设置 → 模板编辑 → 个人信息 → 经历蒸馏 → 生成简历（并保存）→ 在历史简历中查看/修改。完整说明见 [`docs/user-manual.cn.md`](./docs/user-manual.cn.md)。
 
 ## 架构速览

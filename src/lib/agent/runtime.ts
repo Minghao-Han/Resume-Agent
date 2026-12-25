@@ -7,6 +7,7 @@ import {
   type AgentFlags, type CacheFs, type EventSubscriber, type GeneratedSkillPolicy, type LlmClient, type LlmConfig,
   type SkillFs, type ToolRegistry,
 } from "@/lib/framework";
+import { DatabaseSettingsStore } from "@/lib/settings/databaseSettings";
 import { LlmSettingsStore, type EnvFileFs } from "@/lib/settings/llmSettings";
 import { withLlmLog } from "./llmLog";
 
@@ -156,6 +157,10 @@ export function defaultAppPaths(): AppPaths {
 
 export function defaultLlmSettingsStore(): LlmSettingsStore {
   return new LlmSettingsStore(defaultAppPaths().envFile, createEnvFileFs(), process.env);
+}
+
+export function defaultDatabaseSettingsStore(): DatabaseSettingsStore {
+  return new DatabaseSettingsStore(defaultAppPaths().envFile, createEnvFileFs(), process.env);
 }
 
 export type RunSetup = { runtime: AgentRuntime; bus: EventBus };

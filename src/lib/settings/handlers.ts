@@ -12,7 +12,7 @@ const INVALID_BODY = "请求内容不合法。";
 const testBodySchema = z.object({}).strict();
 
 /** Reads the JSON body; undefined when it does not parse (the caller's schema then rejects it). */
-async function readJson(request: Request): Promise<unknown> {
+export async function readJson(request: Request): Promise<unknown> {
   try {
     return await request.json();
   } catch {
@@ -21,12 +21,12 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 /** Names the offending fields only: the submitted values (possibly the key) are never echoed. */
-function invalidBody(issues: readonly { path: readonly PropertyKey[] }[]): Response {
+export function invalidBody(issues: readonly { path: readonly PropertyKey[] }[]): Response {
   const fields = [...new Set(issues.map((issue) => (issue.path.length > 0 ? issue.path.map(String).join(".") : "body")))];
   return NextResponse.json({ error: INVALID_BODY, issues: fields }, { status: 400 });
 }
 
-function maskedErrorResponse(err: unknown, secret: string): Response {
+export function maskedErrorResponse(err: unknown, secret: string): Response {
   if (secret === "" || !(err instanceof Error)) return errorResponse(err);
   return errorResponse(new Error(err.message.split(secret).join("***")));
 }
