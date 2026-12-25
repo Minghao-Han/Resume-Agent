@@ -33,7 +33,8 @@ provides (e.g. `resume.with(...)`, `edu(...)`, `work(...)`, `project(...)`) exac
 calls them:
 
 - do NOT redefine `resume`/`edu`/`work`/`project`/etc. yourself;
-- do NOT invent your own heading/spacing styling;
+- do NOT invent your own heading/spacing styling (the one exception: when the template has no
+  `#set par` rule, a single `#set par(leading: ...)` line may be added to fit the length requirement);
 - do NOT add arguments the template's functions don't accept.
 
 Your job is to add/edit/remove calls to the template's existing functions with new content, never to
@@ -58,6 +59,8 @@ markdown fences.
   internship in 2026 is listed above one from 2025 even if the earlier one's highlights are
   individually more relevant to this JD. Relevance governs which highlights are used and how much
   space an entry gets, not the order of the entries.
+- Each experience's `type` decides its section: `intern` entries go in the work-experience section,
+  `project` entries go in the projects section.
 - Work experience (internships/jobs) ranks ahead of projects: when the template's section order leaves
   room for a choice, put the work-experience section before the projects section.
 - Within each entry's bullet list, order bullets by importance/relevance to the JD — most impressive or

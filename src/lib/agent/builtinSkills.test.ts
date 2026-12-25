@@ -154,6 +154,13 @@ describe("built-in skills", () => {
     }
   });
 
+  it("offers the model no options in the planning, plan and step prompts", async () => {
+    const set = await load();
+    for (const skill of [set.planning!, ...set.plans.values(), ...set.steps.values()]) {
+      expect(skill.prompt, skill.name).not.toMatch(/可选|可以选择|如有需要|optionally|you may decide/i);
+    }
+  });
+
   it("ignores the human-only README in the skills root", async () => {
     const set = await load();
     expect([...set.steps.keys(), ...set.knowledge.keys(), ...set.plans.keys()]).not.toContain("README.md");
@@ -174,8 +181,8 @@ describe("built-in skills", () => {
         { index: 2, title: "分析 JD", instruction: "分析 JD", dependsOn: [1] },
         { index: 3, title: "浏览经历库", instruction: "浏览经历库", dependsOn: [] },
         { index: 4, title: "选定亮点", instruction: "选定亮点", dependsOn: [2, 3] },
-        { index: 5, title: "生成简历", instruction: "生成简历", dependsOn: [2, 4] },
-        { index: 6, title: "检查", instruction: "检查", dependsOn: [2, 5] },
+        { index: 5, title: "生成简历", instruction: "生成简历", dependsOn: [2, 3, 4] },
+        { index: 6, title: "检查", instruction: "检查", dependsOn: [2, 4, 5] },
       ]),
       resolutionCall({ 1: "read-jd", 2: "analyze-jd", 3: "survey-experiences", 4: "select-highlights",
         5: "generate-resume", 6: "review-resume" }),

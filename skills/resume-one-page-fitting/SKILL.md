@@ -26,7 +26,8 @@ relevance ordering that selection produced — it's also what decides *which* it
 **Top-level rule: fix length via LAYOUT first, and only touch CONTENT if layout adjustments alone
 can't bring it to one page.** Content is the harder-to-reverse, higher-cost lever — exhaust layout
 options first. Change size and spacing through the template's own parameters when it exposes them;
-otherwise adjust the existing `#set text(...)` / `#set par(...)` rules.
+otherwise adjust the existing `#set text(...)` / `#set par(...)` rules. When the template has no
+`#set par` rule, adding a single `#set par(leading: ...)` line for fitting is allowed.
 
 ### Step A — Layout adjustments (try first, in this order)
 
@@ -149,7 +150,7 @@ highlight id with its one-line summary and tags, when that overview is among you
 `get_highlights` and add it as a new bullet to that entry rather than introducing a new section. Prefer
 deepening the entries that already rank highest in relevance/recency — they're the ones that most
 naturally absorb extra space and benefit from more evidence. Every added bullet still has to meet the
-normal bar: outcome-oriented, no invented numbers.
+normal bar: outcome-oriented, quantified wherever the saved data has a number (prefer quantified highlights), no invented numbers.
 
 ### Tier 3 — A lot of leftover space: add a secondarily-relevant entry
 
