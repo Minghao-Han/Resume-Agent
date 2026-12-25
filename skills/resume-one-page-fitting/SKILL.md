@@ -145,9 +145,11 @@ this small.
 ### Tier 2 — A moderate amount of leftover space: deepen what's already there
 
 Before adding anything new, check whether an experience entry already on the resume has another saved
-highlight that didn't make the first cut — the experience overview from an earlier task lists every
-highlight id with its one-line summary and tags, when that overview is among your inputs. Fetch it with
-`get_highlights` and add it as a new bullet to that entry rather than introducing a new section. Prefer
+highlight that didn't make the first cut: call `list_supplementary_highlights` once, passing in
+`excludeHighlightIds` the ids of every highlight already on the resume; it lists each unused highlight
+id with its one-line summary and tags under its experience. This is the only way to obtain unused
+highlights, and Tier 1 never calls it. Fetch the one you add with `get_highlights` and add it as a new
+bullet to that entry rather than introducing a new section. Prefer
 deepening the entries that already rank highest in relevance/recency — they're the ones that most
 naturally absorb extra space and benefit from more evidence. Every added bullet still has to meet the
 normal bar: outcome-oriented, quantified wherever the saved data has a number (prefer quantified highlights), no invented numbers.
@@ -155,11 +157,12 @@ normal bar: outcome-oriented, quantified wherever the saved data has a number (p
 ### Tier 3 — A lot of leftover space: add a secondarily-relevant entry
 
 Only reach for this once Tiers 1–2 genuinely can't close the gap. Add a further experience entry from
-the saved highlights (found the same way as in Tier 2) and test its relevance: "which JD requirement
+the unused highlights (from the same `list_supplementary_highlights` result as in Tier 2; never call it a
+second time) and test its relevance: "which JD requirement
 does this support?" — it doesn't need to be a top-tier match (a top match would already be on the
 resume), but it needs a real, defensible connection to the target role, not just "impressive in
 general." Place it in its section by the reverse-chronological rule; work experience still ranks
 ahead of projects.
 
-If no unused highlight is available among your inputs, stop after Tier 1 and say in your explanation
+If `list_supplementary_highlights` is not among your tools or returns no experience, stop after Tier 1 and say in your explanation
 that the page is not fully filled; never invent content to fill it.

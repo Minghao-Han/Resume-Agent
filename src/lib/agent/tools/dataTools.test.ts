@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Tool } from "@/lib/framework";
-import { createDataTools } from "./dataTools";
-import { HIGHLIGHT_FIELDS, type HighlightDetail, type Profile, type ResumeData } from "./resumeData";
+import { createDataTools, MAX_EXCLUDED_HIGHLIGHT_IDS } from "./dataTools";
+import {
+  HIGHLIGHT_FIELDS, type ExperienceBrief, type HighlightBrief, type HighlightDetail, type Profile, type ResumeData,
+} from "./resumeData";
 
 const ctx = { runId: "r", taskIndex: 1, input: { templateId: "t1" } };
 const header = { id: "e1", title: "T", org: "O", type: "intern", startDate: "", endDate: "", location: "" };
@@ -19,11 +21,22 @@ function detail(id: string): HighlightDetail {
   return { id, experience: header, resumeBullet: `bullet ${id}` };
 }
 
-function fakeData({ highlights = [], template = null, profile = {} }: {
-  highlights?: HighlightDetail[]; template?: string | null; profile?: Partial<Profile>;
+function brief(id: string): HighlightBrief {
+  return { id, title: `title ${id}`, summary: `bullet ${id}`, tags: ["backend"], skills: ["Go"] };
+}
+
+function experience(id: string, highlightIds: string[]): ExperienceBrief {
+  return {
+    id, title: "Backend Intern", org: "Acme", type: "intern", startDate: "2025-01", endDate: "2025-06",
+    highlights: highlightIds.map(brief),
+  };
+}
+
+function fakeData({ highlights = [], template = null, profile = {}, experiences = [] }: {
+  highlights?: HighlightDetail[]; template?: string | null; profile?: Partial<Profile>; experiences?: ExperienceBrief[];
 } = {}) {
   return {
-    listExperiences: vi.fn(async () => []),
+    listExperiences: vi.fn(async () => experiences),
     getHighlights: vi.fn(async (ids: string[]) => highlights.filter((h) => ids.includes(h.id))),
     getProfile: vi.fn(async () => ({ ...emptyProfile, ...profile })),
     getTemplateSource: vi.fn(async () => template),
@@ -31,11 +44,12 @@ function fakeData({ highlights = [], template = null, profile = {} }: {
 }
 
 const schema = byName(createDataTools(fakeData()), "get_highlights").inputSchema;
+const supplementarySchema = byName(createDataTools(fakeData()), "list_supplementary_highlights").inputSchema;
 
 describe("data tools", () => {
   it("declares every data tool as read-only personal data", () => {
     const tools = createDataTools(fakeData());
-    expect(tools).toHaveLength(4);
+    expect(tools).toHaveLength(5);
     for (const tool of tools) expect(tool).toMatchObject({ access: "read", tags: ["personal-data"] });
   });
 
@@ -102,5 +116,48 @@ describe("data tools", () => {
   it("reports a missing template as an error result", async () => {
     const tool = byName(createDataTools(fakeData()), "get_template");
     expect(await tool.execute({}, ctx)).toEqual({ error: "The template does not exist." });
+  });
+});
+
+describe("list_supplementary_highlights", () => {
+  const run = (experiences: ExperienceBrief[], excludeHighlightIds: string[]) =>
+    byName(createDataTools(fakeData({ experiences })), "list_supplementary_highlights")
+      .execute({ excludeHighlightIds }, ctx);
+
+  it("lists every highlight that is not excluded, with its experience header", async () => {
+    expect(await run([experience("e1", ["h1", "h2"])], ["h1"])).toEqual({ experiences: [experience("e1", ["h2"])] });
+  });
+
+  it("leaves out an experience whose highlights are all excluded", async () => {
+    const result = await run([experience("e1", ["h1"]), experience("e2", ["h2"])], ["h1"]);
+    expect(result).toEqual({ experiences: [experience("e2", ["h2"])] });
+  });
+
+  it("returns only the brief columns, never STAR details or raw input", async () => {
+    const stored = { ...experience("e1", ["h1"]), rawInput: "secret notes", chatHistory: "[]", sessionId: "s1" };
+    stored.highlights = [{ ...brief("h1"), situation: "STAR text" } as HighlightBrief];
+    const text = JSON.stringify(await run([stored], []));
+    expect(text).not.toMatch(/rawInput|chatHistory|sessionId|situation|secret notes|STAR text/);
+  });
+
+  it("returns an empty list when every highlight is excluded", async () => {
+    expect(await run([experience("e1", ["h1"])], ["h1"])).toEqual({ experiences: [] });
+  });
+
+  it("accepts an empty exclusion list", () => {
+    expect(supplementarySchema.safeParse({ excludeHighlightIds: [] }).success).toBe(true);
+  });
+
+  it("rejects a call without the exclusion list", () => {
+    expect(supplementarySchema.safeParse({}).success).toBe(false);
+  });
+
+  it("rejects an empty id", () => {
+    expect(supplementarySchema.safeParse({ excludeHighlightIds: [""] }).success).toBe(false);
+  });
+
+  it("rejects more excluded ids than the bound", () => {
+    const tooMany = Array.from({ length: MAX_EXCLUDED_HIGHLIGHT_IDS + 1 }, (_, i) => `h${i}`);
+    expect(supplementarySchema.safeParse({ excludeHighlightIds: tooMany }).success).toBe(false);
   });
 });

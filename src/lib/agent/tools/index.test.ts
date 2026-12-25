@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { TypstEngine } from "../typstCheck";
+import { sanitizeGeneratedTypst } from "../typstOutput";
 import { buildResumeTools } from "./index";
 import type { ResumeData } from "./resumeData";
 
@@ -25,7 +26,8 @@ const deps = { data: fakeData(), engine: engine(), fetch: vi.fn(), lookup: async
 describe("buildResumeTools", () => {
   it("registers every resume tool exactly once", () => {
     expect(buildResumeTools(deps).list().map((t) => t.name).sort()).toEqual(
-      ["compile_document", "fetch_url", "get_highlights", "get_profile", "get_template", "list_experiences"],
+      ["compile_document", "fetch_url", "get_highlights", "get_profile", "get_template", "list_experiences",
+        "list_supplementary_highlights"],
     );
   });
 
@@ -36,6 +38,25 @@ describe("buildResumeTools", () => {
   it("tags the tools that can reach the network", () => {
     const tagged = buildResumeTools(deps).list().filter((t) => t.tags?.includes("network")).map((t) => t.name).sort();
     expect(tagged).toEqual(["compile_document", "fetch_url"]);
+  });
+
+  it("tags the tools that read personal data", () => {
+    const tagged = buildResumeTools(deps).list().filter((t) => t.tags?.includes("personal-data")).map((t) => t.name).sort();
+    expect(tagged).toEqual(
+      ["get_highlights", "get_profile", "get_template", "list_experiences", "list_supplementary_highlights"],
+    );
+  });
+
+  it("does not echo the source back when the automatic fixes change nothing", async () => {
+    const tool = buildResumeTools(deps).get("compile_document")!;
+    const result = await tool.execute({ format: "typst", source: "= Resume" }, { runId: "r", taskIndex: 1, input: {} });
+    expect(result).not.toHaveProperty("sanitizedSource");
+  });
+
+  it("returns the fixed source when the automatic fixes change it", async () => {
+    const tool = buildResumeTools(deps).get("compile_document")!;
+    const result = await tool.execute({ format: "typst", source: "costs $800" }, { runId: "r", taskIndex: 1, input: {} });
+    expect(result).toHaveProperty("sanitizedSource", sanitizeGeneratedTypst("costs $800"));
   });
 
   it("rejects a format other than typst", () => {

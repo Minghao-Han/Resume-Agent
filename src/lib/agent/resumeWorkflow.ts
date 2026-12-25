@@ -3,7 +3,7 @@ import type { AgentRuntime, ChatMessage, ResultMap, RunResult, TaskResult } from
 import type { GenerationResult, TaskSummary } from "@/lib/generationEvents";
 import { checkKeywordCoverage, formatKeywordGaps } from "./keywordCoverage";
 import type { ResumeData } from "./tools/resumeData";
-import { checkDocument, type TypstEngine } from "./typstCheck";
+import { checkDocument, compiledSource, type TypstEngine } from "./typstCheck";
 
 export const PLAN_NAME = "resume-generation";
 /** The only skill the app runs through the single-task entry point (fixed here, never taken from a request). */
@@ -110,7 +110,7 @@ async function finalize(
   const notes: string[] = [];
   try {
     const check = await checkDocument(resume.typstSource, deps.engine);
-    typstSource = check.sanitizedSource;
+    typstSource = compiledSource(resume.typstSource, check);
     pageCount = check.pageCount;
     fillRatio = check.fillRatio;
     if (!check.ok) notes.push(`最终源码未能编译:${check.errors.join(";")}`);

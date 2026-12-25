@@ -2,7 +2,7 @@
   "kind": "step",
   "name": "generate-resume",
   "description": "Generate a complete, compilable Typst resume with the template in the run input, from the JD analysis and the selected highlights, and submit the source and a short explanation once the compile check passes.",
-  "tools": ["get_template", "get_highlights", "get_profile", "compile_document"],
+  "tools": ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"],
   "modelTier": "strong",
   "maxSteps": 12,
   "references": ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"],
@@ -12,7 +12,7 @@
   "output": {
     "type": "object",
     "properties": {
-      "typstSource": { "type": "string", "description": "The complete Typst source: the sanitizedSource returned by the last compile_document" },
+      "typstSource": { "type": "string", "description": "The complete Typst source last compiled: the sanitizedSource of the last compile_document when it returned one, otherwise the source sent to it" },
       "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
       "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
       "explanation": { "type": "string", "description": "2 to 4 sentences, in Chinese when there is no user message, on what this resume highlights, what trade-offs were made, and the placeholders the user needs to fill in or unresolved compile errors" }

@@ -17,6 +17,11 @@ const load = () => new SkillStore([skillsDir], createSkillFs()).load();
 const SAVED_BULLET_SENTENCE =
   "For each bullet, use the highlight's resumeBullet exactly as get_highlights returns it: the only change allowed is light rewording toward the JD's terms, and never add content that is not in resumeBullet.";
 
+const WRITING_TOOLS = ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"];
+
+const SUPPLEMENTARY_RULE =
+  "Call `list_supplementary_highlights` only when a compile result shows the document is under-filled according to the length requirements given in this system prompt; never call it in any other situation.";
+
 /** CJK strings in skill files that are deliberate literal examples (file -> reason). None today. */
 const CJK_EXCEPTIONS: Record<string, string> = {};
 
@@ -131,12 +136,11 @@ describe("built-in skills", () => {
   it.each([
     ["read-jd", "fast", 4, ["fetch_url"], []],
     ["analyze-jd", "fast", 3, [], ["resume-jd-reading"]],
-    ["survey-experiences", "fast", 4, ["list_experiences", "get_profile"], []],
-    ["select-highlights", "standard", 3, [], ["resume-jd-reading"]],
-    ["generate-resume", "strong", 12, ["get_template", "get_highlights", "get_profile", "compile_document"],
+    ["select-highlights", "standard", 4, ["list_experiences"], ["resume-jd-reading"]],
+    ["generate-resume", "strong", 12, WRITING_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
-    ["review-resume", "fast", 6, ["get_highlights", "get_profile"], ["resume-jd-reading"]],
-    ["refine-resume", "strong", 12, ["get_template", "get_highlights", "get_profile", "compile_document"],
+    ["review-resume", "fast", 3, ["get_template"], ["resume-typst-writing"]],
+    ["refine-resume", "strong", 12, WRITING_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
     ["extract-highlights", "strong", 3, [], ["resume-highlight-extraction", "star-q-extraction", "resume-bullet-writing"]],
   ])("configures %s as designed", async (name, modelTier, maxSteps, tools, references) => {
@@ -153,10 +157,38 @@ describe("built-in skills", () => {
     expect((await load()).steps.get(name)!.prompt).toContain(SAVED_BULLET_SENTENCE);
   });
 
-  it("pins the highlight columns review-resume checks facts against", async () => {
-    expect((await load()).steps.get("review-resume")!.toolArgs).toEqual({
-      get_highlights: { fields: ["title", "result", "quantify", "resumeBullet", "skills"] },
-    });
+  it("pins no tool arguments on review-resume", async () => {
+    expect((await load()).steps.get("review-resume")!.toolArgs).toBeUndefined();
+  });
+
+  it("no longer ships the survey-experiences step", async () => {
+    expect((await load()).steps.has("survey-experiences")).toBe(false);
+  });
+
+  it.each(["generate-resume", "refine-resume"])("lets %s fetch supplementary highlights only when under-filled", async (name) => {
+    expect((await load()).steps.get(name)!.prompt).toContain(SUPPLEMENTARY_RULE);
+  });
+
+  it("tells select-highlights to list the experiences exactly once before selecting", async () => {
+    expect((await load()).steps.get("select-highlights")!.prompt).toContain("call `list_experiences` exactly once");
+  });
+
+  it("narrows review-resume to conformance with the template", async () => {
+    expect((await load()).steps.get("review-resume")!.prompt).toMatch(/never check facts/i);
+  });
+
+  it("refers to no removed step or experience overview in any prompt", async () => {
+    const set = await load();
+    for (const skill of [set.planning!, ...set.plans.values(), ...set.steps.values(), ...set.knowledge.values()]) {
+      expect(skill.prompt, skill.name).not.toMatch(/survey|experience summaries|experience overview/i);
+    }
+  });
+
+  it("does not tell the writing steps to submit a sanitizedSource that may be absent", async () => {
+    const set = await load();
+    for (const name of ["generate-resume", "refine-resume"]) {
+      expect(set.steps.get(name)!.prompt, name).not.toMatch(/submit the `sanitizedSource`/);
+    }
   });
 
   it("pins the highlight columns in every step skill that can fetch highlights", async () => {
@@ -209,26 +241,42 @@ describe("built-in skills", () => {
       planCall([
         { index: 1, title: "读取 JD", instruction: "读取 JD", dependsOn: [] },
         { index: 2, title: "分析 JD", instruction: "分析 JD", dependsOn: [1] },
-        { index: 3, title: "浏览经历库", instruction: "浏览经历库", dependsOn: [] },
-        { index: 4, title: "选定亮点", instruction: "选定亮点", dependsOn: [2, 3] },
-        { index: 5, title: "生成简历", instruction: "生成简历", dependsOn: [2, 3, 4] },
-        { index: 6, title: "检查", instruction: "检查", dependsOn: [2, 4, 5] },
+        { index: 3, title: "选定亮点", instruction: "选定亮点", dependsOn: [2] },
+        { index: 4, title: "生成简历", instruction: "生成简历", dependsOn: [2, 3] },
+        { index: 5, title: "检查", instruction: "检查", dependsOn: [4] },
       ]),
-      resolutionCall({ 1: "read-jd", 2: "analyze-jd", 3: "survey-experiences", 4: "select-highlights",
-        5: "generate-resume", 6: "review-resume" }),
+      resolutionCall({ 1: "read-jd", 2: "analyze-jd", 3: "select-highlights", 4: "generate-resume", 5: "review-resume" }),
     ], {
       "read-jd": submit({ jdText: "Backend Engineer at Acme" }),
       "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: ["3 年经验"] }),
-      "survey-experiences": submit({ experiences: [], profile: {} }),
       "select-highlights": submit({ selections: [{ experienceId: "e1", highlightId: "h1", reason: "匹配" }] }),
       "generate-resume": submit(resume),
       "review-resume": submit({ issues: [] }),
     }, set);
     const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
     expect(result).toMatchObject({ status: "succeeded", output: resume });
-    expect(llm.toolsOfferedTo("generate-resume")).toEqual(
-      ["get_template", "get_highlights", "get_profile", "compile_document", "submit_result"],
-    );
+    expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
+  });
+
+  it.each([
+    ["select-highlights", ["list_experiences", "submit_result"]],
+    ["review-resume", ["get_template", "submit_result"]],
+  ])("offers %s only its own tools in the built-in plan", async (name, offered) => {
+    const set = await load();
+    const llm = scriptedLlm([
+      planCall([
+        { index: 1, title: "选定亮点", instruction: "选定亮点", dependsOn: [] },
+        { index: 2, title: "生成简历", instruction: "生成简历", dependsOn: [1] },
+        { index: 3, title: "检查", instruction: "检查", dependsOn: [2] },
+      ]),
+      resolutionCall({ 1: "select-highlights", 2: "generate-resume", 3: "review-resume" }),
+    ], {
+      "select-highlights": submit({ selections: [] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, set);
+    await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
+    expect(llm.toolsOfferedTo(name)).toEqual(offered);
   });
 
   it("runs refine-resume as a single task", async () => {

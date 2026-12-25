@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { RunResult, TaskResult, TaskStatus } from "@/lib/framework";
 import { generationResultSchema } from "@/lib/generationEvents";
 import type { TypstEngine } from "./typstCheck";
+import { sanitizeGeneratedTypst } from "./typstOutput";
 import type { ExperienceBrief } from "./tools/resumeData";
 import {
   failureMessage, NO_JD_TEXT_ERROR, runGeneration, runRefine, summarizeTasks, URL_UNREADABLE_ERROR, type WorkflowDeps,
@@ -48,8 +49,8 @@ const resume = { typstSource: "= Resume\n- Built APIs in Go", company: "Acme", r
 const fullMap: Array<[number, TaskResult]> = [
   [0, taskResult("resolver", { bindings: {} })],
   [1, taskResult("read-jd", { jdText: "We use Go and Kafka." })],
-  [5, taskResult("generate-resume", resume)],
-  [6, taskResult("review-resume", { issues: ["日期与经历库不一致"] })],
+  [4, taskResult("generate-resume", resume)],
+  [5, taskResult("review-resume", { issues: ["工作经历一节没有使用模板的 work 函数"] })],
 ];
 const input = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1" };
 
@@ -58,8 +59,19 @@ describe("runGeneration", () => {
     const result = await runGeneration(input, deps(runResult(fullMap)));
     expect(result).toMatchObject({ status: "succeeded", company: "Acme", role: "Backend Engineer", pageCount: 1, fillRatio: 0.91 });
     expect(result.explanation).toContain("选了两段后端经历。");
-    expect(result.explanation).toContain("日期与经历库不一致");
+    expect(result.explanation).toContain("工作经历一节没有使用模板的 work 函数");
     expect(result.explanation).toContain("Kafka");
+  });
+
+  it("returns the submitted source unchanged when the automatic fixes change nothing", async () => {
+    const result = await runGeneration(input, deps(runResult(fullMap)));
+    expect(result).toMatchObject({ typstSource: resume.typstSource });
+  });
+
+  it("returns the fixed source when the automatic fixes change it", async () => {
+    const map: Array<[number, TaskResult]> = [[4, taskResult("generate-resume", { ...resume, typstSource: "costs $800" })]];
+    const result = await runGeneration(input, deps(runResult(map)));
+    expect(result).toMatchObject({ typstSource: sanitizeGeneratedTypst("costs $800") });
   });
 
   it("returns a result that matches the shared result schema", async () => {
@@ -125,13 +137,13 @@ describe("runGeneration", () => {
 describe("summarizeTasks", () => {
   it("summarizes tasks as a plain array without their outputs", () => {
     const tasks = summarizeTasks(new Map(fullMap));
-    expect(tasks.map((t) => t.index)).toEqual([0, 1, 5, 6]);
+    expect(tasks.map((t) => t.index)).toEqual([0, 1, 4, 5]);
     expect(JSON.stringify(tasks)).not.toContain("Built APIs in Go");
   });
 
   it("orders tasks by index even when the map is not", () => {
-    const tasks = summarizeTasks(new Map([[6, taskResult("review-resume")], [1, taskResult("read-jd")]]));
-    expect(tasks.map((t) => t.index)).toEqual([1, 6]);
+    const tasks = summarizeTasks(new Map([[5, taskResult("review-resume")], [1, taskResult("read-jd")]]));
+    expect(tasks.map((t) => t.index)).toEqual([1, 5]);
   });
 });
 

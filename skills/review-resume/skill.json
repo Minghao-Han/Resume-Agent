@@ -1,18 +1,15 @@
 {
   "kind": "step",
   "name": "review-resume",
-  "description": "Verify the facts in the generated resume against the user's saved data, check its coverage against the JD's requirements, and list the issues found; only report, never modify the resume.",
-  "tools": ["get_highlights", "get_profile"],
+  "description": "Check whether the generated Typst source follows this run's template (imports and preamble, the template's own functions, styling, leftover template content, section order) and list where it does not; only report, never modify the resume.",
+  "tools": ["get_template"],
   "modelTier": "fast",
-  "maxSteps": 6,
-  "references": ["resume-jd-reading"],
-  "toolArgs": {
-    "get_highlights": { "fields": ["title", "result", "quantify", "resumeBullet", "skills"] }
-  },
+  "maxSteps": 3,
+  "references": ["resume-typst-writing"],
   "output": {
     "type": "object",
     "properties": {
-      "issues": { "type": "array", "items": { "type": "string" }, "description": "The issues found, one sentence each, in Chinese when there is no user message; an empty list when there are none" }
+      "issues": { "type": "array", "items": { "type": "string" }, "description": "Where the source does not follow the template, one sentence each, in Chinese when there is no user message; an empty list when it follows the template" }
     },
     "required": ["issues"],
     "additionalProperties": false

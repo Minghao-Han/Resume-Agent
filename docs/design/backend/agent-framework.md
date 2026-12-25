@@ -48,7 +48,7 @@
 - 新增 `npm run check` 脚本:类型检查 + lint + 测试。
 - 应用是本地单用户、通过 npm 分发。不引入需要常驻的外部服务。
 - 不保留新旧两套并存(用户指定):某条流程迁到新框架时,它的旧实现和与新版冲突的界面在同一步删除,不设切换开关。尚未迁移的流程(助手抽屉)在它的阶段之前继续用 Agent SDK;经历提取已在阶段 4 迁移,旧实现同一步删除。
-- 质量把关的方式(用户指定):开发全程用单元测试,外部依赖全部 mock;全部做完后再跑消耗真实 token 的端到端测试,只跑核心路径(生成一份简历、继续修改一次)。不做新旧对比的评测集。"不编造"这条反目标由端到端测试里的事实核对把守,运行时只有 `review-resume` 报告,不拦截。
+- 质量把关的方式(用户指定):开发全程用单元测试,外部依赖全部 mock;全部做完后再跑消耗真实 token 的端到端测试,只跑核心路径(生成一份简历、继续修改一次)。不做新旧对比的评测集。"不编造"这条反目标由端到端测试里的事实核对把守,运行时由生成步骤的数据隔离规则和固定的 bullet 句子把守;`review-resume` 只检查是否符合模板,不核对事实,也不拦截。
 
 ## 4. 考虑过的做法
 
@@ -110,10 +110,11 @@ HTTP 层的重试用 `openai` 包自带的(最多 2 次)。框架不做任务级
 |---|---|---|---|
 | `fetch_url` | `network` | `url` | `{ url, text, truncated }`:`url` 是最后一跳的地址,`text` 是去掉 HTML 的正文,截到 20000 字符;出错时 `{ error }` |
 | `list_experiences` | `personal-data` | 无 | `{ experiences }`:全部经历按创建时间从新到旧,每条 `id`、`title`、`org`、`type`、`startDate`、`endDate` 和 `highlights`;每个亮点 `id`、`title`、`summary`(即已保存的 `resumeBullet`,没有时为空字符串)、`tags`、`skills`。不含 STAR 细节 |
+| `list_supplementary_highlights` | `personal-data` | `excludeHighlightIds`(必填,0 到 100 个非空 id:已用在简历上的亮点) | `{ experiences }`:与 `list_experiences` 相同的简要形状,只含不在排除列表里的亮点;一个亮点都不剩的经历不出现。不含 STAR 细节,也不含 `rawInput`、`chatHistory`、`sessionId`。只在页面填不满时由 `generate-resume`/`refine-resume` 调用 |
 | `get_highlights` | `personal-data` | `ids`(1 到 20 个亮点 id)、`fields`(必填:亮点九个内容列 `title`、`situation`、`task`、`action`、`result`、`quantify`、`resumeBullet`、`tags`、`skills` 的非空、不重复子集) | `{ highlights, missing }`:按请求顺序、去重,每条只有 `id`、所属经历的抬头 `experience`(`id`、`title`、`org`、`type`、`startDate`、`endDate`、`location`)和 `fields` 点名的列;不存在的 id 列在 `missing`;一个都找不到时 `{ error }`。不含经历的 `rawInput`、`chatHistory`、`sessionId` |
 | `get_profile` | `personal-data` | 无 | `{ profile }`:姓名、电话、邮箱、地区、GitHub、LinkedIn、教育经历列表、技能清单(`name`、`category`);没有保存时为空字符串和空列表 |
 | `get_template` | `personal-data` | 无(用运行输入的 `templateId`) | `{ source }`:模板源码,其中的个人字段按已保存的个人信息改写;运行输入缺 `templateId` 或模板不存在时 `{ error }` |
-| `compile_document` | `network` | `format`(只接受 `"typst"`)、`source` | `ok`、`errors[]`、`pageCount`、`fillRatio`(内容高度除以页高,可大于 1)、`charCount`、`sanitizedSource`;编译失败时 `ok` 为假、三个数字为 null,不抛异常 |
+| `compile_document` | `network` | `format`(只接受 `"typst"`)、`source` | `ok`、`errors[]`、`pageCount`、`fillRatio`(内容高度除以页高,可大于 1)、`charCount`;只有自动修正真的改动了提交的源码时才带 `sanitizedSource`(修正后的源码),没改动时不带这个字段;编译失败时 `ok` 为假、三个数字为 null,不抛异常 |
 | `submit_result` | 无 | 该任务 skill 的结果格式 | 见 6.4(框架自动加入,不在注册表里) |
 
 说明:
@@ -461,26 +462,24 @@ sequenceDiagram
     end
     B-->>P: plan 已就绪
     P-->>U: 显示任务列表
-    par 读取并分析 JD
-        B->>M: 任务 1、2
-        M-->>B: JD 要点
-    and 浏览经历库
-        B->>M: 任务 3
-        M->>D: 列出经历概要
-        M-->>B: 经历概要
-    end
+    B->>M: 任务 1、2: 读取并分析 JD
+    M-->>B: JD 要点
     B-->>P: 各任务的思考、工具调用、完成状态
-    B->>M: 任务 4: 选定亮点(无工具,只凭亮点简介)
+    B->>M: 任务 3: 选定亮点
+    M->>D: 列出经历和亮点简介(只调一次)
     M-->>B: 选中的亮点 id 和理由
-    B->>M: 任务 5: 生成简历
+    B->>M: 任务 4: 生成简历
     M->>D: 取模板、个人信息,按 id 取选中的亮点(只取 skill 固定的列)
     loop 直到能编译且符合 skill 里的篇幅要求
         M->>D: 编译
         D-->>M: 报错、页数、填充率
+        opt 页面填不满
+            M->>D: 取补充亮点(排除已用的 id),再按 id 取回
+        end
     end
     M-->>B: 简历源码、公司、职位、说明
-    B->>M: 任务 6: 检查
-    M->>D: 取个人信息和选中的亮点,核对事实
+    B->>M: 任务 5: 检查
+    M->>D: 取模板,对照是否符合模板
     M-->>B: 发现的问题
     B->>B: 终稿编译、附上检查结果、关键词覆盖检查
     B-->>P: 最终结果(RUN_FINISHED)
@@ -557,9 +556,7 @@ sequenceDiagram
     B->>M: 任务 1: 读取 JD(链接打不开)
     M-->>B: 步数用尽仍无结果
     B->>B: 任务 1 记为失败
-    B->>B: 任务 2、4、5、6 依赖它,记为被跳过
-    B->>M: 任务 3 不依赖它,照常执行
-    M-->>B: 经历概要
+    B->>B: 任务 2 到 5 都直接或间接依赖它,记为被跳过
     B-->>P: 运行失败: "无法读取该链接的内容,请改为直接粘贴 JD 文本。"
     P-->>U: 显示各任务状态和这句固定的提示
     U->>P: 改为直接粘贴 JD 文本,重新生成
@@ -702,7 +699,7 @@ flowchart LR
 
 运行输入:`jdText`、`jdIsUrl`、`templateId`。
 
-随应用提供的 plan skill(`resume-generation`,`outputSkill` 为 `generate-resume`)正文的六步:读取 JD;分析 JD,提炼公司、职位、关键词和要求;浏览经历库和个人信息(与 JD 无关,可并行);对照 JD 分析和经历概要选定亮点;根据 JD 分析、经历概要和选中的亮点按模板生成 Typst 简历;对照 JD 分析和用户数据(选中的亮点和个人信息)检查生成的简历。正文里**不提页数**:篇幅只由 knowledge `resume-one-page-fitting` 提出。
+随应用提供的 plan skill(`resume-generation`,`outputSkill` 为 `generate-resume`)正文的五步:读取 JD;分析 JD,提炼公司、职位、关键词和要求;列出经历和亮点简介,对照 JD 分析选定亮点;根据 JD 分析和选中的亮点按模板生成 Typst 简历;对照模板检查生成的源码是否符合模板。正文里**不提页数**:篇幅只由 knowledge `resume-one-page-fitting` 提出。
 
 所有内置 skill 在仓库根目录的 `skills/` 下(随 npm 包发布,`skills/generated` 除外)。planning skill 名为 `planning`。随应用提供的 step skill:
 
@@ -710,10 +707,9 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | `read-jd` | fast | 4 | `fetch_url` | 无 | `jdText`(不能为空) | 无 |
 | `analyze-jd` | fast | 3 | 无 | 无 | `company`、`role`、`keywords[]`、`requirements[]` | `resume-jd-reading` |
-| `survey-experiences` | fast | 4 | `list_experiences`、`get_profile` | 无 | `experiences[]`(原样的经历与亮点概要)、`profile` | 无 |
-| `select-highlights` | standard | 3 | 无(只凭概要里的亮点简介选) | 无 | `selections[]`(`experienceId`、`highlightId`、`reason`) | `resume-jd-reading` |
-| `generate-resume` | strong | 12 | `get_template`、`get_highlights`、`get_profile`、`compile_document` | `get_highlights.fields` = `title`、`resumeBullet`、`tags`、`skills` | `typstSource`、`company`、`role`、`explanation` | `resume-typst-writing`、`resume-bullet-writing`、`resume-one-page-fitting` |
-| `review-resume` | fast | 6 | `get_highlights`、`get_profile` | `get_highlights.fields` = `title`、`result`、`quantify`、`resumeBullet`、`skills` | `issues[]` | `resume-jd-reading` |
+| `select-highlights` | standard | 4 | `list_experiences`(开头恰好调一次,只凭其中的亮点简介选) | 无 | `selections[]`(`experienceId`、`highlightId`、`reason`) | `resume-jd-reading` |
+| `generate-resume` | strong | 12 | `get_template`、`get_highlights`、`get_profile`、`compile_document`、`list_supplementary_highlights` | `get_highlights.fields` = `title`、`resumeBullet`、`tags`、`skills` | `typstSource`、`company`、`role`、`explanation` | `resume-typst-writing`、`resume-bullet-writing`、`resume-one-page-fitting` |
+| `review-resume` | fast | 3 | `get_template` | 无 | `issues[]`(不符合模板之处;符合时为空) | `resume-typst-writing` |
 | `refine-resume` | strong | 12 | 同 `generate-resume` | 同 `generate-resume` | 同 `generate-resume` | 同 `generate-resume` |
 
 `refine-resume` 不在 plan 里,只用于生成后的修改(第 10 节)。
@@ -723,24 +719,19 @@ flowchart LR
 ```mermaid
 flowchart LR
     T1[1 读取 JD] --> T2[2 分析 JD]
-    T3[3 浏览经历库]
-    T2 --> T4[4 选定亮点]
+    T2 --> T3[3 选定亮点]
+    T2 --> T4[4 生成简历]
     T3 --> T4
-    T2 --> T5[5 生成简历]
-    T3 --> T5
-    T4 --> T5
-    T2 --> T6[6 检查]
-    T4 --> T6
-    T5 --> T6
+    T4 --> T5[5 检查]
 ```
 
-生成任务拿到第 3 步的经历概要,是为了按篇幅要求填充空白时能用上未被选中的亮点(同样按 id 取回、按同一条 bullet 规则写入);检查任务拿到第 4 步的结果,是因为它需要选中的亮点 id 去取用户数据核对。
+各任务第一条消息的内容(框架 `buildMessages`:任务说明、运行输入、所依赖任务的结果):选定亮点只带 JD 分析,经历和亮点简介由它自己调 `list_experiences` 取一次;生成只带 JD 分析和选择结果,不再带整份经历概要,页面填不满时才调 `list_supplementary_highlights`(排除已用的 id)取未用的亮点,再按 id 用 `get_highlights`(固定的列)取回、按同一条 bullet 规则写入;检查只带生成结果(其中有 `typstSource`),自己调 `get_template` 取模板对照。
 
 **bullet 怎么产生**:由 skill 文件决定,默认**沿用已保存的 bullet**。`generate-resume` 和 `refine-resume` 用 `toolArgs` 把 `get_highlights` 的 `fields` 固定为 `title`、`resumeBullet`、`tags`、`skills`,正文里固定一句"每条 bullet 直接使用 get_highlights 返回的该亮点的 resumeBullet 原文,只允许为贴近 JD 的用词做轻微的措辞调整,不得加入 resumeBullet 里没有的内容"。模型看不到 `fields` 参数,也没有机会改选 STAR 细节。想改成从 STAR-Q 重写,用户同时改这两个 skill 的 `skill.json`(换一组 `fields`)和正文里的那一句;具体写法只在 `skills/README.md` 里。
 
 `generate-resume` 是最重的一步。它的 skill 正文要求模型:第一轮同时取模板、个人信息和选中的亮点 → 按模板填充内容 → 调 `compile_document` → 看是否报错、是否符合篇幅要求 → 修改 → 再编译,直到能编译且符合篇幅要求,然后提交;没有篇幅要求时能编译通过即达标;快到步数上限时提交最后一次编译通过的版本并说明还差什么。
 
-篇幅要求不写在代码里。内置的默认做法是 `generate-resume` 和 `refine-resume` 引用 knowledge `resume-one-page-fitting`(`pageCount` 为 1 且 `fillRatio` 不低于 0.9)。不需要一页的用户去掉这条引用或改写它即可;`compile_document` 只如实返回页数和填充率,怎么用由 skill 决定。提交的 `typstSource` 用最后一次编译返回的 `sanitizedSource`。旧 `resumeGen.ts`(已删除)里 system prompt 的各条规则(数据隔离、尊重模板、Typst 转义等)迁入 knowledge `resume-typst-writing`,由 `generate-resume` 和 `refine-resume` 共同引用。
+篇幅要求不写在代码里。内置的默认做法是 `generate-resume` 和 `refine-resume` 引用 knowledge `resume-one-page-fitting`(`pageCount` 为 1 且 `fillRatio` 不低于 0.9)。不需要一页的用户去掉这条引用或改写它即可;`compile_document` 只如实返回页数和填充率,怎么用由 skill 决定。提交的 `typstSource` 是最后一次编译的源码:那次结果带 `sanitizedSource` 时用它,否则用提交编译的原文;应用在后处理里还会再做一次同样的自动修正。旧 `resumeGen.ts`(已删除)里 system prompt 的各条规则(数据隔离、尊重模板、Typst 转义等)迁入 knowledge `resume-typst-writing`,由 `generate-resume` 和 `refine-resume` 共同引用。
 
 它取代旧的 `autoConverge.ts` 重试循环。旧的生成实现(`resumeGen.ts`、`autoConverge.ts`)已随模板分析一起删除(见 9.1)。
 
@@ -749,7 +740,7 @@ flowchart LR
 运行结束后仍由代码做的事(不属于任何任务,`src/lib/agent/resumeWorkflow.ts`):
 
 - 编译最终的 `typstSource`,得到页数和填充率,随结果返回给前端,仅作为信息显示(如"2 页")。不据此判定成败,也不提示用户去缩短或填充。编译不通过时说明后面加"最终源码未能编译:<错误>",运行仍算成功并返回源码。
-- 附上 `review-resume` 的 `issues`(说明后面加"检查发现的问题:"和逐条列表)。
+- 附上 `review-resume` 的 `issues`(说明后面加"检查发现的问题:"和逐条列表)。`review-resume` 只检查源码是否符合模板(导入和开头的设置、用模板自己的函数写条目、没有额外的样式、没有残留的模板示例内容、各节顺序与模板一致),不再核对事实。
 - 关键词覆盖检查(`keywordCoverage.ts`),结果附在说明后面。JD 文本取自 `read-jd` 的结果,所以链接形式的 JD 现在也能检查。
 - 后两项只在按 plan 生成时做,修改(`refine-resume`)时不做。它们都是按 skill 名字在结果表里找对应任务。用户改了流程导致某个任务不存在、失败或结果格式不对时,跳过对应的后处理,并在说明里注明跳过了什么,不报错。每一项后处理出错都只在说明里注明,不影响返回简历。
 
@@ -952,7 +943,7 @@ skills/                   内置 skill(随 npm 包发布,generated/ 除外)
   README.md               只给人看的定制说明(加载器忽略,模型看不到)
   planning/               planning skill
   resume-generation/      plan skill(outputSkill: generate-resume)
-  read-jd/ analyze-jd/ survey-experiences/ select-highlights/
+  read-jd/ analyze-jd/ select-highlights/
   generate-resume/ review-resume/ refine-resume/
   extract-highlights/                                     step skill
   resume-jd-reading/ resume-bullet-writing/
@@ -975,7 +966,7 @@ src/lib/agent/            框架之外的简历业务
   generateDeps.ts         两个处理函数的真实依赖接线(不含逻辑)
   tools/policy.ts         标记常量与隔离策略 RESUME_SKILL_POLICY
   tools/resumeData.ts     数据读取接口与 Prisma 实现
-  tools/dataTools.ts      list_experiences、get_highlights、get_profile、get_template
+  tools/dataTools.ts      list_experiences、list_supplementary_highlights、get_highlights、get_profile、get_template
   tools/fetchUrl.ts       fetch_url
   tools/compileDocument.ts  compile_document
   tools/index.ts          buildResumeTools:把全部工具注册进一个 ToolRegistry
@@ -1085,7 +1076,7 @@ src/app/experience/page.tsx            经历页
 - 工具标记计入 plan 缓存键(7.3 原文只写了名字和权限):改了标记,按旧标记校验过的绑定必须作废。
 - 新增 skill 配置 `toolArgs`,在 `skill.json` 里固定工具的顶层参数:模型看不到这些参数,调用时固定值覆盖模型给的值,加载时检查,生成的 skill 不能带(owner 要求):bullet 怎么产生要由用户改 skill 文件决定,不由模型在运行时决定,而且模型不得改动自己的指令。
 - 固定参数在钩子和校验之前合并,`TOOL_INVOKED` 记录合并后的参数:事件和日志反映工具真正收到的参数。
-- 内置默认沿用已保存的 bullet(`generate-resume`、`refine-resume` 固定 `fields` 为 `title`、`resumeBullet`、`tags`、`skills`),`select-highlights` 不带工具、只凭简介选(计划 Open decision 8,默认做法由 controller 选定并告知 owner):改做法只需改 skill 文件;选亮点用不到细节。
+- 内置默认沿用已保存的 bullet(`generate-resume`、`refine-resume` 固定 `fields` 为 `title`、`resumeBullet`、`tags`、`skills`),`select-highlights` 只凭简介选、不取细节(计划 Open decision 8,默认做法由 controller 选定并告知 owner;简介现在由它自己调一次 `list_experiences` 取得,见下文删除 `survey-experiences` 一条):改做法只需改 skill 文件;选亮点用不到细节。
 - 给用户的定制说明只放在 `skills/README.md`,`SKILL.md` 正文只写固定的祈使句:正文会原样成为 system prompt,任何"你可以选择"或"如何修改"的文字都会邀请模型改动自己的指令。
 - 一页要求只写在可去掉的 knowledge `resume-one-page-fitting` 里(`pageCount` 1、`fillRatio` ≥ 0.9),plan 正文和其他 skill 不提页数,代码和界面不判断页数(owner 再次确认):不同用户对篇幅的需求不同。原第 9 节 plan 正文里的"生成一页简历"因此去掉。
 - `get_experience { id }` 换成按亮点取的 `get_highlights { ids, fields }`,`fields` 必填,是亮点九个内容列的子集;`list_experiences` 的亮点简介加 `summary`(owner 要求):选择和取材都以亮点为单位,取哪些列由 skill 决定。
@@ -1095,7 +1086,11 @@ src/app/experience/page.tsx            经历页
 - 内置 knowledge 实际叫 `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`(原文写的是"读 JD""生成""压一页"):按内容命名。
 - 新增 step skill `refine-resume`(strong,工具、固定参数、结果格式、引用都同 `generate-resume`):第 10 节要求修改走单任务运行。
 - 应用只用写死在代码里的 `refine-resume` 走单任务入口(controller 裁定 D3):依赖规则只检查 plan 运行,生成的 skill 不能绕过它。
-- plan 第 5 步(生成)也接收第 3 步的经历概要,第 6 步(检查)接收第 4 步的选择:生成任务按篇幅填充时需要未被选中的亮点 id;检查任务需要选中的亮点 id 才能取数据核对。
+- ~~plan 第 5 步(生成)也接收第 3 步的经历概要,第 6 步(检查)接收第 4 步的选择~~(已由下面三条取代)。
+- 生成任务不再带整份经历概要,改为按需调用的工具 `list_supplementary_highlights`(传入已用的亮点 id,返回其余亮点的简介):owner 实测最近一次生成约 237k 输入 tokens,其中 `generate-resume` 4 次调用占 143k(约 60%),每次调用都重复带着整份概要,而它只在页面填不满时才用得上(owner:"经历库概要:做成一个按需调用的工具……只有页面填不满时模型才去取")。`generate-resume` 和 `refine-resume` 正文固定一句:只有编译结果按篇幅要求填不满时才调用它,其他情况一律不调用;`resume-one-page-fitting` 的第 2、3 档填充改为用它取未用的亮点(第 1 档不调用)。`refine-resume` 也拿到这个工具:它同样按篇幅要求检查并填充,原先却拿不到任何未用的亮点;它通常不知道简历上已有哪些 id,所以排除列表只写运行输入或对话里点名的 id,并且不加入内容已在当前源码里的亮点。
+- `compile_document` 只在自动修正真的改动了源码时才返回 `sanitizedSource`:原先每次编译都把整份源码原样回传,在多轮编译里反复计入输入。`DocumentCheck.sanitizedSource` 改为可选,`resumeWorkflow.ts` 用 `compiledSource` 取"修正后的源码,没改动时用原文"。
+- 删除 step skill `survey-experiences`,`select-highlights` 拿到 `list_experiences` 并固定为开头恰好调一次:那一步只是让模型把工具结果原样抄一遍(实测输入 12k、输出 8.4k tokens),抄写还可能抄错 id;个人信息选择步骤用不到,生成步骤自己会取。plan 从六步变成五步:读取 JD → 分析 JD → 选定亮点 → 生成 → 检查。
+- `review-resume` 只检查是否符合模板,唯一的工具是 `get_template`,去掉固定参数,引用改为 `resume-typst-writing`(模板规则在那里),只依赖生成步骤:owner 实测它 2 次调用占 50k 输入(约 21%),而事实核对在生成时已由数据隔离规则和固定的 bullet 句子把守(owner:"只检查是否符合template。信息就不差了")。结果格式 `issues: string[]` 不变,`resumeWorkflow.ts` 照旧把它附在说明后面。
 - `read-jd` 遇到空 JD 或 `fetch_url` 出错时确定地失败(提交空 `jdText`,`fetch_url` 最多调一次),应用把任何 `read-jd` 失败换成固定的中文提示:否则模型可能把错误信息当作 JD 交给下游,用户也只会看到框架的通用错误。
 - SSE 不转发 `RUN_COMPLETED`,后处理完成后由生成接口发应用层事件 `RUN_FINISHED`,带后处理后的最终结果(计划 Open decision 2;原文第 10 节叫 `run_finished`):后处理(终稿编译、关键词检查)发生在 `RUN_COMPLETED` 之后。
 - 浏览器收到的工具参数、工具结果、任务结果都截成 500 字符的预览(原文 8.2 只写了工具结果):避免整份源码和个人数据塞进页面;完整内容只在 JSONL 日志里。

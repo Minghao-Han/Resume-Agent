@@ -13,8 +13,17 @@ const engine = (over: Partial<TypstEngine> = {}): TypstEngine => ({
 describe("checkDocument", () => {
   it("reports page count and how full the page is", async () => {
     expect(await checkDocument("= Resume", engine())).toEqual({
-      ok: true, errors: [], pageCount: 1, fillRatio: 0.91, charCount: 8, sanitizedSource: "= Resume",
+      ok: true, errors: [], pageCount: 1, fillRatio: 0.91, charCount: 8,
     });
+  });
+
+  it("leaves out sanitizedSource when the automatic fixes change nothing", async () => {
+    expect(await checkDocument("= Resume", engine())).not.toHaveProperty("sanitizedSource");
+  });
+
+  it("leaves out sanitizedSource for an unchanged source that fails to compile", async () => {
+    const check = await checkDocument("#bad(", engine({ compileToSvg: async () => { throw new Error("unclosed delimiter"); } }));
+    expect(check).not.toHaveProperty("sanitizedSource");
   });
 
   it("reports a fill ratio above one for content that overflows", async () => {
@@ -31,8 +40,12 @@ describe("checkDocument", () => {
 
   it("applies the automatic fixes before compiling", async () => {
     const compileToSvg = vi.fn().mockResolvedValue({ svg: page(792), pageCount: 1 });
-    const check = await checkDocument("**bold** costs $800", engine({ compileToSvg }));
+    await checkDocument("**bold** costs $800", engine({ compileToSvg }));
+    expect(compileToSvg).toHaveBeenCalledWith(sanitizeGeneratedTypst("**bold** costs $800"));
+  });
+
+  it("returns the fixed source when the automatic fixes change it", async () => {
+    const check = await checkDocument("**bold** costs $800", engine());
     expect(check.sanitizedSource).toBe(sanitizeGeneratedTypst("**bold** costs $800"));
-    expect(compileToSvg).toHaveBeenCalledWith(check.sanitizedSource);
   });
 });

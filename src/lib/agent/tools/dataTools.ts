@@ -2,9 +2,11 @@ import { z } from "zod";
 import { defineTool, type Tool } from "@/lib/framework";
 import { sanitizeTemplateSource } from "../templateSanitize";
 import { TAG_PERSONAL_DATA } from "./policy";
-import { HIGHLIGHT_FIELDS, type ResumeData } from "./resumeData";
+import { HIGHLIGHT_FIELDS, type ExperienceBrief, type HighlightBrief, type ResumeData } from "./resumeData";
 
 export const MAX_HIGHLIGHT_IDS = 20;
+/** Bound on the ids already on a resume; far above what one page holds. */
+export const MAX_EXCLUDED_HIGHLIGHT_IDS = 100;
 
 const getHighlightsSchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(MAX_HIGHLIGHT_IDS),
@@ -13,6 +15,27 @@ const getHighlightsSchema = z.object({
     .min(1)
     .refine((fields) => new Set(fields).size === fields.length, { message: "fields must not contain duplicates" }),
 });
+
+const supplementarySchema = z.object({
+  excludeHighlightIds: z.array(z.string().min(1)).max(MAX_EXCLUDED_HIGHLIGHT_IDS),
+});
+
+/** Copies only the brief columns, so nothing else the data source may carry reaches the model. */
+function briefOf(e: ExperienceBrief, highlights: HighlightBrief[]): ExperienceBrief {
+  return {
+    id: e.id, title: e.title, org: e.org, type: e.type, startDate: e.startDate, endDate: e.endDate,
+    highlights: highlights.map((h) => ({ id: h.id, title: h.title, summary: h.summary, tags: h.tags, skills: h.skills })),
+  };
+}
+
+/** Every highlight not in `excluded`, under its experience; experiences left with none are dropped. */
+function supplementaryHighlights(experiences: ExperienceBrief[], excluded: string[]): ExperienceBrief[] {
+  const skip = new Set(excluded);
+  return experiences.flatMap((e) => {
+    const remaining = e.highlights.filter((h) => !skip.has(h.id));
+    return remaining.length > 0 ? [briefOf(e, remaining)] : [];
+  });
+}
 
 const templateInputSchema = z.looseObject({ templateId: z.string().min(1) });
 
@@ -29,6 +52,19 @@ export function createDataTools(data: ResumeData): Tool[] {
         "After choosing, fetch details by highlight id with get_highlights.",
       inputSchema: z.object({}),
       execute: async () => ({ experiences: await data.listExperiences() }),
+    }),
+    defineTool({
+      ...common,
+      name: "list_supplementary_highlights",
+      description:
+        "Briefly list the saved highlights NOT already on the resume: pass the ids already used in " +
+        "excludeHighlightIds. Same shape as list_experiences (experience header, and per highlight its id, title, " +
+        "one-line summary, tags and skills; no STAR details); experiences with no remaining highlight are left out. " +
+        "Fetch details by highlight id with get_highlights.",
+      inputSchema: supplementarySchema,
+      execute: async ({ excludeHighlightIds }) => ({
+        experiences: supplementaryHighlights(await data.listExperiences(), excludeHighlightIds),
+      }),
     }),
     defineTool({
       ...common,

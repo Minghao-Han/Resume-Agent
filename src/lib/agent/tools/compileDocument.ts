@@ -9,8 +9,9 @@ export function createCompileDocumentTool(engine: TypstEngine): Tool<{ format: "
     description:
       "Compile a Typst document and report facts about it. Returns ok, errors (compiler messages when it does not " +
       "compile), pageCount, fillRatio (content height divided by page height; above 1 means the content overflows " +
-      "the page), charCount (body characters) and sanitizedSource (the source after automatic fixes). " +
-      "When submitting the document, use sanitizedSource.",
+      "the page) and charCount (body characters). When the automatic fixes changed the source, it also returns " +
+      "sanitizedSource (the fixed source): use that from then on. Without sanitizedSource, the source you sent " +
+      "was compiled unchanged.",
     inputSchema: z.object({ format: z.literal("typst"), source: z.string().min(1) }),
     access: "read",
     // The Typst compiler downloads the @preview packages named in the source over the network.
