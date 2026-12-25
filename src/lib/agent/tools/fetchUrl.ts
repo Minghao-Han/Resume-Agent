@@ -71,6 +71,9 @@ function isBlockedIpv6(g: number[]): boolean {
   if (g.slice(0, 6).every((x) => x === 0)) return true; // ::, ::1 and IPv4-compatible ::/96
   if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return isBlockedIpv4(embeddedIpv4(g[6], g[7])); // ::ffff:a.b.c.d
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return isBlockedIpv4(embeddedIpv4(g[6], g[7])); // NAT64
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return true; // IPv4-translated ::ffff:0:0/96
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true; // local-use NAT64 64:ff9b:1::/48
+  if (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0xdb8)) return true; // Teredo 2001::/32, documentation 2001:db8::/32
   if (g[0] === 0x2002) return isBlockedIpv4(embeddedIpv4(g[1], g[2])); // 6to4
   return (
     (g[0] & 0xfe00) === 0xfc00 || // unique-local fc00::/7
@@ -111,7 +114,10 @@ async function assertPublicUrl(url: URL, lookup: FetchUrlDeps["lookup"], signal:
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Refusal(`只支持 http 和 https 链接,拒绝访问:${url.protocol}`);
   }
-  const host = url.hostname.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "").toLowerCase();
+  let host = url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  let end = host.length;
+  while (end > 0 && host[end - 1] === ".") end--; // every trailing dot: "foo.localhost.." is still localhost
+  host = host.slice(0, end);
   const refused = new Refusal(`拒绝访问本机或内网地址:${url.hostname}`);
   if (isIP(host)) {
     if (isBlockedAddress(host)) throw refused;
@@ -185,12 +191,14 @@ function cleanLines(text: string): string {
     .join("\n");
 }
 
+// Every tag pattern uses [^<>]* so a "<" without a closing ">" cannot make it scan to the end of the input:
+// on a 2 MB hostile page, [^>]* was quadratic and blocked the event loop (the timeout cannot interrupt sync work).
 export function htmlToText(html: string): string {
   const text = html
     .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, "")
-    .replace(/<\/?(?:p|div|br|li|h[1-6]|tr)\b[^>]*>/gi, "\n")
-    .replace(/<[^>]*>/g, "");
+    .replace(/<(script|style|noscript)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, "")
+    .replace(/<\/?(?:p|div|br|li|h[1-6]|tr)\b[^<>]*>/gi, "\n")
+    .replace(/<[^<>]*>/g, "");
   return cleanLines(decodeEntities(text));
 }
 
