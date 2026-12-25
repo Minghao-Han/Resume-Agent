@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { findGeneratedToolProblems, findTaintedDependencyProblems, type GeneratedSkillPolicy } from "./generatedPolicy";
+import {
+  dependencyInputsOf, findGeneratedToolProblems, findTaintedDependencyProblems, type GeneratedSkillPolicy,
+} from "./generatedPolicy";
 import type { LlmClient } from "./llm";
 import { findOutputSchemaProblem, GENERATED_NAME_PATTERN, stepSkillConfigSchema, type SkillSet, type StepSkill } from "./skill";
 import { callStructuredTool, DEFAULT_MAX_ATTEMPTS, type ParseResult } from "./structuredCall";
@@ -90,12 +92,7 @@ export function validateResolution(resolution: Resolution, input: ResolveInput):
   const steps = [...skills.steps.values(), ...resolution.generated];
   problems.push(
     ...findTaintedDependencyProblems({
-      plan,
-      bindings: resolution.bindings,
-      skillTools: Object.fromEntries(steps.map((s) => [s.name, s.tools])),
-      generatedNames: new Set(steps.filter((s) => s.generated).map((s) => s.name)),
-      tools,
-      policy,
+      plan, bindings: resolution.bindings, ...dependencyInputsOf(steps), tools, policy,
     }),
   );
   return problems;

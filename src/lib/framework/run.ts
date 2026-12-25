@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { AgentFlags } from "./config";
 import type { EventBus } from "./events";
-import { findGeneratedToolProblems, type GeneratedSkillPolicy } from "./generatedPolicy";
+import {
+  dependencyInputsOf, findGeneratedToolProblems, findTaintedDependencyProblems, type GeneratedSkillPolicy,
+} from "./generatedPolicy";
 import type { LlmClient } from "./llm";
 import { computeCacheKey, InvalidPlanNameError, type CachedPlan, type PlanCache } from "./planCache";
 import { createPlan, PlanningError } from "./planner";
@@ -204,7 +206,7 @@ export class AgentRuntime {
     try {
       if (!flags.forceReplan) {
         const key = computeCacheKey(planName, set, tools.list());
-        const cached = await this.readCache(planName, key);
+        const cached = this.usableCachedPlan(await this.readCache(planName, key), set);
         if (cached) {
           publish("PLAN_READY", { plan: cached.plan, fromCache: true });
           publish("SKILLS_RESOLVED", { bindings: cached.bindings, generated: [] });
@@ -262,6 +264,18 @@ export class AgentRuntime {
       const error = err instanceof StageError ? err.message : `规划失败:${errorMessage(err)}`;
       return { ok: false, entry: entry({ status: "failed", error }) };
     }
+  }
+
+  /** The cache key covers neither the policy nor the bindings, so a hit must pass the dependency rule again. */
+  private usableCachedPlan(cached: CachedPlan | null, set: SkillSet): CachedPlan | null {
+    if (!cached) return null;
+    const problems = findTaintedDependencyProblems({
+      plan: cached.plan, bindings: cached.bindings, ...dependencyInputsOf(set.steps.values()),
+      tools: this.deps.tools.list(), policy: this.deps.generatedSkillPolicy,
+    });
+    if (problems.length === 0) return cached;
+    this.warn(`warning: cached plan breaks the generated-skill policy, planning instead: ${problems.join("; ")}`);
+    return null;
   }
 
   /** A cache read error is a miss; an unusable plan name stays an explicit failure. */

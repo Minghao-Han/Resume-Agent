@@ -49,6 +49,17 @@ function upstreamOf(index: number, plan: Plan): number[] {
   return [...seen].sort((a, b) => a - b);
 }
 
+/** The `skillTools` and `generatedNames` inputs of findTaintedDependencyProblems, from step skills. */
+export function dependencyInputsOf(steps: Iterable<{ name: string; tools: string[]; generated: boolean }>): {
+  skillTools: Record<string, string[]>; generatedNames: Set<string>;
+} {
+  const list = [...steps];
+  return {
+    skillTools: Object.fromEntries(list.map((s) => [s.name, s.tools])),
+    generatedNames: new Set(list.filter((s) => s.generated).map((s) => s.name)),
+  };
+}
+
 export function findTaintedDependencyProblems(input: {
   plan: Plan; bindings: Record<number, string>;
   skillTools: Record<string, string[]>; // every bound skill's tool list, generated or not

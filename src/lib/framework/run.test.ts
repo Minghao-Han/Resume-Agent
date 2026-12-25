@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AgentFlags } from "./config";
 import { EventBus, type AgentEvent, type AgentEventType } from "./events";
 import type { LlmClient, LlmRequest, LlmResponse } from "./llm";
-import { PlanCache, type CacheFs } from "./planCache";
+import { computeCacheKey, PlanCache, type CacheFs } from "./planCache";
 import { DEFAULT_TASK_TIMEOUT_MS } from "./react";
 import type { GeneratedSkillPolicy } from "./generatedPolicy";
 import { AgentRuntime, FLUSH_TIMEOUT_MS } from "./run";
@@ -155,7 +155,7 @@ function makeRuntime(opts: {
     log: (line) => void logs.push(line),
     generatedSkillPolicy: opts.policy,
   });
-  return { runtime, events, published, logs, cacheFs, skillFs, bus };
+  return { runtime, events, published, logs, cacheFs, skillFs, bus, tools };
 }
 
 /** Never answers: a model call that hangs forever. */
@@ -165,6 +165,23 @@ const hangingCall = () => new Promise<never>(() => {});
 function llmThenHang(responses: LlmResponse[]): LlmClient {
   let next = 0;
   return { complete: async () => responses[next++] ?? hangingCall() };
+}
+
+const isolatePolicy: GeneratedSkillPolicy = { isolate: [{ sink: "sink-tag", source: "source-tag" }] };
+
+function taggedTools(): Tool[] {
+  const tagged = (name: string, tag: string) =>
+    defineTool({ name, description: name, inputSchema: z.object({}), access: "read", tags: [tag], execute: async () => null });
+  return [tagged("outbound", "sink-tag"), tagged("inbound", "source-tag")];
+}
+
+function generatedSkillFiles(name: string, toolNames: string[]): Record<string, string> {
+  return {
+    [`/skills/generated/${name}/skill.json`]: JSON.stringify({
+      kind: "step", name, description: "d", tools: toolNames, output: { type: "object" },
+    }),
+    [`/skills/generated/${name}/SKILL.md`]: "x",
+  };
 }
 
 const count = (events: AgentEventType[], type: AgentEventType) => events.filter((e) => e === type).length;
@@ -224,6 +241,43 @@ describe("AgentRuntime.runPlan", () => {
     const result = await runtime.runPlan("flow", {});
     expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("sneaky") });
     expect(llm.complete).not.toHaveBeenCalled();
+  });
+
+  it("fails before calling the model when a skill under generated/ holds both isolated tool kinds", async () => {
+    const llm = { complete: vi.fn() };
+    const { runtime } = makeRuntime({
+      llm, extraTools: taggedTools(), policy: isolatePolicy,
+      extraSkillFiles: generatedSkillFiles("mixer", ["outbound", "inbound"]),
+    });
+    const result = await runtime.runPlan("flow", {});
+    expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/mixer.*sink-tag.*source-tag/) });
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
+  it("replans instead of running a cached plan whose binding breaks the dependency rule", async () => {
+    const llm = scriptedLlm(fullRunScript("fresh"));
+    const extraSkillFiles = {
+      ...generatedSkillFiles("probe", ["outbound"]),
+      "/skills/gather/skill.json": JSON.stringify({
+        kind: "step", name: "gather", description: "d", tools: ["inbound"], output: { type: "object" },
+      }),
+      "/skills/gather/SKILL.md": "x",
+    };
+    const { runtime, cacheFs, skillFs, tools, logs } = makeRuntime({
+      llm, extraTools: taggedTools(), policy: isolatePolicy, extraSkillFiles,
+    });
+    const key = computeCacheKey("flow", await new SkillStore(["/skills"], skillFs).load(), tools.list());
+    const tasks: PlanTask[] = [
+      { index: 1, title: "gather", instruction: "g", dependsOn: [] },
+      { index: 2, title: "probe", instruction: "p", dependsOn: [1] },
+      { index: 3, title: "write", instruction: "w", dependsOn: [2] },
+    ];
+    cacheFs.files["/cache/flow.json"] = JSON.stringify({ key, plan: { tasks }, bindings: { 1: "gather", 2: "probe", 3: "write" } });
+    const result = await runtime.runPlan("flow", {});
+    expect(result).toMatchObject({ status: "succeeded", output: { doc: "fresh" } });
+    expect(result.resultMap.get(0)?.output).toMatchObject({ fromCache: false });
+    expect([...result.resultMap.values()].map((r) => r.skill)).not.toContain("probe");
+    expect(logs).toContainEqual(expect.stringContaining("任务 2"));
   });
 
   it("fails with a timeout when planning never returns", async () => {
