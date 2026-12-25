@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { ApiError } from "@/lib/apiClient";
 import {
-  canTestConnection, changedFields, formFromView, isFormDirty, keyPlaceholder, loadErrorText, missingLabels,
+  canTestConnection, changedFields, formFromView, isFormDirty, keyPlaceholder, keyReentryHint, loadErrorText, missingLabels,
   needsSettingsReminder, parseLlmSettingsView, parseTestResults, testResultLines,
 } from "./settingsView";
 
@@ -94,12 +95,35 @@ describe("changedFields", () => {
 });
 
 describe("loadErrorText", () => {
-  it("does not double the full stop of a reason that has one", () => {
-    expect(loadErrorText("请求失败(状态码 500)。")).toBe("读取设置失败:请求失败(状态码 500)。请刷新页面重试。");
+  it("does not double the full stop of a server reason that has one", () => {
+    expect(loadErrorText(new ApiError("请求失败(状态码 500)。"))).toBe("读取设置失败:请求失败(状态码 500)。请刷新页面重试。");
   });
 
-  it("adds a full stop to a reason without one", () => {
-    expect(loadErrorText("Failed to fetch")).toBe("读取设置失败:Failed to fetch。请刷新页面重试。");
+  it("adds a full stop to a server reason without one", () => {
+    expect(loadErrorText(new ApiError("disk gone"))).toBe("读取设置失败:disk gone。请刷新页面重试。");
+  });
+
+  it("gives a short Chinese reason instead of a raw validation or network error", () => {
+    expect(loadErrorText(new Error('[{"code":"invalid_type"}]'))).toBe("读取设置失败:服务器无响应或返回的内容无法识别。请刷新页面重试。");
+  });
+});
+
+describe("keyReentryHint", () => {
+  it("asks for the key again when the base URL changes and a key is saved", () => {
+    expect(keyReentryHint({ ...formFromView(view), baseUrl: "https://other.example/v1" }, view)).toBe("更换接口地址需要重新输入密钥");
+  });
+
+  it("stays silent while the base URL is unchanged", () => {
+    expect(keyReentryHint(formFromView(view), view)).toBeNull();
+  });
+
+  it("stays silent when no key is saved", () => {
+    const noKey = { ...view, apiKeySet: false, apiKeyLast4: "" };
+    expect(keyReentryHint({ ...formFromView(noKey), baseUrl: "https://other.example/v1" }, noKey)).toBeNull();
+  });
+
+  it("ignores surrounding spaces the server trims", () => {
+    expect(keyReentryHint({ ...formFromView(view), baseUrl: ` ${view.baseUrl} ` }, view)).toBeNull();
   });
 });
 

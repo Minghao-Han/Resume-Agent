@@ -1,6 +1,7 @@
 // Browser-side helpers for the /settings page and the navigation reminder. Imports only zod and types,
 // so nothing server-only reaches the client bundle.
 import { z } from "zod";
+import { ApiError } from "@/lib/apiClient";
 import type { ModelTier } from "@/lib/framework";
 import type { LlmSettingsInput, LlmSettingsView, TierTestResult } from "./llmSettings";
 
@@ -44,7 +45,9 @@ export function needsSettingsReminder(data: unknown): boolean {
   return parsed.success && parsed.data.missing.length > 0;
 }
 
-export function loadErrorText(reason: string): string {
+/** Only a server-given reason is shown as is; a validation or network error gets a short Chinese reason. */
+export function loadErrorText(err: unknown): string {
+  const reason = err instanceof ApiError ? err.message : "服务器无响应或返回的内容无法识别";
   return `读取设置失败:${reason.replace(/。$/, "")}。请刷新页面重试。`;
 }
 
@@ -73,6 +76,11 @@ export function formFromView(view: LlmSettingsView): SettingsForm {
 export function changedFields(form: SettingsForm, view: LlmSettingsView): (keyof SettingsForm)[] {
   const saved = formFromView(view);
   return (Object.keys(saved) as (keyof SettingsForm)[]).filter((field) => form[field] !== saved[field]);
+}
+
+/** The server refuses a new base URL without the key, so say so before the user saves. */
+export function keyReentryHint(form: SettingsForm, view: LlmSettingsView): string | null {
+  return view.apiKeySet && form.baseUrl.trim() !== view.baseUrl ? "更换接口地址需要重新输入密钥" : null;
 }
 
 export function isFormDirty(form: SettingsForm, view: LlmSettingsView): boolean {

@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { toast } from "@/lib/toast";
 import { ApiError, apiGet, apiPost, apiPut } from "@/lib/apiClient";
 import { useReportDirty } from "@/lib/unsavedChanges";
 import type { LlmSettingsView } from "@/lib/settings/llmSettings";
 import {
-  LLM_SETTINGS_SAVED_EVENT, canTestConnection, changedFields, formFromView, keyPlaceholder, loadErrorText,
+  LLM_SETTINGS_SAVED_EVENT, canTestConnection, changedFields, formFromView, keyPlaceholder, keyReentryHint, loadErrorText,
   missingLabels, parseLlmSettingsView, parseTestResults, testResultLines, type SettingsForm,
 } from "@/lib/settings/settingsView";
 
@@ -26,6 +26,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [results, setResults] = useState<ResultLine[]>([]);
+  // Bumped when a save starts: a test that began before it reports on an old configuration.
+  const saveCount = useRef(0);
 
   const changed = view && form ? changedFields(form, view) : [];
   useReportDirty(changed.length > 0);
@@ -37,7 +39,7 @@ export default function SettingsPage() {
         setView(loaded);
         setForm(formFromView(loaded));
       })
-      .catch((err: unknown) => setLoadError(loadErrorText(err instanceof Error ? err.message : String(err))));
+      .catch((err: unknown) => setLoadError(loadErrorText(err)));
   }, []);
 
   if (loadError) {
@@ -57,6 +59,7 @@ export default function SettingsPage() {
 
   async function save() {
     if (!form) return;
+    saveCount.current += 1;
     setSaving(true);
     try {
       const saved = parseLlmSettingsView(await apiPut<unknown>(SETTINGS_PATH, form));
@@ -74,12 +77,16 @@ export default function SettingsPage() {
 
   async function test() {
     if (!view) return;
+    const startedAt = saveCount.current;
     setTesting(true);
     try {
-      setResults(testResultLines(parseTestResults(await apiPost<unknown>(`${SETTINGS_PATH}/test`, {})), view));
+      const lines = testResultLines(parseTestResults(await apiPost<unknown>(`${SETTINGS_PATH}/test`, {})), view);
+      if (saveCount.current === startedAt) setResults(lines);
     } catch (err) {
-      setResults([]);
-      toast(errorMessage(err, "测试连接失败,请重试"));
+      if (saveCount.current === startedAt) {
+        setResults([]);
+        toast(errorMessage(err, "测试连接失败,请重试"));
+      }
     } finally {
       setTesting(false);
     }
@@ -87,6 +94,7 @@ export default function SettingsPage() {
 
   const bind = (name: keyof SettingsForm) => ({
     value: form[name],
+    disabled: saving,
     onChange: (e: ChangeEvent<HTMLInputElement>) => update(name, e.target.value),
   });
 
@@ -104,8 +112,8 @@ export default function SettingsPage() {
           hint="兼容 OpenAI 接口的服务填它的地址,如 https://example.com/v1">
           <input className="input w-full" placeholder="留空则使用 OpenAI 官方地址" {...bind("baseUrl")} />
         </Row>
-        <Row label="API 密钥" changed={changed.includes("apiKey")}>
-          <input className="input w-full" type="password" autoComplete="off" placeholder={keyPlaceholder(view)}
+        <Row label="API 密钥" changed={changed.includes("apiKey")} hint={keyReentryHint(form, view) ?? undefined}>
+          <input className="input w-full" type="password" autoComplete="new-password" placeholder={keyPlaceholder(view)}
             {...bind("apiKey")} />
         </Row>
         <Row label="快档模型" changed={changed.includes("modelFast")} hint="用于读取和分析 JD 等简单任务">

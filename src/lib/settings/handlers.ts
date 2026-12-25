@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseLlmConfig, type LlmClient, type LlmConfig } from "@/lib/framework";
 import { errorResponse, jsonContentTypeError } from "@/lib/apiError";
+import { localOnlyError } from "@/lib/localOnly";
 import { llmSettingsInputSchema, testConnection, type LlmSettingsStore } from "./llmSettings";
 
 type Store = Pick<LlmSettingsStore, "view" | "save" | "source">;
@@ -30,7 +31,9 @@ function maskedErrorResponse(err: unknown, secret: string): Response {
   return errorResponse(new Error(err.message.split(secret).join("***")));
 }
 
-export async function handleGetLlmSettings(store: Store): Promise<Response> {
+export async function handleGetLlmSettings(request: Request, store: Store): Promise<Response> {
+  const notLocal = localOnlyError(request);
+  if (notLocal) return notLocal;
   try {
     return NextResponse.json(await store.view());
   } catch (err) {
@@ -39,11 +42,19 @@ export async function handleGetLlmSettings(store: Store): Promise<Response> {
 }
 
 export async function handlePutLlmSettings(request: Request, store: Store): Promise<Response> {
+  const notLocal = localOnlyError(request);
+  if (notLocal) return notLocal;
   const contentTypeError = jsonContentTypeError(request);
   if (contentTypeError) return contentTypeError;
   const parsed = llmSettingsInputSchema.safeParse(await readJson(request));
   if (!parsed.success) return invalidBody(parsed.error.issues);
   try {
+    // Pointing the stored key at a different server needs the key typed again, so a request that
+    // slipped past the local-only check still cannot send the saved key elsewhere.
+    const saved = await store.view();
+    if (saved.apiKeySet && parsed.data.apiKey === "" && parsed.data.baseUrl !== saved.baseUrl) {
+      return invalidBody([{ path: ["apiKey"] }]);
+    }
     return NextResponse.json(await store.save(parsed.data));
   } catch (err) {
     return maskedErrorResponse(err, parsed.data.apiKey);
@@ -55,6 +66,8 @@ export async function handleTestLlm(
   store: Store,
   makeClient: (config: LlmConfig) => LlmClient,
 ): Promise<Response> {
+  const notLocal = localOnlyError(request);
+  if (notLocal) return notLocal;
   const contentTypeError = jsonContentTypeError(request);
   if (contentTypeError) return contentTypeError;
   const parsed = testBodySchema.safeParse(await readJson(request));
