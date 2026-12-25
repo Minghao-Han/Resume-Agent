@@ -194,7 +194,7 @@ MVP 只有"当前窗口":
 - 从历史记录打开一份已保存的简历继续修改:**本阶段未实现**(owner 确认)。设想是页面读出保存的对话和源码,随 `refine` 请求带上,和"生成后继续修改"是同一条路;历史页目前没有这个入口。
 - 发给模型的"之前的对话"最多取最近 20 条(框架的 `HISTORY_LIMIT`)**[我的判断]**:MVP 不做历史压缩,用条数上限防止上下文过长。生成接口另外拒绝超过 200 条的 `history`(400)。
 - 读取时用 zod 校验 JSON 的形状;格式不对就当作空对话,不报错。
-- 两张表里的 `sessionId` 字段没有代码读写(阶段 6 删掉了经历接口里最后一处转写);列本身保留,数据库结构不动(见 Decisions)。
+- 两张表里原有的 `sessionId` 列(旧 CLI 会话编号)已删除(迁移 `20261225090000_drop_session_ids`,见 Decisions)。
 
 ## 6. Skill
 
@@ -1237,7 +1237,7 @@ src/app/experience/page.tsx            经历页
 - 模板分析功能及 `calibration` 列整体删除(owner 决定):删除的是 `/api/templates/[id]/analyze` 路由、`templateCalibration.ts`、`autoConverge.ts`、`charRange.ts`、`resumeGen.ts`,`core.ts` 里只给旧生成代码用的 `extractFencedBlock`、`AgentTurnUsage`、`ZERO_USAGE` 和 `AgentTurnResult.usage`/`structuredOutput`,`typstServerCompile.ts` 的 `measureRealPageHeight`,模板接口对 `calibration` 的置空写入,以及数据库的 `ResumeTemplate.calibration` 列(迁移 `20261224120000_drop_template_calibration`);此前阶段 3 还删除了旧的生成路由实现、生成页的多轮结果与两个篇幅按钮、模板页的分析 UI、`TypstCompileInfo.fillRatio` 及其测量、`core.ts` 里没人用的 `extractAllFencedBlocks`(见 9.1)。原计划是保留模板分析代码并标 deprecated;owner 改为删除,因为一页不再是系统要求,这套代码和数据不会再用上。
 - ~~助手抽屉仍用 Agent SDK,`.claude/skills/` 一个也没删~~(阶段 6 已迁移并删除,见下)。阶段 3 时经历提取也还用 Agent SDK,阶段 4 已迁移(见下)。
 - 经历提取改走框架,HTTP 调用设置页配置的模型(阶段 4,owner 要求"我要 http call",并抱怨原来"用的什么模型,过程中没有一点提示"):每轮是 `extract-highlights` 的单任务运行,进度通过与生成页相同的 SSE 事件和进度面板显示,任务行标出所用的模型档次。同一步删除了 `starq.ts`(及其测试)和 `POST /api/experience/distill/new-session`:没有 CLI 会话要删了,"清空对话"只清页面上的对话。
-- 经历提取不再写 `Experience.sessionId`(列保留,数据库结构不动):页面不再发送它,已保存的旧值留在库里,没有代码读它。
+- 经历提取不再写 `Experience.sessionId`;该列与 `GeneratedResume.sessionId` 随后由迁移 `20261225090000_drop_session_ids` 删除(owner 决定:没有代码读写,旧值无用)。
 - 经历提取每轮都把原文 `rawInput` 放进运行输入,而不只在第一轮:旧流程靠 CLI 会话记住原文,现在服务端不存对话,清空过对话或只发最近 20 条时模型仍要能核对原文,"不编造"才有依据。
 - 经历提取的 `history` 每条最多 60000 字符,而不是与消息相同的 20000:提取那一轮存进对话的用户消息带着整段原文(最多 50000 字符),否则下一轮会被 400 拒绝;页面只发最近 20 条(框架也只用这么多),不会撞上 200 条的上限。
 - 点名的亮点序号超出当前列表时 400,而不是悄悄忽略:页面已经去掉了无效的序号,服务端收到就说明请求有误。
@@ -1278,5 +1278,5 @@ src/app/experience/page.tsx            经历页
 10. ~~`.claude/skills/` 里的旧 skill 是现在删还是等阶段 6~~(阶段 6 已删除)。
 11. 经历页的新界面(流式进度、缺配置提示)除 owner 外还没有人在浏览器里核对过。
 12. 助手抽屉的新界面和 `assistant` skill 还没有在浏览器里、用真实模型试过(只有单元测试和对运行中的开发服务器的只读接口检查)。
-13. `Experience.sessionId`、`GeneratedResume.sessionId` 两列已无人使用,是否写迁移删除。
+13. ~~`Experience.sessionId`、`GeneratedResume.sessionId` 两列已无人使用,是否写迁移删除。~~ 已删除(owner 决定)。
 14. `.claude/CLAUDE.md` 仍说抽屉会话会加载它和 `.claude/skills/`,已过时;按 controller 裁定未改动。

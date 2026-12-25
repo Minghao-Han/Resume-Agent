@@ -48,7 +48,6 @@ model Experience {
   location    String      @default("") // City, State or City, Country, e.g. "Pittsburgh, PA"
   rawInput    String
   chatHistory String      @default("[]") // JSON {role, content}[]
-  sessionId   String? // Claude Agent SDK session id, so chat can resume() after reload
   highlights  Highlight[]
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
@@ -71,8 +70,8 @@ model Highlight {
 }
 
 // The user's global, persisted skills list — the only source of truth for
-// what goes in a generated resume's Skills section (see resumeGen.ts's data
-// isolation rule). Auto-populated from Highlight.skills during STAR-Q
+// what goes in a generated resume's Skills section (the generation
+// step reads skills from here, never from other sources). Auto-populated from Highlight.skills during STAR-Q
 // extraction, and directly editable by the user on the Profile page.
 model Skill {
   id        String   @id @default(uuid())
@@ -101,7 +100,6 @@ model GeneratedResume {
   typstSource           String
   selectedHighlightIds  String   @default("[]") // JSON string[]
   chatHistory           String   @default("[]") // JSON {role, content}[]
-  sessionId             String? // Claude Agent SDK session id, so chat can resume() after reload
   pdfPath               String?
   createdAt             DateTime @default(now())
 }

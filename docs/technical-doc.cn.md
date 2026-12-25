@@ -96,10 +96,10 @@ storage/resumes/             已保存简历的 PDF 文件，按 <id>.pdf 平铺
 |---|---|---|
 | `PersonalInfo` | name/phone/email/location/github/linkedin, `educations Education[]` | 实质单例（代码里始终 `findFirst`） |
 | `Education` | school/degree/major/startDate/endDate/region/relevantCourses/gpa/sortOrder | `onDelete: Cascade` 挂在 `PersonalInfo` 下 |
-| `Experience` | title/org/type/startDate/endDate/location/rawInput, `chatHistory String`（JSON 字符串）, `sessionId String?`, `highlights Highlight[]` | 一条 Experience 可以产出多条 Highlight（schema 注释明确说明） |
+| `Experience` | title/org/type/startDate/endDate/location/rawInput, `chatHistory String`（JSON 字符串）, `highlights Highlight[]` | 一条 Experience 可以产出多条 Highlight（schema 注释明确说明） |
 | `Highlight` | situation/task/action/result/quantify/resumeBullet, `tags String`（JSON 字符串数组）, sortOrder | `onDelete: Cascade` 挂在 `Experience` 下 |
 | `ResumeTemplate` | name/typstSource, `isDefault Boolean` | 原来的 `calibration` 列随模板分析功能一起删除(迁移 `20261224120000_drop_template_calibration`) |
-| `GeneratedResume` | label/jdSource/jdIsUrl/company/targetRoleTag/typstSource, `selectedHighlightIds String`, `chatHistory String`, `sessionId String?`, `pdfPath String?` | |
+| `GeneratedResume` | label/jdSource/jdIsUrl/company/targetRoleTag/typstSource, `selectedHighlightIds String`, `chatHistory String`, `pdfPath String?` | |
 
 **设计取舍**：所有需要存数组/对象的字段（`chatHistory`、`tags`、`selectedHighlightIds`）都用 `String` 存 JSON 序列化后的文本，而不是用 JSON 类型列——这是 SQLite + Prisma 常见的折衷写法，读写时手动 `JSON.parse`/`JSON.stringify`（每个用到的路由里都有一个本地 `serialize()` helper 做这件事，`src/app/api/resumes/route.ts`、`src/app/api/resumes/[id]/route.ts` 里各自重复了一份，未抽取公共模块）。
 

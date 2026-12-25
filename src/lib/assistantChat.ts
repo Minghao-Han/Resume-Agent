@@ -18,7 +18,6 @@ export type AssistantRequest = { message: string; mentionedSkills: string[]; his
 export type AssistantOutcome = { message: string; toast: string | null };
 
 const chatMessageSchema = z.object({ role: z.enum(["user", "assistant"]), content: z.string() });
-// The old format also had a CLI `sessionId`; it is dropped (zod strips unknown keys).
 const storedSchema = z.object({ messages: z.array(chatMessageSchema) });
 const mentionablesSchema = z.array(z.object({ id: z.string(), label: z.string() }));
 

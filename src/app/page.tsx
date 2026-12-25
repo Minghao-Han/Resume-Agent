@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 const CARDS = [
-  { href: "/experience", title: "经历蒸馏", desc: "粘贴经历原文，Claude 提取 STAR-Q 结构并打标签" },
+  { href: "/experience", title: "经历蒸馏", desc: "粘贴经历原文，模型提取 STAR-Q 结构并打标签" },
   { href: "/generate", title: "生成简历", desc: "粘贴 JD，从经历库挑选内容，生成 Typst 简历" },
   { href: "/resumes", title: "历史简历", desc: "查看、预览、下载所有已生成的简历" },
   { href: "/templates", title: "模板编辑", desc: "编辑 Typst 简历模板，实时预览" },

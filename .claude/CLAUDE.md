@@ -1,31 +1,31 @@
-# Resume Tailor Agent — Project Memory
+# Resume Tailor Agent — notes for Claude Code sessions in this repository
 
-This file is read by the in-app "assistant drawer" agent session (see `src/lib/agentSessions.ts`,
-`kind: "assistant"`). That session runs with `settingSources: ["project", "local"]` and `cwd` pointed
-at this project root, so it actually loads this file and everything under `.claude/skills/` the same
-way the Claude Code CLI would.
+The app itself no longer reads this file. Since the migration to the project's own agent framework
+(`src/lib/framework/`, `src/lib/agent/`), every in-app model call is an HTTP call to the model
+configured on `/settings`, and the app's behaviour is defined by the skill files under the top-level
+`skills/` directory. This file only informs Claude Code when it is used to develop the project.
 
 ## What this project is
 
-A personal, local-only full-stack app (Next.js + Prisma/SQLite) that helps tailor resumes to job
-descriptions. It has its own data (experiences, personal info, resume templates, generated resumes)
-stored in SQLite — that is the source of truth for resume content, not this memory file.
+A personal, local-first full-stack app (Next.js + Prisma) that helps tailor resumes to job
+descriptions. Its data (experiences, personal info, resume templates, generated resumes) lives in the
+database — a local SQLite file by default, or a Turso database when one is configured on `/settings`.
 
-This `.claude/` directory is scoped to *how the embedded agent sessions behave* (extraction style,
-tone, formatting conventions, quirks the user has taught it) — not resume data itself.
+## Where behaviour lives
 
-## Conventions the assistant should follow
+- `skills/` — the built-in skills the app loads (planning, resume generation steps, refinement,
+  highlight extraction, the assistant drawer, and the knowledge skills they reference).
+  `skills/README.md` explains them for humans.
+- The in-app assistant drawer is the only path allowed to write skill files, through its own tools.
+  No other run (generation, refinement, extraction) has a tool that writes skills.
+- Design docs: `docs/design/backend/agent-framework.md`, `docs/design/backend/database.md`,
+  `docs/design/frontend.md`.
 
-- STAR-Q extraction (experience distill flow): one Experience can contain multiple distinct
-  Highlights, each with its own Situation, Task, Action, Result, **Quantify**, and resume bullet —
-  always push for a numeric/quantified outcome in Quantify; if the user's raw text has no number, ask
-  a clarifying question rather than inventing one.
-- Resume generation must fit on one Typst page. If a draft renders to more than one page, shorten
-  bullets before adding new sections.
-- Do not fabricate experience, metrics, or dates that are not present in the user's saved data.
-- Within the same resume section, entries must be ordered chronologically by recency (most recent
-  first). E.g. a later Perflection internship should be listed before an earlier N7 internship.
+## Product rules the skills encode
 
-## Skills
-
-See `.claude/skills/` for task-specific guidance the assistant can be asked to add to or revise.
+- STAR-Q extraction: one Experience can contain several Highlights, each with Situation, Task,
+  Action, Result, Quantify and a resume bullet. Bullets the user already wrote are kept verbatim.
+  Never invent a number; ask when the raw text has none.
+- A generated resume must fit on one Typst page; shorten bullets before adding sections.
+- Never fabricate experience, metrics or dates that are not in the user's saved data.
+- Within a resume section, entries are ordered most recent first.
