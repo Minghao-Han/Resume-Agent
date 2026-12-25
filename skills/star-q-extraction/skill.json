@@ -1,0 +1,5 @@
+{
+  "kind": "knowledge",
+  "name": "star-q-extraction",
+  "description": "How to split the raw text of an internship or project experience into one or more STAR-Q highlights: each highlight's title, Situation, Task, Action, Result, Quantify, bullet and role-direction tags, plus the skills recorded under their industry-standard names."
+}

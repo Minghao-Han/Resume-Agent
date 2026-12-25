@@ -1,0 +1,30 @@
+{
+  "kind": "step",
+  "name": "select-highlights",
+  "description": "List the user's saved experiences with their highlight summaries once, compare them with the JD analysis, select the highlights this resume uses, and give a reason for each selection.",
+  "tools": ["list_experiences"],
+  "modelTier": "standard",
+  "maxSteps": 4,
+  "references": ["resume-jd-reading"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "selections": {
+        "type": "array",
+        "description": "The selected highlights, ordered by the resume's sections and experience order",
+        "items": {
+          "type": "object",
+          "properties": {
+            "experienceId": { "type": "string", "description": "The id of the experience the highlight belongs to, copied from the list_experiences result" },
+            "highlightId": { "type": "string", "description": "The highlight id, copied from the list_experiences result" },
+            "reason": { "type": "string", "description": "One sentence, in Chinese when there is no user message: which JD requirement or keyword this highlight matches" }
+          },
+          "required": ["experienceId", "highlightId", "reason"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["selections"],
+    "additionalProperties": false
+  }
+}

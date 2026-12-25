@@ -1,0 +1,51 @@
+import { describe, it, expect, vi } from "vitest";
+import { checkDocument, type TypstEngine } from "./typstCheck";
+import { sanitizeGeneratedTypst } from "./typstOutput";
+
+const page = (h: number) => `<g class="typst-page" data-page-height="${h}"></g>`;
+const engine = (over: Partial<TypstEngine> = {}): TypstEngine => ({
+  compileToSvg: async () => ({ svg: page(792), pageCount: 1 }),
+  measureAutoHeight: async () => 720,
+  countBodyChars: (s) => s.length,
+  ...over,
+});
+
+describe("checkDocument", () => {
+  it("reports page count and how full the page is", async () => {
+    expect(await checkDocument("= Resume", engine())).toEqual({
+      ok: true, errors: [], pageCount: 1, fillRatio: 0.91, charCount: 8,
+    });
+  });
+
+  it("leaves out sanitizedSource when the automatic fixes change nothing", async () => {
+    expect(await checkDocument("= Resume", engine())).not.toHaveProperty("sanitizedSource");
+  });
+
+  it("leaves out sanitizedSource for an unchanged source that fails to compile", async () => {
+    const check = await checkDocument("#bad(", engine({ compileToSvg: async () => { throw new Error("unclosed delimiter"); } }));
+    expect(check).not.toHaveProperty("sanitizedSource");
+  });
+
+  it("reports a fill ratio above one for content that overflows", async () => {
+    const check = await checkDocument("x", engine({
+      compileToSvg: async () => ({ svg: page(792) + page(792), pageCount: 2 }), measureAutoHeight: async () => 1188,
+    }));
+    expect(check).toMatchObject({ pageCount: 2, fillRatio: 1.5 });
+  });
+
+  it("returns the compiler error instead of throwing", async () => {
+    const check = await checkDocument("#bad(", engine({ compileToSvg: async () => { throw new Error("unclosed delimiter"); } }));
+    expect(check).toMatchObject({ ok: false, errors: ["unclosed delimiter"], pageCount: null, fillRatio: null });
+  });
+
+  it("applies the automatic fixes before compiling", async () => {
+    const compileToSvg = vi.fn().mockResolvedValue({ svg: page(792), pageCount: 1 });
+    await checkDocument("**bold** costs $800", engine({ compileToSvg }));
+    expect(compileToSvg).toHaveBeenCalledWith(sanitizeGeneratedTypst("**bold** costs $800"));
+  });
+
+  it("returns the fixed source when the automatic fixes change it", async () => {
+    const check = await checkDocument("**bold** costs $800", engine());
+    expect(check.sanitizedSource).toBe(sanitizeGeneratedTypst("**bold** costs $800"));
+  });
+});

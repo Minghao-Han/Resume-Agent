@@ -1,0 +1,5 @@
+{
+  "kind": "knowledge",
+  "name": "resume-typst-writing",
+  "description": "How to write a complete, compilable resume in Typst: data isolation (the template is only a layout reference, never copy its facts, leave placeholders for missing fields), follow the template strictly (keep the @preview import, never redefine template functions), experiences in reverse chronological order, a skills section that uses only the saved skill list, grouped, bolding rules, and Typst escaping and interpolation."
+}

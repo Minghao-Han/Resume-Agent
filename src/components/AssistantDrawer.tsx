@@ -2,8 +2,20 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import Link from "next/link";
 import { ChatPanel, type ChatMessage, type MentionItem } from "./ChatPanel";
-import { ApiError, apiGet, apiPost } from "@/lib/apiClient";
+import { InlineActivity } from "./InlineActivity";
+import { apiGet } from "@/lib/apiClient";
+import {
+  ASSISTANT_ACTIVITY, assistantOutcome, assistantRequest, parseMentionables, readStoredMessages, reduceAssistantRunView,
+  storedState, streamAssistant,
+} from "@/lib/assistantChat";
+import type { AssistantResult } from "@/lib/assistantResult";
+import type { WireEvent } from "@/lib/generationEvents";
+import { generateErrorOutcome } from "@/lib/generatePageView";
+import type { ChatActivity } from "@/lib/inlineActivity";
+import { initialRunView, type RunView } from "@/lib/runView";
+import { missingLabels } from "@/lib/settings/settingsView";
 import { toast } from "@/lib/toast";
 
 const STORAGE_KEY = "resume-agent:assistant-drawer";
@@ -13,7 +25,8 @@ const PANEL_HEIGHT = 512;
 const GAP = 12;
 const DRAG_THRESHOLD = 4;
 
-type StoredState = { sessionId?: string; messages: ChatMessage[] };
+/** A chat message plus, for an assistant reply, the run that produced it (local only: never saved or sent). */
+type DrawerMessage = ChatMessage & { activity?: ChatActivity<AssistantResult> };
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), Math.max(min, max));
@@ -21,10 +34,14 @@ function clamp(value: number, min: number, max: number) {
 
 export function AssistantDrawer() {
   const [open, setOpen] = useState(false);
-  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<DrawerMessage[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [sending, setSending] = useState(false);
   const [mentionables, setMentionables] = useState<MentionItem[]>([]);
+  // The running turn's view, shown as the live activity line at the end of the conversation.
+  const [liveView, setLiveView] = useState<RunView<AssistantResult>>(initialRunView);
+  const [configMissing, setConfigMissing] = useState<string[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
   // Vertical position only — horizontally the tab always stays flush against
   // the right edge, so dragging can only slide it up/down along that edge.
   const [y, setY] = useState<number | null>(null);
@@ -32,27 +49,22 @@ export function AssistantDrawer() {
   const dragRef = useRef({ dragging: false, startY: 0, origY: 0, moved: false });
 
   useEffect(() => {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    try {
-      const stored: StoredState = JSON.parse(raw);
-      setSessionId(stored.sessionId);
-      setMessages(stored.messages ?? []);
-    } catch {
-      // ignore corrupt local state
-    }
+    setMessages(readStoredMessages(localStorage.getItem(STORAGE_KEY)));
+    setLoaded(true);
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ sessionId, messages }));
-  }, [sessionId, messages]);
+    if (loaded) localStorage.setItem(STORAGE_KEY, storedState(messages));
+  }, [loaded, messages]);
 
-  // Re-fetch on every open so newly added/removed skills show up without a
-  // page reload (skills can also be added by hand under .claude/skills/).
+  // Leaving the app stops reading the stream; the server finishes the run.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Re-fetch on every open so skills added or removed (by the drawer or by hand) show up without a reload.
   useEffect(() => {
     if (!open) return;
-    apiGet<MentionItem[]>("/api/assistant/mentionables")
-      .then(setMentionables)
+    apiGet<unknown>("/api/assistant/mentionables")
+      .then((data) => setMentionables(parseMentionables(data)))
       .catch(() => {
         // best-effort: @mention autocomplete just won't have suggestions
       });
@@ -74,44 +86,49 @@ export function AssistantDrawer() {
     setY(window.innerHeight - TAB_SIZE - 96);
   }, []);
 
-  async function startNewSession() {
+  /** Only the conversation in this browser is cleared; there is no server-side session. */
+  function clearConversation() {
     if (sending) return;
-    const oldSessionId = sessionId;
-    setSessionId(undefined);
     setMessages([]);
-    if (oldSessionId) {
-      try {
-        await apiPost("/api/assistant/new-session", { sessionId: oldSessionId });
-      } catch {
-        // best-effort: local state is already reset regardless
-      }
-    }
-    toast("已开启新对话");
+    setConfigMissing([]);
+    toast("已清空对话");
   }
 
   async function handleSend(text: string, mentionedIds: string[] = []) {
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    const request = assistantRequest(messages, text, mentionedIds, mentionables);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setConfigMissing([]);
+    setLiveView(initialRunView);
     setSending(true);
+    setMessages((m) => [...m, { role: "user", content: text }]);
+    // Folded locally so the final view is at hand when the stream ends; the live line gets every step.
+    let view: RunView<AssistantResult> = initialRunView;
+    let runStarted = false;
+    const onEvent = (event: WireEvent) => {
+      if (event.type === "RUN_STARTED") runStarted = true;
+      view = reduceAssistantRunView(view, event);
+      setLiveView(view);
+    };
     try {
-      const note =
-        mentionedIds.length > 0
-          ? `The user @mentioned ${mentionedIds.join(
-              ", "
-            )} in their message below — scope your read/update/delete to exactly that target under .claude/ unless they say otherwise.\n\nUser message:\n${text}`
-          : text;
-      const data = await apiPost<{ sessionId?: string; reply: string; isError?: boolean }>("/api/assistant", {
-        message: note,
-        sessionId,
-      });
-      if (data.isError) toast(data.reply);
-      setSessionId(data.sessionId);
-      setMessages((m) => [...m, { role: "assistant", content: data.reply || "(no reply)" }]);
+      await streamAssistant(request, onEvent, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const outcome = assistantOutcome(view.result);
+      if (outcome.toast) toast(outcome.toast);
+      const activity = { view, connectionLost: false };
+      setMessages((m) => [...m, { role: "assistant", content: outcome.message, activity }]);
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : "出错了，请重试。";
-      toast(message);
-      setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${message}` }]);
+      if (controller.signal.aborted) return;
+      const outcome = generateErrorOutcome(err, runStarted);
+      if ("missing" in outcome) {
+        setConfigMissing(outcome.missing);
+      } else {
+        toast(outcome.message);
+        const activity = view.phase === "idle" ? undefined : { view, connectionLost: outcome.connectionLost };
+        setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${outcome.message}`, activity }]);
+      }
     } finally {
-      setSending(false);
+      if (abortRef.current === controller) setSending(false);
     }
   }
 
@@ -177,24 +194,40 @@ export function AssistantDrawer() {
           className="fixed right-16 z-40 flex h-[32rem] w-96 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-xl dark:border-neutral-800 dark:bg-neutral-950"
         >
           <div className="flex items-center justify-between border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
-            <span className="text-sm font-medium">助手 · 调整 skills / memory</span>
+            <span className="text-sm font-medium">助手 · 管理 skills</span>
             <button
               type="button"
-              onClick={startNewSession}
+              onClick={clearConversation}
               disabled={sending}
               className="rounded px-2 py-1 text-xs text-neutral-500 hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
-              title="开启新对话（会删除旧的会话记录）"
+              title="清空这里的对话记录（不影响已修改的 skill）"
             >
-              + 新对话
+              清空对话
             </button>
           </div>
+          {configMissing.length > 0 && (
+            <p className="px-3 pt-2 text-sm text-amber-700 dark:text-amber-300">
+              模型配置不完整(缺少:{missingLabels(configMissing)})。
+              <Link href="/settings" className="underline">
+                去设置
+              </Link>
+            </p>
+          )}
           <ChatPanel
             className="min-h-0 flex-1"
             messages={messages}
             onSend={handleSend}
             sending={sending}
-            placeholder="让我调整 .claude/ 下的 skill 或 memory…"
+            placeholder="让我查看或修改 skills/ 下的 skill…"
             mentionables={mentionables}
+            beforeMessage={(i) => {
+              const activity = messages[i]?.activity;
+              return activity ? (
+                <InlineActivity view={activity.view} phrases={ASSISTANT_ACTIVITY} live={false} connectionLost={activity.connectionLost} />
+              ) : null;
+            }}
+            pending={<InlineActivity view={liveView} phrases={ASSISTANT_ACTIVITY} live />}
+            scrollKey={liveView.lastSeq}
           />
         </div>
       )}

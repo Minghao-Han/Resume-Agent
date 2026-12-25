@@ -1,12 +1,10 @@
-import type { PersonalInfoForPrompt } from "./resumeGen";
+/** The personal-info fields a template's `#let` bindings can be filled from. */
+export type TemplatePersonalInfo = Record<"name" | "email" | "phone" | "location" | "github" | "linkedin", string>;
 
 // Common variable names Typst resume templates use for personal info, mapped
 // to the corresponding PersonalInfo field (or null if we have no field for
 // it and should just blank it out).
-const PERSONAL_INFO_VAR_MAP: Record<
-  string,
-  "name" | "email" | "phone" | "location" | "github" | "linkedin" | null
-> = {
+const PERSONAL_INFO_VAR_MAP: Record<string, keyof TemplatePersonalInfo | null> = {
   name: "name",
   fullname: "name",
   author: "name",
@@ -41,7 +39,7 @@ const PERSONAL_INFO_VAR_MAP: Record<
  * compile here exactly as they would with the real `typst` CLI. See
  * `typstClient.ts` for where the package registry is wired up.
  */
-export function sanitizeTemplateSource(templateSource: string, personalInfo: PersonalInfoForPrompt): string {
+export function sanitizeTemplateSource(templateSource: string, personalInfo: TemplatePersonalInfo): string {
   const result = templateSource.replace(
     /#let\s+([A-Za-z_][\w-]*)\s*=\s*"((?:[^"\\]|\\.)*)"/g,
     (full: string, varName: string) => {

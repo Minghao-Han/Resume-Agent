@@ -26,19 +26,10 @@ export async function PUT(request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
     const body = updateSchema.parse(await request.json());
-    const existing = await prisma.resumeTemplate.findUnique({ where: { id } });
     if (body.isDefault) {
       await prisma.resumeTemplate.updateMany({ data: { isDefault: false } });
     }
-    // A plain rename shouldn't invalidate a perfectly good existing
-    // calibration — only clear it when the actual Typst source changed
-    // (the user re-runs "分析模板" explicitly if they want a fresh one;
-    // this app no longer recalibrates automatically on every save).
-    const sourceChanged = existing?.typstSource !== body.typstSource;
-    const updated = await prisma.resumeTemplate.update({
-      where: { id },
-      data: sourceChanged ? { ...body, calibration: null } : body,
-    });
+    const updated = await prisma.resumeTemplate.update({ where: { id }, data: body });
     return NextResponse.json(updated);
   } catch (err) {
     return errorResponse(err);

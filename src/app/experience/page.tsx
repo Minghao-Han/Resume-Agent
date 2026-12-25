@@ -1,9 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { ChatPanel, type ChatMessage, type MentionItem } from "@/components/ChatPanel";
+import { InlineActivity } from "@/components/InlineActivity";
 import { toast } from "@/lib/toast";
 import { ApiError, apiGet, apiPost, apiPut, apiDelete } from "@/lib/apiClient";
+import type { DistillResult, HighlightResult } from "@/lib/distillResult";
+import {
+  applyDistillOutcome, CHAT_ACTIVITY, chatRequest, distillOutcome, EXTRACT_ACTIVITY, extractMessage, extractRequest,
+  isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillRequest,
+} from "@/lib/experienceDistill";
+import type { WireEvent } from "@/lib/generationEvents";
+import { generateErrorOutcome } from "@/lib/generatePageView";
+import type { ActivityPhrases, ChatActivity } from "@/lib/inlineActivity";
+import { initialRunView, type RunView } from "@/lib/runView";
+import { missingLabels } from "@/lib/settings/settingsView";
 import { useReportDirty, UNSAVED_CHANGES_MESSAGE } from "@/lib/unsavedChanges";
 
 type ExperienceType = "intern" | "project";
@@ -16,17 +28,7 @@ type ExperienceSummary = {
   updatedAt: string;
 };
 
-type Highlight = {
-  id?: string;
-  title: string;
-  situation: string;
-  task: string;
-  action: string;
-  result: string;
-  quantify: string;
-  resumeBullet: string;
-  tags: string[];
-};
+type Highlight = HighlightResult & { id?: string };
 
 type Experience = ExperienceSummary & {
   startDate: string;
@@ -34,7 +36,6 @@ type Experience = ExperienceSummary & {
   location: string;
   rawInput: string;
   chatHistory: ChatMessage[];
-  sessionId?: string | null;
   highlights: Highlight[];
 };
 
@@ -47,6 +48,7 @@ const EMPTY_HIGHLIGHT: Highlight = {
   quantify: "",
   resumeBullet: "",
   tags: [],
+  skills: [],
 };
 
 const EMPTY: Experience = {
@@ -59,7 +61,6 @@ const EMPTY: Experience = {
   location: "",
   rawInput: "",
   chatHistory: [],
-  sessionId: null,
   highlights: [],
   updatedAt: "",
 };
@@ -70,6 +71,14 @@ export default function ExperiencePage() {
   const [savedSnapshot, setSavedSnapshot] = useState<Experience>(EMPTY);
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState(false);
+  // The running turn's view and wording, shown as the live activity line at the end of the chat.
+  const [liveView, setLiveView] = useState<RunView<DistillResult>>(initialRunView);
+  const [livePhrases, setLivePhrases] = useState<ActivityPhrases>(CHAT_ACTIVITY);
+  // Each finished run, by the chat index of the assistant message it produced. Local only: chatHistory is
+  // saved and sent as plain role/content, so the activity lives beside it, not in it.
+  const [activities, setActivities] = useState<Record<number, ChatActivity<DistillResult>>>({});
+  const [configMissing, setConfigMissing] = useState<string[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
 
   const isDirty = JSON.stringify(current) !== JSON.stringify(savedSnapshot);
   useReportDirty(isDirty);
@@ -86,105 +95,87 @@ export default function ExperiencePage() {
     refreshList();
   }, []);
 
+  // Leaving the page stops reading the stream; the server finishes the run and drops the result.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  /** A turn's result belongs to the experience it was started for: switching away drops it. */
+  function stopReading() {
+    abortRef.current?.abort();
+    setActivities({});
+    setConfigMissing([]);
+  }
+
   function startNew() {
     if (!confirmDiscardIfDirty()) return;
+    stopReading();
     setCurrent(EMPTY);
     setSavedSnapshot(EMPTY);
   }
 
   async function loadExperience(id: string) {
     if (!confirmDiscardIfDirty()) return;
+    stopReading();
     const data = await apiGet<Experience>(`/api/experiences/${id}`);
     setCurrent(data);
     setSavedSnapshot(data);
   }
 
-  async function extract() {
-    if (!current.rawInput.trim()) return;
+  /** Streams one turn; `userMessage` is what the conversation shows for it. */
+  async function runTurn(request: DistillRequest, userMessage: string, phrases: ActivityPhrases) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const at = replyIndex(current);
+    const keep = (activity: ChatActivity<DistillResult>) => setActivities((a) => ({ ...a, [at]: activity }));
+    setConfigMissing([]);
+    setLiveView(initialRunView);
+    setLivePhrases(phrases);
     setSending(true);
-    const message = `Type: ${current.type}\nTitle: ${current.title}\nOrganization: ${current.org}\n\nRaw description:\n${current.rawInput}`;
+    setCurrent((c) => withChatMessage(c, "user", userMessage));
+    // Folded locally so the final view is at hand when the stream ends; the live line gets every step.
+    let view: RunView<DistillResult> = initialRunView;
+    let runStarted = false;
+    const onEvent = (event: WireEvent) => {
+      if (event.type === "RUN_STARTED") runStarted = true;
+      view = reduceDistillRunView(view, event);
+      setLiveView(view);
+    };
     try {
-      const data = await apiPost<{
-        sessionId?: string;
-        reply: string;
-        highlights: Highlight[] | null;
-        isError?: boolean;
-      }>("/api/experience/distill", { message, sessionId: current.sessionId ?? undefined });
-      if (data.isError) toast(data.reply);
-      setCurrent((c) => ({
-        ...c,
-        sessionId: data.sessionId ?? c.sessionId,
-        highlights: data.highlights ?? c.highlights,
-        chatHistory: [
-          ...c.chatHistory,
-          { role: "user", content: message },
-          { role: "assistant", content: data.reply },
-        ],
-      }));
+      await streamDistill(request, onEvent, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const outcome = distillOutcome(view.result);
+      if (outcome.toast) toast(outcome.toast);
+      keep({ view, connectionLost: false });
+      setCurrent((c) => applyDistillOutcome(c, outcome));
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "提取失败，请重试");
+      if (controller.signal.aborted) return;
+      const outcome = generateErrorOutcome(err, runStarted);
+      if ("missing" in outcome) {
+        setConfigMissing(outcome.missing);
+      } else {
+        if (view.phase !== "idle") keep({ view, connectionLost: outcome.connectionLost });
+        toast(outcome.message);
+        setCurrent((c) => withChatMessage(c, "assistant", `⚠️ ${outcome.message}`));
+      }
     } finally {
-      setSending(false);
+      if (abortRef.current === controller) setSending(false);
     }
   }
 
-  function buildHighlightsContextMessage(text: string, mentionedIndexes: number[]): string {
-    const indexed = current.highlights.map((h, i) => ({ index: i, ...h }));
-    const targetNote =
-      mentionedIndexes.length > 0
-        ? `\n\nThe user @mentioned highlight index(es) ${mentionedIndexes.join(
-            ", "
-          )} in their message below (matching the "index" field above) — apply their request only to those, and leave every other highlight in the list exactly as it currently is.`
-        : "";
-    return [
-      `Current highlights (JSON, "index" matches list order — keep any highlight not targeted below exactly unchanged, including ones not mentioned in this message):`,
-      JSON.stringify(indexed, null, 2),
-      targetNote,
-      `\nUser message:\n${text}`,
-    ].join("\n");
+  async function extract() {
+    if (!current.rawInput.trim()) return;
+    await runTurn(extractRequest(current), extractMessage(current), EXTRACT_ACTIVITY);
   }
 
   async function sendChat(text: string, mentionedIds: string[] = []) {
-    setCurrent((c) => ({ ...c, chatHistory: [...c.chatHistory, { role: "user", content: text }] }));
-    setSending(true);
-    try {
-      const mentionedIndexes = mentionedIds.map((id) => Number(id)).filter((n) => !Number.isNaN(n));
-      const apiMessage = buildHighlightsContextMessage(text, mentionedIndexes);
-      const data = await apiPost<{
-        sessionId?: string;
-        reply: string;
-        highlights: Highlight[] | null;
-        isError?: boolean;
-      }>("/api/experience/distill", { message: apiMessage, sessionId: current.sessionId ?? undefined });
-      if (data.isError) toast(data.reply);
-      setCurrent((c) => ({
-        ...c,
-        sessionId: data.sessionId ?? c.sessionId,
-        highlights: data.highlights ?? c.highlights,
-        chatHistory: [...c.chatHistory, { role: "assistant", content: data.reply }],
-      }));
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : "出错了，请重试";
-      toast(message);
-      setCurrent((c) => ({ ...c, chatHistory: [...c.chatHistory, { role: "assistant", content: `⚠️ ${message}` }] }));
-    } finally {
-      setSending(false);
-    }
+    await runTurn(chatRequest(current, text, mentionedIds), text, CHAT_ACTIVITY);
   }
 
-  async function clearChatHistory() {
+  function clearChatHistory() {
     if (sending) return;
-    if (current.chatHistory.length === 0 && !current.sessionId) return;
+    if (current.chatHistory.length === 0) return;
     if (!confirm("清空对话历史？已提取的 highlights 不会被删除，但对话上下文会丢失。")) return;
-    const oldSessionId = current.sessionId;
-    setCurrent((c) => ({ ...c, chatHistory: [], sessionId: null }));
-    if (oldSessionId) {
-      try {
-        await apiPost("/api/experience/distill/new-session", { sessionId: oldSessionId });
-      } catch {
-        // best-effort: local state is already reset regardless
-      }
-    }
+    setCurrent((c) => ({ ...c, chatHistory: [] }));
+    setActivities({});
     toast("已清空对话");
   }
 
@@ -215,7 +206,6 @@ export default function ExperiencePage() {
         location: current.location,
         rawInput: current.rawInput,
         chatHistory: current.chatHistory,
-        sessionId: current.sessionId ?? undefined,
         highlights: current.highlights,
       };
       const saved = current.id
@@ -237,6 +227,7 @@ export default function ExperiencePage() {
     if (!confirm(`删除经历「${target?.title || "未命名"}」？其下所有 highlight 也会被删除。`)) return;
     await apiDelete(`/api/experiences/${id}`);
     if (current.id === id) {
+      stopReading();
       setCurrent(EMPTY);
       setSavedSnapshot(EMPTY);
     }
@@ -376,20 +367,37 @@ export default function ExperiencePage() {
               onClick={clearChatHistory}
               disabled={sending}
               className="rounded px-2 py-1 text-xs text-neutral-500 hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
-              title="清空对话历史（会删除旧的会话记录，不影响已提取的 highlights）"
+              title="清空对话历史（不影响已提取的 highlights）"
             >
               清空历史
             </button>
           </div>
+          {configMissing.length > 0 && (
+            <p className="px-3 pt-2 text-sm text-amber-700 dark:text-amber-300">
+              模型配置不完整(缺少:{missingLabels(configMissing)})。
+              <Link href="/settings" className="underline">
+                去设置
+              </Link>
+            </p>
+          )}
           <ChatPanel
             className="min-h-0 flex-1"
             messages={current.chatHistory}
             onSend={sendChat}
             sending={sending}
-            placeholder="继续和 Claude 对话，调整提取结果…"
+            placeholder="继续对话，调整提取结果…"
             mentionables={current.highlights.map(
               (h, i): MentionItem => ({ id: String(i), label: h.title || `Highlight ${i + 1}` })
             )}
+            isHidden={isExtractMessage}
+            beforeMessage={(i) => {
+              const activity = activities[i];
+              return activity ? (
+                <InlineActivity view={activity.view} phrases={CHAT_ACTIVITY} live={false} connectionLost={activity.connectionLost} />
+              ) : null;
+            }}
+            pending={<InlineActivity view={liveView} phrases={livePhrases} live />}
+            scrollKey={liveView.lastSeq}
           />
         </div>
       </div>

@@ -1,0 +1,40 @@
+{
+  "kind": "step",
+  "name": "extract-highlights",
+  "description": "Extract STAR-Q highlights from the experience's raw text according to the run input, or revise the current highlights according to the user's request for this turn, and submit the complete list of highlights and a reply to the user.",
+  "tools": [],
+  "modelTier": "strong",
+  "maxSteps": 3,
+  "references": ["resume-highlight-extraction", "star-q-extraction", "resume-bullet-writing"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "reply": {
+        "type": "string",
+        "description": "The reply to the user, in the language of the user's message: asks one by one about highlights missing a number and the other facts awaiting confirmation, and in a revision turn says which highlights were changed"
+      },
+      "highlights": {
+        "type": "array",
+        "description": "The complete list of highlights after this turn, including the unchanged ones",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string", "description": "A short name for this highlight" },
+            "situation": { "type": "string", "description": "The background or problem, 1 to 2 sentences; an empty string when the raw text has none" },
+            "task": { "type": "string", "description": "What the user personally was responsible for; an empty string when the raw text has none" },
+            "action": { "type": "string", "description": "What the user concretely did; an empty string when the raw text has none" },
+            "result": { "type": "string", "description": "The result; an empty string when the raw text has none" },
+            "quantify": { "type": "string", "description": "The result restated with numbers, using only numbers given in the raw text or the conversation; an empty string when there are none" },
+            "resumeBullet": { "type": "string", "description": "One bullet that can go straight into a resume" },
+            "tags": { "type": "array", "items": { "type": "string" }, "description": "2 to 5 role-direction tags" },
+            "skills": { "type": "array", "items": { "type": "string" }, "description": "Standard names of the concrete tools, technologies and languages the raw text mentions; an empty array when there are none" }
+          },
+          "required": ["title", "situation", "task", "action", "result", "quantify", "resumeBullet", "tags", "skills"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["reply", "highlights"],
+    "additionalProperties": false
+  }
+}

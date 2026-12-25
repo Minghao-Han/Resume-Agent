@@ -1,0 +1,17 @@
+{
+  "kind": "step",
+  "name": "review-resume",
+  "description": "Check whether the generated Typst source follows this run's template (imports and preamble, the template's own functions, styling, leftover template content, section order) and list where it does not; only report, never modify the resume.",
+  "tools": ["get_template"],
+  "modelTier": "fast",
+  "maxSteps": 3,
+  "references": ["resume-typst-writing"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "issues": { "type": "array", "items": { "type": "string" }, "description": "Where the source does not follow the template, one sentence each, in Chinese when there is no user message; an empty list when it follows the template" }
+    },
+    "required": ["issues"],
+    "additionalProperties": false
+  }
+}

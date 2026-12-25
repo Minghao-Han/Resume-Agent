@@ -21,6 +21,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // bin/ is a CommonJS CLI launcher.
+    "bin/**",
   ]),
 ]);
 

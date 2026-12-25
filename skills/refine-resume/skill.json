@@ -1,0 +1,23 @@
+{
+  "kind": "step",
+  "name": "refine-resume",
+  "description": "Revise currentTypstSource according to the message in the run input and submit the complete new source.",
+  "tools": ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"],
+  "modelTier": "strong",
+  "maxSteps": 12,
+  "references": ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"],
+  "toolArgs": {
+    "get_highlights": { "fields": ["title", "resumeBullet", "tags", "skills"] }
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "typstSource": { "type": "string", "description": "The complete revised Typst source last compiled: the sanitizedSource of the last compile_document when it returned one, otherwise the source sent to it" },
+      "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
+      "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
+      "explanation": { "type": "string", "description": "2 to 4 sentences, in the language of the user's message, on what was changed and why, and any requests that could not be met or unresolved compile errors" }
+    },
+    "required": ["typstSource", "company", "role", "explanation"],
+    "additionalProperties": false
+  }
+}

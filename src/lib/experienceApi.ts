@@ -24,7 +24,6 @@ export const experienceInputSchema = z.object({
   location: z.string().default(""),
   rawInput: z.string(),
   chatHistory: z.array(chatMessageSchema).default([]),
-  sessionId: z.string().optional(),
   highlights: z.array(highlightSchema).default([]),
 });
 

@@ -53,3 +53,7 @@ next-env.d.ts
 
 # npm pack/publish test artifacts
 *.tgz
+
+# agent framework runtime data (dev: the data dir is the repo root)
+/storage/agent/
+/skills/generated/

@@ -1,0 +1,20 @@
+{
+  "kind": "step",
+  "name": "analyze-jd",
+  "description": "Get the job description (JD): when the run input's jdIsUrl is true, fetch the web page jdText points to with fetch_url once; otherwise jdText is the JD. Then extract the target company, role, keywords and requirements.",
+  "tools": ["fetch_url"],
+  "modelTier": "fast",
+  "maxSteps": 3,
+  "references": ["resume-jd-reading"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "company": { "type": "string", "description": "The target company name; an empty string when it cannot be read" },
+      "role": { "type": "string", "minLength": 1, "description": "The target role name; must not be empty" },
+      "keywords": { "type": "array", "items": { "type": "string" }, "description": "The most important skill and domain keywords in the JD, ordered by importance, spelled as in the JD" },
+      "requirements": { "type": "array", "items": { "type": "string" }, "description": "The JD's requirements, one sentence each, required ones first and nice-to-have ones after" }
+    },
+    "required": ["company", "role", "keywords", "requirements"],
+    "additionalProperties": false
+  }
+}

@@ -1,19 +1,8 @@
-import { NextResponse } from "next/server";
-import { z } from "zod";
-import { runAssistantTurn } from "@/lib/agent/assistant";
-import { errorResponse } from "@/lib/apiError";
+import { handleAssistant } from "@/lib/agent/assistantHandler";
+import { defaultAssistantDeps } from "@/lib/agent/generateDeps";
 
-const bodySchema = z.object({
-  message: z.string().min(1),
-  sessionId: z.string().optional(),
-});
-
-export async function POST(request: Request) {
-  try {
-    const { message, sessionId } = bodySchema.parse(await request.json());
-    const result = await runAssistantTurn({ message, sessionId });
-    return NextResponse.json(result);
-  } catch (err) {
-    return errorResponse(err);
-  }
+// POST route handlers are never cached; the SSE response streams as the run goes on
+// (Cache-Control: no-cache, no-transform and X-Accel-Buffering: no are set by the channel).
+export function POST(request: Request) {
+  return handleAssistant(request, defaultAssistantDeps());
 }
