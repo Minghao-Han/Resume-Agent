@@ -61,6 +61,49 @@ describe("OpenAiLlmClient", () => {
     });
   });
 
+  describe("when the model rejects a forced tool choice", () => {
+    const REJECTION = '400 tool_choice: type "tool" and "any" are not supported for this model.';
+    const forced = { tier: "strong" as const, messages: [], tools: [], forceTool: "submit_result" };
+    const rejectingApi = () => {
+      const create = vi.fn(async (body: Record<string, unknown>) => {
+        if (body.tool_choice) throw new Error(REJECTION);
+        return reply({ content: "ok" });
+      });
+      return { create, api: { chat: { completions: { create } } } };
+    };
+
+    it("retries the same request without the forced choice", async () => {
+      const { create, api } = rejectingApi();
+      const response = await new OpenAiLlmClient(config, api).complete(forced);
+      expect(response.text).toBe("ok");
+      expect(create.mock.calls[1][0]).not.toHaveProperty("tool_choice");
+    });
+
+    it("stops forcing for that model on later calls", async () => {
+      const { create, api } = rejectingApi();
+      const client = new OpenAiLlmClient(config, api);
+      await client.complete(forced);
+      await client.complete(forced);
+      expect(create).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps forcing for the other models", async () => {
+      const { create, api } = rejectingApi();
+      const client = new OpenAiLlmClient(config, api);
+      await client.complete(forced);
+      create.mockResolvedValueOnce(reply({ content: "" }));
+      await client.complete({ ...forced, tier: "fast" });
+      expect(create.mock.calls[2][0]).toHaveProperty("tool_choice");
+    });
+
+    it("does not retry an unrelated error", async () => {
+      const create = vi.fn().mockRejectedValue(new Error("401 invalid api key"));
+      const client = new OpenAiLlmClient(config, { chat: { completions: { create } } });
+      await expect(client.complete(forced)).rejects.toThrow("401");
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("omits tools when empty and maps assistant and tool messages", async () => {
     const { create, api } = fakeApi(reply({ content: "ok" }));
     await new OpenAiLlmClient(config, api).complete({

@@ -81,8 +81,14 @@ function parseToolCall(call: { id: string; function: { name: string; arguments: 
   }
 }
 
+function rejectsForcedChoice(err: unknown): boolean {
+  return /tool_choice/i.test(err instanceof Error ? err.message : String(err));
+}
+
 export class OpenAiLlmClient implements LlmClient {
   private readonly api: ChatCompletionsApi;
+  /** Models that answered a forced tool choice with a rejection; forcing is skipped for them. */
+  private readonly noForcedChoice = new Set<string>();
 
   constructor(
     private readonly config: LlmConfig,
@@ -113,14 +119,24 @@ export class OpenAiLlmClient implements LlmClient {
         function: { name: tool.name, description: tool.description, parameters: tool.parameters },
       }));
     }
-    if (request.forceTool) {
+    const model = this.config.models[request.tier];
+    if (request.forceTool && !this.noForcedChoice.has(model)) {
       body.tool_choice = { type: "function", function: { name: request.forceTool } };
     }
     let reply: unknown;
     try {
       reply = await this.api.chat.completions.create(body);
     } catch (err) {
-      throw this.scrubbed(err);
+      // Some models reject a forced tool choice outright. Forcing is only an aid: every caller
+      // already handles a reply without the expected tool call, so fall back to a free choice.
+      if (!body.tool_choice || !rejectsForcedChoice(err)) throw this.scrubbed(err);
+      this.noForcedChoice.add(model);
+      delete body.tool_choice;
+      try {
+        reply = await this.api.chat.completions.create(body);
+      } catch (retryErr) {
+        throw this.scrubbed(retryErr);
+      }
     }
     const result = completionSchema.safeParse(reply);
     if (!result.success) throw new Error(UNRECOGNIZED_REPLY_ERROR);
