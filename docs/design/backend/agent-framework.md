@@ -1140,6 +1140,7 @@ src/app/experience/page.tsx            经历页
 - 新增的 step skill 会出现在 plan 运行时任务 0 的候选列表里,并改变 plan 缓存的键:生成流程会重新规划一次;`extract-highlights` 的说明只针对经历原文,不会被绑定到生成流程的任务上。
 - `core.ts` 仍被 `typstServerCompile.ts` 引用(取 `PROJECT_ROOT`),所以 `compile_document` 间接加载了 Agent SDK,留到阶段 6 移除 SDK 时处理:本阶段不得改动 `core.ts` 的 Agent SDK 部分。
 - 发给模型的文字(skill、代码里的 prompt、工具说明和给模型的反馈)一律用英文;给用户看的文字保持中文(owner 决定)。
+- `extract-highlights` 在首次提取时先按固定规则给原文分类(owner 要求"如果判断输入的经历描述已经是bullet point了,就直接用,不用再生成新的bullet point"):每个"写好的 bullet"(一行一条、一句话、以动作或名词短语开头、能直接放进简历)成为一个亮点,`resumeBullet` 逐字照抄(只去掉列表符号和首尾空白、把折行接回),STAR-Q 只取这句话写到的内容;叙述性的部分照旧完整提取;混合时分别处理,只补充某条 bullet 的叙述不另成亮点、不改那条 bullet。改写时照抄的 bullet 只在用户明确要求时才改。knowledge 里"打磨/改写 bullet""190 字符上限"的说法与此冲突,在本 skill 的 Constraints 里加一句"本规则优先",不改 knowledge(它们也服务于生成简历)。`skill.json` 不变(`maxSteps` 仍为 3,说明不变,避免无谓地改变 plan 缓存的键)。
 
 ## Open questions
 

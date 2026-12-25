@@ -72,6 +72,11 @@
 - **步数**:`maxSteps` 默认 3。这个 skill 没有工具,一次合格的提交一步就结束,多出的步数只用来在提交格式不合格时重试。
 - **提取的规矩**(怎么拆亮点、怎么量化、怎么写技能名):改 `star-q-extraction/SKILL.md` 和 `resume-highlight-extraction/SKILL.md`;bullet 的写法在 `resume-bullet-writing/SKILL.md`,它同时影响生成简历。
 - **每轮的做法和回复的内容**:改 `extract-highlights/SKILL.md`。
+- **已经写好的 bullet 原样保留**:点"提取 Highlights"时,模型先按固定规则判断原文:一行一条、一句话说一件事、以动作或名词短语开头、可以直接贴进简历的,算"写好的 bullet",每条变成一个亮点,`resumeBullet` 一字不改(只去掉行首的列表符号和多余空白,把折行接回一行),只根据这句话补标题和 STAR-Q,原文没说的留空;成段的叙述、日志、笔记才走完整的提取和改写。两种混在一起时分别处理,只补充某条 bullet 的叙述只用来补那条的 STAR-Q,不改它的 bullet。之后在对话里,保留下来的 bullet 只有你明确要求改写时才会改。要改这个行为,改 `extract-highlights/SKILL.md` 第 3 步里的这一句(以及同一步里"finished bullet"的判断标准):
+
+   ```
+   Set `resumeBullet` to the bullet's text copied character for character: remove only the leading list marker and the whitespace around the text, and join an item that was hard-wrapped across several lines back into one line with single spaces; change nothing else.
+   ```
 - **不要改** `skill.json` 里 `output` 的字段名:页面按这些名字把结果填进亮点卡片,改名后结果会被当作格式不正确而丢弃。
 
 `.claude/skills/` 下同名的旧文件只给右下角的助手抽屉用,改它们不影响经历提取。

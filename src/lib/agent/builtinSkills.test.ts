@@ -25,6 +25,15 @@ const NOT_A_JD_SUBMISSION = '`{"company": "", "role": "", "keywords": [], "requi
 const SUPPLEMENTARY_RULE =
   "Call `list_supplementary_highlights` only when a compile result shows the document is under-filled according to the length requirements given in this system prompt; never call it in any other situation.";
 
+const KEEP_BULLET_SENTENCE =
+  "Set `resumeBullet` to the bullet's text copied character for character: remove only the leading list marker and the whitespace around the text, and join an item that was hard-wrapped across several lines back into one line with single spaces; change nothing else.";
+
+const FULL_EXTRACTION_SENTENCE =
+  "Path B: for each narrative part, extract its highlights with the complete method of steps 4 and 5, including writing `resumeBullet` with the bullet writing method.";
+
+const KEPT_BULLET_REVISION_SENTENCE =
+  "A `resumeBullet` that is a finished bullet copied from `rawInput` is rewritten only when the user's message explicitly asks to rewrite that bullet.";
+
 /** CJK strings in skill files that are deliberate literal examples (file -> reason). None today. */
 const CJK_EXCEPTIONS: Record<string, string> = {};
 
@@ -350,6 +359,18 @@ describe("built-in skills", () => {
     const llm: LlmClient = { complete: async () => replies.shift() ?? submit(extraction) };
     const result = await makeRuntime(llm).runSingleTask("extract-highlights", extractionInput, []);
     expect(result).toMatchObject({ status: "succeeded", output: extraction });
+  });
+
+  it("tells extract-highlights to copy finished bullets from the raw text as written", async () => {
+    expect((await load()).steps.get("extract-highlights")!.prompt).toContain(KEEP_BULLET_SENTENCE);
+  });
+
+  it("tells extract-highlights to run the full extraction on a narrative description", async () => {
+    expect((await load()).steps.get("extract-highlights")!.prompt).toContain(FULL_EXTRACTION_SENTENCE);
+  });
+
+  it("tells extract-highlights to rewrite a kept bullet only on the user's request", async () => {
+    expect((await load()).steps.get("extract-highlights")!.prompt).toContain(KEPT_BULLET_REVISION_SENTENCE);
   });
 
   it("keeps the tool of the old extraction flow out of every prompt", async () => {
