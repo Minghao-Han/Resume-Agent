@@ -1,6 +1,7 @@
 // Composition root of the agent framework: the only place it touches the real disk.
 import * as fsp from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
 import {
   AgentRuntime, consoleSubscriber, EventBus, jsonlSubscriber, OpenAiLlmClient, PlanCache, SkillStore,
   type AgentFlags, type CacheFs, type EventSubscriber, type GeneratedSkillPolicy, type LlmClient, type LlmConfig,
@@ -12,11 +13,12 @@ import { LlmSettingsStore, type EnvFileFs } from "@/lib/settings/llmSettings";
 export interface DiskFs {
   readdir(path: string): Promise<string[]>;
   readFile(path: string, encoding: "utf8"): Promise<string>;
-  writeFile(path: string, content: string, options?: { mode?: number }): Promise<void>;
+  writeFile(path: string, content: string, options?: { mode?: number; flag?: "wx" }): Promise<void>;
   appendFile(path: string, content: string): Promise<void>;
   mkdir(path: string, options: { recursive: true }): Promise<unknown>;
   rename(from: string, to: string): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
+  unlink(path: string): Promise<void>;
 }
 
 export const nodeDisk: DiskFs = {
@@ -27,6 +29,7 @@ export const nodeDisk: DiskFs = {
   mkdir: (path, options) => fsp.mkdir(path, options),
   rename: (from, to) => fsp.rename(from, to),
   chmod: (path, mode) => fsp.chmod(path, mode),
+  unlink: (path) => fsp.unlink(path),
 };
 
 const OWNER_ONLY = 0o600;
@@ -77,11 +80,19 @@ export function createEnvFileFs(disk: DiskFs = nodeDisk): EnvFileFs {
   return {
     read: (path) => readOrNull(disk, path),
     async write(path, content) {
-      const temp = `${path}.tmp`;
+      // A unique name created exclusively: a leftover or concurrent temp file is never reused,
+      // so the content (it holds the API key) only ever lands in a fresh owner-only file.
+      const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
       await disk.mkdir(dirname(path), { recursive: true });
-      await disk.writeFile(temp, content, { mode: OWNER_ONLY });
-      await disk.rename(temp, path);
-      // The mode option only applies when the temp file is created; make sure the result is owner-only.
+      try {
+        await disk.writeFile(temp, content, { mode: OWNER_ONLY, flag: "wx" });
+        await disk.rename(temp, path);
+      } catch (err) {
+        // EEXIST means the file is not ours; anything else may have left our temp file behind.
+        if (!hasCode(err, "EEXIST")) await disk.unlink(temp).catch(() => {});
+        throw err;
+      }
+      // The target may have existed with looser permissions before the rename; keep the result owner-only.
       await disk.chmod(path, OWNER_ONLY);
     },
   };
@@ -97,9 +108,9 @@ export function createAppendFile(disk: DiskFs = nodeDisk): (path: string, line: 
 export type AppPaths = { dataDir: string; envFile: string; skillRoots: string[]; planCacheDir: string; runLogDir: string };
 
 export function resolveAppPaths(env: Record<string, string | undefined>, cwd: string): AppPaths {
-  const dataDir = env.RESUME_AGENT_DATA_DIR || cwd;
+  const dataDir = resolve(cwd, env.RESUME_AGENT_DATA_DIR?.trim() || ".");
   // bin/resume-agent.js pins cwd to the package root, so <cwd>/skills holds the built-in skills.
-  const builtInRoot = join(cwd, "skills");
+  const builtInRoot = resolve(cwd, "skills");
   const userRoot = join(dataDir, "skills");
   return {
     dataDir,
