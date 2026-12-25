@@ -7,8 +7,6 @@ export interface EnvFileFs {
   write(path: string, content: string): Promise<void>; // owner-only (0600), atomic
 }
 
-export const LLM_ENV_KEYS = ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL_FAST", "LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"] as const;
-
 export type LlmSettingsInput = { baseUrl: string; apiKey: string; modelFast: string; modelStandard: string; modelStrong: string };
 
 // A quote or a control character (including a newline) would corrupt or inject lines into the env file.

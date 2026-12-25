@@ -1260,6 +1260,7 @@ src/app/experience/page.tsx            经历页
 - 抽屉的对话只存在浏览器 `localStorage`(`resume-agent:assistant-drawer`,只存 `messages`,旧格式里的 `sessionId` 读入时丢弃),每次请求带最近 20 条;服务端接受最多 50 条,比经历接口的 200 条更紧,因为抽屉从不保存长对话。
 - 删除 `.claude/skills/` 和 `package.json` `files` 里的 `.claude/CLAUDE.md`、`.claude/skills`:没有代码再加载它们,其内容已提取到 `skills/`。`.claude/CLAUDE.md` 和 `.claude/settings*.json` 不动(controller 裁定:它们配置的是开发用的 Claude Code 会话,不是应用),但 `.claude/CLAUDE.md` 里关于"抽屉会话加载这个文件"的描述已经过时。
 - 经历接口不再接收和转写 `sessionId`(`experienceInputSchema` 和两个路由):那是 CLI 会话的残留。`Experience.sessionId`、`GeneratedResume.sessionId` 两列已没有代码读写,数据库结构不动(删列需要迁移 owner 的数据库,单独决定)。
+- 迁移后清理无用代码(owner:"扫描仓库,删除所有没用的代码"):删除没人用的导出 `LLM_ENV_KEYS`、`planner.ts` 对 `DEFAULT_MAX_ATTEMPTS` 的重复导出(框架内部从 `structuredCall.ts` 取),以及从未被 import 的依赖 `uuid`(Prisma 的 `@default(uuid())` 由 Prisma 自己生成,不用这个包)。用导入图和 `tsc --noUnusedLocals --noUnusedParameters` 核对过,其余文件、导出、路由、组件、样式都有使用者。
 
 ## Open questions
 
@@ -1271,7 +1272,7 @@ src/app/experience/page.tsx            经历页
 4. `review-resume` 的发现只作为一段文字附在说明后面("检查发现的问题:"),界面上没有单独展示,也不触发修改;是否足够。(实现前的审查记录说"不展示给用户",实际代码已附在说明里。)
 5. ~~关键词覆盖检查附在说明后面的那段是英文~~(检查已删除)。
 6. `get_highlights` 的工具说明仍列出"可选的列",而在固定了 `fields` 的 skill 里模型看不到这个参数。
-7. `src/lib/settings/llmSettings.ts` 的 `LLM_ENV_KEYS` 是没人用的导出。
+7. ~~`src/lib/settings/llmSettings.ts` 的 `LLM_ENV_KEYS` 是没人用的导出~~(已删除)。
 8. 生成接口拒绝超过 200 条的 `history`(400);对话非常长时页面会收到这个错误,而不是只发最近的若干条。
 9. 设置页、生成页、模板页的新界面除 owner 外还没有人在浏览器里核对过。
 10. ~~`.claude/skills/` 里的旧 skill 是现在删还是等阶段 6~~(阶段 6 已删除)。

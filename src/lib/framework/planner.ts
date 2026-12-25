@@ -5,7 +5,6 @@ import { callStructuredTool, DEFAULT_MAX_ATTEMPTS, type ParseResult } from "./st
 import type { Plan, Usage } from "./types";
 
 export const SUBMIT_PLAN = "submit_plan";
-export { DEFAULT_MAX_ATTEMPTS };
 
 export class PlanningError extends Error {
   constructor(public readonly problems: string[]) {

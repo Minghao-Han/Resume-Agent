@@ -27,7 +27,6 @@
 | | `@myriaddreamin/typst-ts-web-compiler` | ^0.7.0 | wasm 编译器二进制 |
 | | `@myriaddreamin/typst-ts-renderer` | ^0.7.0 | wasm 渲染器二进制 |
 | 样式 | `tailwindcss` / `@tailwindcss/postcss` | ^4 | v4 的 PostCSS 插件模式，无 `tailwind.config.js` |
-| 其它 | `uuid` | ^14.0.1 | |
 | | `dotenv` | ^17.4.2 | `prisma.config.ts` 显式引入（Prisma CLI 上下文不走 Next.js 自己的 env 加载）;`src/lib/settings/envFile.ts` 用它解析设置页写入的 `.env` |
 | 测试 | `vitest`(dev) | ^4.1.12 | 单元测试,`npm run check` = 类型检查 + lint + 测试 |
 
