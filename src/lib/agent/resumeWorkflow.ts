@@ -12,11 +12,10 @@ const READ_JD_SKILL = "read-jd";
 const REVIEW_SKILL = "review-resume";
 
 export const URL_UNREADABLE_ERROR = "无法读取该链接的内容,请改为直接粘贴 JD 文本。";
+export const NO_JD_TEXT_ERROR = "没有提供 JD 正文,请粘贴 JD 文本或链接。";
 const BAD_OUTPUT_ERROR = "生成结果的格式不正确,无法取出简历源码。";
 const REVIEW_SKIPPED_NOTE = "已跳过检查结果(流程里没有成功的 review-resume 任务)。";
 const KEYWORDS_SKIPPED_NOTE = "已跳过关键词覆盖检查(流程里没有成功的 read-jd 任务)。";
-/** Framework task errors that say nothing about the cause (step budget used up, timeout). */
-const GENERIC_TASK_ERRORS = [/^步数用尽/, /^任务超时/];
 
 export type GenerationInput = { jdText: string; jdIsUrl: boolean; templateId: string };
 export type RefineInput = GenerationInput & { currentTypstSource: string; message: string };
@@ -61,17 +60,13 @@ function taskOutput<T>(resultMap: ResultMap, skill: string, schema: z.ZodType<T>
 }
 
 /**
- * The error shown for a failed run. When reading a JD link failed with a generic framework error,
- * the clear "paste the text instead" message replaces it.
+ * The error shown for a failed run. Any read-jd failure means the JD could not be read, whatever the
+ * framework's wording: a link gets the "paste the text instead" message, pasted input the "no JD text" one.
  */
 export function failureMessage(runError: string | undefined, resultMap: ResultMap, jdIsUrl: boolean): string {
-  const fallback = runError ?? "运行失败。";
-  if (!jdIsUrl) return fallback;
-  const readJdFailed = sortedEntries(resultMap).some(
-    ([, r]) => r.skill === READ_JD_SKILL && r.status === "failed" && r.error !== undefined
-      && GENERIC_TASK_ERRORS.some((re) => re.test(r.error ?? "")),
-  );
-  return readJdFailed ? URL_UNREADABLE_ERROR : fallback;
+  const readJdFailed = sortedEntries(resultMap).some(([, r]) => r.skill === READ_JD_SKILL && r.status === "failed");
+  if (readJdFailed) return jdIsUrl ? URL_UNREADABLE_ERROR : NO_JD_TEXT_ERROR;
+  return runError ?? "运行失败。";
 }
 
 async function flowNotes(run: RunResult, typstSource: string, deps: WorkflowDeps): Promise<string[]> {

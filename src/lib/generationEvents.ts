@@ -38,3 +38,24 @@ export const generationResultSchema: z.ZodType<GenerationResult> = z.object({
   usage: z.object({ durationMs: z.number(), inputTokens: z.number(), outputTokens: z.number() }),
   tasks: z.array(taskSummarySchema),
 });
+
+/** Tool arguments, tool results and task outputs reach the browser as previews of at most this many characters. */
+export const UI_PREVIEW_CHARS = 500;
+
+export const WIRE_EVENT_TYPES = [
+  "RUN_STARTED", "PLAN_READY", "SKILLS_RESOLVED", "TASK_STARTED", "AGENT_THINKING",
+  "TOOL_INVOKED", "TOOL_OBSERVATION", "TASK_COMPLETED", "RUN_FINISHED",
+] as const;
+
+/** One server-sent event of a generation run. RUN_FINISHED is the last one; its `data` is a GenerationResult. */
+export type WireEvent = {
+  type: (typeof WIRE_EVENT_TYPES)[number]; seq: number; ts: string; taskIndex?: number; data: Record<string, unknown>;
+};
+
+export const wireEventSchema: z.ZodType<WireEvent> = z.object({
+  type: z.enum(WIRE_EVENT_TYPES),
+  seq: z.number().int(),
+  ts: z.string(),
+  taskIndex: z.number().int().optional(),
+  data: z.record(z.string(), z.unknown()),
+});

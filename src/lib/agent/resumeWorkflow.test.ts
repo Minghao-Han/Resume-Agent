@@ -4,7 +4,7 @@ import { generationResultSchema } from "@/lib/generationEvents";
 import type { TypstEngine } from "./typstCheck";
 import type { ExperienceBrief } from "./tools/resumeData";
 import {
-  failureMessage, runGeneration, runRefine, summarizeTasks, URL_UNREADABLE_ERROR, type WorkflowDeps,
+  failureMessage, NO_JD_TEXT_ERROR, runGeneration, runRefine, summarizeTasks, URL_UNREADABLE_ERROR, type WorkflowDeps,
 } from "./resumeWorkflow";
 
 function taskResult(skill: string, output?: unknown, status: TaskStatus = "succeeded", error?: string): TaskResult {
@@ -81,9 +81,9 @@ describe("runGeneration", () => {
   });
 
   it("returns a failed result with the task list when the run fails", async () => {
-    const failed = { ...runResult([[1, taskResult("read-jd", undefined, "failed")]]), status: "failed" as const, output: undefined, error: "任务 1 失败" };
+    const failed = { ...runResult([[5, taskResult("generate-resume", undefined, "failed")]]), status: "failed" as const, output: undefined, error: "任务 5 失败" };
     expect(await runGeneration(input, deps(failed))).toMatchObject({
-      status: "failed", error: "任务 1 失败", pageCount: null, tasks: [{ index: 1, status: "failed" }],
+      status: "failed", error: "任务 5 失败", pageCount: null, tasks: [{ index: 5, status: "failed" }],
     });
   });
 
@@ -138,16 +138,21 @@ describe("summarizeTasks", () => {
 describe("failureMessage", () => {
   const readJdFailed = (error?: string) => new Map([[1, taskResult("read-jd", undefined, "failed", error)]]);
 
-  it("replaces a generic read-jd failure on a link with the paste-the-text message", () => {
+  it("replaces a read-jd failure on a link with the paste-the-text message", () => {
     expect(failureMessage("任务失败", readJdFailed("任务超时。"), true)).toBe(URL_UNREADABLE_ERROR);
   });
 
-  it("keeps the run error when the JD was pasted text", () => {
-    expect(failureMessage("任务失败", readJdFailed("步数用尽且未提交合格的结果。"), false)).toBe("任务失败");
+  it("maps a read-jd failure on a link to the paste-the-text message whatever the framework said", () => {
+    expect(failureMessage("任务失败", readJdFailed("提交的结果不符合 schema:jdText 不能为空"), true)).toBe(URL_UNREADABLE_ERROR);
   });
 
-  it("keeps the run error when the read-jd failure is already specific", () => {
-    expect(failureMessage("任务失败", readJdFailed("模型调用失败:连接被拒绝"), true)).toBe("任务失败");
+  it("tells the user the JD text is missing when read-jd failed on pasted text", () => {
+    expect(failureMessage("任务失败", readJdFailed("提交的结果不符合 schema"), false)).toBe(NO_JD_TEXT_ERROR);
+  });
+
+  it("keeps the run error when read-jd did not fail", () => {
+    const map = new Map([[1, taskResult("read-jd", { jdText: "Go" })], [5, taskResult("generate-resume", undefined, "failed", "x")]]);
+    expect(failureMessage("任务失败", map, true)).toBe("任务失败");
   });
 });
 
