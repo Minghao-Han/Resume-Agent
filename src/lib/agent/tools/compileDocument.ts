@@ -1,0 +1,20 @@
+import { z } from "zod";
+import { defineTool, type Tool } from "@/lib/framework";
+import { checkDocument, type TypstEngine } from "../typstCheck";
+import { TAG_NETWORK } from "./policy";
+
+export function createCompileDocumentTool(engine: TypstEngine): Tool<{ format: "typst"; source: string }> {
+  return defineTool({
+    name: "compile_document",
+    description:
+      "Compile a Typst document and report facts about it. Returns ok, errors (compiler messages when it does not " +
+      "compile), pageCount, fillRatio (content height divided by page height; above 1 means the content overflows " +
+      "the page), charCount (body characters) and sanitizedSource (the source after automatic fixes). " +
+      "When submitting the document, use sanitizedSource.",
+    inputSchema: z.object({ format: z.literal("typst"), source: z.string().min(1) }),
+    access: "read",
+    // The Typst compiler downloads the @preview packages named in the source over the network.
+    tags: [TAG_NETWORK],
+    execute: async ({ source }) => checkDocument(source, engine),
+  });
+}
