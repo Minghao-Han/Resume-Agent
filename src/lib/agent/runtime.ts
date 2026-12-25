@@ -8,6 +8,7 @@ import {
   type SkillFs, type ToolRegistry,
 } from "@/lib/framework";
 import { LlmSettingsStore, type EnvFileFs } from "@/lib/settings/llmSettings";
+import { withLlmLog } from "./llmLog";
 
 /** The subset of node:fs/promises the app uses; tests pass a fake. */
 export interface DiskFs {
@@ -144,8 +145,11 @@ export function createRun(opts: {
   if (flags.logResultMap) bus.subscribe(jsonlSubscriber(paths.runLogDir, createAppendFile(disk)));
   for (const subscriber of subscribers) bus.subscribe(subscriber);
 
+  const baseLlm = opts.llm ?? new OpenAiLlmClient(config);
+  // One file per run, next to the event records; named by start time because the run id is not known yet.
+  const llmLogPath = join(paths.runLogDir, `llm-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.jsonl`);
   const runtime = new AgentRuntime({
-    llm: opts.llm ?? new OpenAiLlmClient(config),
+    llm: flags.logResultMap ? withLlmLog(baseLlm, llmLogPath, createAppendFile(disk)) : baseLlm,
     tools,
     skillStore: new SkillStore(paths.skillRoots, createSkillFs(disk)),
     planCache: new PlanCache(paths.planCacheDir, createCacheFs(disk)),
