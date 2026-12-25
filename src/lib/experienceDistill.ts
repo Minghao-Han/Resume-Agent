@@ -35,8 +35,13 @@ function experienceOf(draft: DistillDraft): DistillRequest["experience"] {
   return { type: draft.type, title: draft.title, org: draft.org, rawInput: draft.rawInput };
 }
 
+/** What the model sees in place of an extraction message: the raw text already travels in the run input every turn. */
+export const EXTRACT_STAND_IN = "Extract the highlights of this experience. Its raw text is in the run input.";
+
 function recentHistory(draft: DistillDraft): ChatMessage[] {
-  return draft.chatHistory.slice(-SENT_HISTORY);
+  return draft.chatHistory
+    .slice(-SENT_HISTORY)
+    .map((message) => (isExtractMessage(message) ? { ...message, content: EXTRACT_STAND_IN } : message));
 }
 
 /** The user message the conversation shows for "提取 Highlights". */

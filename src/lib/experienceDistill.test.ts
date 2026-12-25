@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { DistillResult } from "./distillResult";
 import {
   applyDistillOutcome, chatRequest, distillOutcome, extractMessage, extractRequest, mentionedIndexes,
-  isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillDraft, EXTRACT_ACTIVITY,
+  isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillDraft, EXTRACT_ACTIVITY, EXTRACT_STAND_IN,
 } from "./experienceDistill";
 import { liveStatusLine } from "./inlineActivity";
 import { initialRunView } from "./runView";
@@ -48,6 +48,15 @@ describe("chatRequest", () => {
 });
 
 describe("history", () => {
+  it("sends a short stand-in for an extraction message, without the raw text", () => {
+    const chatHistory = [
+      { role: "user" as const, content: extractMessage(draft) },
+      { role: "assistant" as const, content: "拆成 2 条" },
+    ];
+    const history = chatRequest({ ...draft, chatHistory }, "改短", []).history;
+    expect(history).toEqual([{ role: "user", content: EXTRACT_STAND_IN }, chatHistory[1]]);
+  });
+
   it("sends only the last 20 messages of a long conversation", () => {
     const chatHistory = Array.from({ length: 25 }, (_, i) => ({ role: "user" as const, content: String(i) }));
     const history = chatRequest({ ...draft, chatHistory }, "改短", []).history;
