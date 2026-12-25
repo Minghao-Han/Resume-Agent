@@ -16,7 +16,7 @@
 | 3 | 简历生成迁移 | `/api/resume/generate` 走新框架,生成页用 SSE 实时显示进度并支持对话修改;设置页面;内置 skill 放在 `skills/`;删除模板分析功能及其数据;删除旧的生成实现(已完成) | 同上(第 5.5、9、10 节);`docs/design/frontend.md` |
 | 4 | 经历提炼迁移 | `/api/experience/distill` 走新框架:每轮对话是 step skill `extract-highlights` 的一次单任务运行(HTTP 调用设置页配置的模型),经历页用 SSE 实时显示进度;提取类 knowledge 放进 `skills/`;删除 `starq.ts` 和清空会话接口(已完成) | `docs/design/backend/agent-framework.md`(第 7.8、7.9、10 节);`docs/design/frontend.md` 第 8 节 |
 | 5 | 工具暴露为 MCP server | 同一批工具可被外部 MCP 客户端调用 | 待写 |
-| 6 | 助手抽屉迁移并移除 Agent SDK | 抽屉用新框架和文件工具;删除 `@anthropic-ai/claude-agent-sdk` | 待写 |
+| 6 | 助手抽屉迁移并移除 Agent SDK | `/api/assistant` 走新框架:每轮是 step skill `assistant` 的一次单任务运行,用只给它的四个 skill 工具(另一个注册表)查看、修改、删除 `skills/` 下的 skill,抽屉用 SSE 显示进度;删除 `core.ts`、`assistant.ts`、新会话接口、`.claude/skills/` 和 `@anthropic-ai/claude-agent-sdk`(已完成) | `docs/design/backend/agent-framework.md`(第 7.10、10 节);`docs/design/frontend.md` 第 9 节 |
 | 7 | 端到端测试 | 用真实模型跑核心路径(生成一份简历、继续修改一次),核对能编译、无编造 | 待写 |
 
 ## 跨模块约定
@@ -30,7 +30,7 @@
 - 新增依赖只有 `openai`,开发依赖只有 `vitest`(均已获同意)。其他依赖需先询问。
 - 所有 skill 放在独立的 `skills/` 目录,不放 `.claude/`。
 - 篇幅要求(如压到一页)是 skill 里的配置,代码不写死。
-- bullet 怎么产生等做法由 skill 文件固定,不由模型在运行时选择;模型可用的工具不能修改 skill。
+- bullet 怎么产生等做法由 skill 文件固定,不由模型在运行时选择;模型可用的工具不能修改 skill。唯一例外是助手抽屉(owner 裁定 D6):它的 skill 工具只在助手自己的运行里有。
 - 设计文档先只写中文,开发结束后补英文版。
 - 模型配置由设置页面写入数据目录的 `.env` 文件。
 - 模板分析功能已整体删除(owner 决定)。

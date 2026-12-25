@@ -1,6 +1,6 @@
 # Agent 框架与简历生成工作流
 
-状态:阶段 2(框架核心)、阶段 3(简历生成迁移)和阶段 4(经历提炼迁移,见 7.8、7.9 和第 10 节)已实现。覆盖 `PLAN.md` 的这三个阶段;实现中与原设计不一致之处已改进正文,并在 Decisions 里逐条记下。阶段 3 的实现计划是 `docs/superpowers/plans/2026-12-24-resume-generation-migration.md`,页面细节见 `docs/design/frontend.md`。
+状态:阶段 2(框架核心)、阶段 3(简历生成迁移)、阶段 4(经历提炼迁移,见 7.8、7.9 和第 10 节)和阶段 6(助手抽屉迁移并移除 Agent SDK,见 7.10)已实现。覆盖 `PLAN.md` 的这四个阶段;实现中与原设计不一致之处已改进正文,并在 Decisions 里逐条记下。阶段 3 的实现计划是 `docs/superpowers/plans/2026-12-24-resume-generation-migration.md`,页面细节见 `docs/design/frontend.md`。
 
 标注为 **[我的判断]** 的条目是 Claude 补充的,不是用户明确说过的,审阅时请重点看。
 
@@ -28,7 +28,7 @@
 
 - 跨简历的记忆;对话存库;历史压缩。
 - 网络搜索;Word 等其他输出格式。
-- 把工具暴露为 MCP server(阶段 5);助手抽屉的迁移(阶段 6)。经历提炼已在阶段 4 迁移(7.9)。
+- 把工具暴露为 MCP server(阶段 5)。经历提炼已在阶段 4 迁移(7.9),助手抽屉已在阶段 6 迁移(7.10)。
 - 模板分析:功能删除,不迁移(见 9.1)。
 - 多 agent 协作;执行中向用户提问。
 
@@ -47,7 +47,7 @@
 - 新增依赖只有 `openai`,开发依赖只有 `vitest`(均已获同意)。YAML 解析、JSON Schema 校验等都不得引入新依赖。
 - 新增 `npm run check` 脚本:类型检查 + lint + 测试。
 - 应用是本地单用户、通过 npm 分发。不引入需要常驻的外部服务。
-- 不保留新旧两套并存(用户指定):某条流程迁到新框架时,它的旧实现和与新版冲突的界面在同一步删除,不设切换开关。尚未迁移的流程(助手抽屉)在它的阶段之前继续用 Agent SDK;经历提取已在阶段 4 迁移,旧实现同一步删除。
+- 不保留新旧两套并存(用户指定):某条流程迁到新框架时,它的旧实现和与新版冲突的界面在同一步删除,不设切换开关。经历提取在阶段 4、助手抽屉在阶段 6 迁移,旧实现都在同一步删除;阶段 6 之后应用里没有任何东西再用 Agent SDK 或 Claude Code。
 - 质量把关的方式(用户指定):开发全程用单元测试,外部依赖全部 mock;全部做完后再跑消耗真实 token 的端到端测试,只跑核心路径(生成一份简历、继续修改一次)。不做新旧对比的评测集。"不编造"这条反目标由端到端测试里的事实核对把守,运行时由生成步骤的数据隔离规则和固定的 bullet 句子把守;`review-resume` 只检查是否符合模板,不核对事实,也不拦截。
 
 ## 4. 考虑过的做法
@@ -123,7 +123,8 @@ HTTP 层的重试用 `openai` 包自带的(最多 2 次)。框架不做任务级
 - 已知限制:域名检查与实际连接之间有 DNS 重绑定窗口(fetch 连接时会再解析一次);不引入新依赖无法固定 IP。
 - `compile_document` 标 `network`:Typst 编译器会按源码里的 `@preview` 包名联网下载。它先用 `sanitizeGeneratedTypst` 做现有的自动修正,再编译;编译报错原样返回给模型。编译函数由调用方注入(`src/lib/agent/typstCheck.ts` 的 `TypstEngine`),真实实现来自 `typstServerCompile.ts`。它不生成 PDF 文件,PDF 导出仍走现有的保存流程。
 - `get_template` 复用现有的 `sanitizeTemplateSource`。
-- 写数据库的工具本阶段不实现,但权限标记现在就有。模型可用的工具都不能写、改、删 skill 文件;经历提取(阶段 4)按现状也不需要写工具,见 7.8。
+- 写数据库的工具本阶段不实现,但权限标记现在就有。上表的工具都不能写、改、删 skill 文件;经历提取(阶段 4)按现状也不需要写工具,见 7.8。
+- 唯一的例外是助手抽屉(阶段 6,owner 裁定 D6):它的四个 skill 工具(`list_skills`、`read_skill`、`write_skill`、`delete_skill`,两个是 `write`)放在**另一个**注册表里(`src/lib/agent/tools/skillAdminTools.ts` 的 `buildAssistantTools`),只有助手的运行用它;`buildResumeTools` 不变,全部是 `read`。生成、修改、提取的运行拿不到这些工具,生成的 skill 也引用不了它们。详见 7.10。
 
 工具结果放回模型上下文时,超过 20000 字符的截断并注明已截断。
 
@@ -193,7 +194,7 @@ MVP 只有"当前窗口":
 - 从历史记录打开一份已保存的简历继续修改:**本阶段未实现**(owner 确认)。设想是页面读出保存的对话和源码,随 `refine` 请求带上,和"生成后继续修改"是同一条路;历史页目前没有这个入口。
 - 发给模型的"之前的对话"最多取最近 20 条(框架的 `HISTORY_LIMIT`)**[我的判断]**:MVP 不做历史压缩,用条数上限防止上下文过长。生成接口另外拒绝超过 200 条的 `history`(400)。
 - 读取时用 zod 校验 JSON 的形状;格式不对就当作空对话,不报错。
-- 两张表里的 `sessionId` 字段新路径不读不写,保留到阶段 6 清理。
+- 两张表里的 `sessionId` 字段没有代码读写(阶段 6 删掉了经历接口里最后一处转写);列本身保留,数据库结构不动(见 Decisions)。
 
 ## 6. Skill
 
@@ -208,21 +209,15 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 
 数据目录:安装版是 `~/.resume-agent`(`bin/resume-agent.js` 已在用,由它通过新环境变量 `RESUME_AGENT_DATA_DIR` 传入);开发时缺省为仓库根目录。这样做是因为安装包目录在升级时会被整个替换,也可能只读,用户的修改和生成的 skill 不能放在那里。
 
-所有 skill 都不再放在 `.claude/` 下(用户指定)。knowledge 也在 `skills/` 里:把现有 `.claude/skills/` 下的写作指导复制过来作为内置 knowledge。
+所有 skill 都不再放在 `.claude/` 下(用户指定)。knowledge 也在 `skills/` 里:当初把 `.claude/skills/` 下的写作指导提取过来作为内置 knowledge;阶段 6 删除了 `.claude/skills/` 整个目录(没有代码再加载它),npm 包的 `files` 也不再包含 `.claude/`。
 
-过渡期的后果 **[我的判断]**:阶段 6 之前,助手抽屉仍读写 `.claude/skills/` 里的旧副本(经历提取在阶段 4 之前也读它,阶段 4 起改用 `skills/` 下的副本)。也就是说,这期间通过抽屉做的修改不影响新框架;要改新框架的行为,直接编辑 `skills/` 下的文件。复制时不是照搬:提取其中仍然有用的内容,与新流程冲突的部分(如把"必须一页"当硬性规则的表述)改写或去掉。只被已删除流程使用的旧 skill 随该流程一起删除。
+复制时不是照搬:提取其中仍然有用的内容,与新流程冲突的部分(如把"必须一页"当硬性规则的表述)改写或去掉。
 
 阶段 3 实际的内置 knowledge:`resume-jd-reading`(读 JD、内容取舍、按标签选亮点、工作经历优先于项目)、`resume-bullet-writing`(bullet 写法)、`resume-typst-writing`(数据隔离、尊重模板、时间倒序、技能区、加粗、Typst 转义;原 `resumeGen.ts`(已删除)system prompt 的规则在这里)、`resume-one-page-fitting`(一页且填充率不低于 0.9 的压缩与填充做法)。
 
 阶段 4 新增的内置 knowledge:`star-q-extraction`(把原文拆成 STAR-Q 亮点、标签、按行业标准名称记录技能)和 `resume-highlight-extraction`(五个视角、绝不编造数字、核实纪律、待确认清单与优先顺序),分别取自 `.claude/skills/` 的同名旧 skill。规则照搬,只改了交叉引用和与新流程不符的工具与输出格式说明:提交方式从 `submit_highlights` 工具改为任务的结果;待确认的事项写进回复,不在亮点内容里加 `[TO CONFIRM]` 标记(亮点内容会原样保存);"逐条起草、确认后再下一条"改为每轮提交完整列表、在回复里追问、下一轮再改。
 
-`.claude/skills/` 本阶段一个也没删,因为这个目录还有人用:
-
-| 旧 skill | 仍在用它的 |
-|---|---|
-| `resume-highlight-extraction`、`star-q-extraction`、`resume-bullet-writing` | 已没有代码加载它们(经历提取在阶段 4 改用 `skills/` 下的副本,`starq.ts` 已删除);留在助手抽屉读写的目录里 |
-| `resume-content-and-jd-reading`、`resume-generation`、`resume-one-page-fitting` | 已没有代码加载它们(旧的生成代码已删除);它们留在助手抽屉读写的目录里,随阶段 6 一起清理 |
-| 全部 | 助手抽屉读写这个目录(阶段 6 迁移);npm 包的 `files` 仍包含它 |
+阶段 6 起,助手抽屉直接查看和修改 `skills/`(或安装版的用户 skill 目录)里的这些 skill,见 7.10。
 
 每个 skill 是一个目录:`SKILL.md`(给模型看的正文)加 `skill.json`(配置,用 zod 校验)。用 JSON 而不是 YAML 头部,是为了不引入 YAML 解析依赖 **[我的判断]**。
 
@@ -572,7 +567,7 @@ sequenceDiagram
 | 入口 | 过程 | 用在哪 |
 |---|---|---|
 | 按 plan 运行 | 规划(或读缓存)→ 任务 0 → 调度执行 | 简历生成 |
-| 单任务运行 | 直接用指定的 step skill 跑一次 ReAct,不经过规划、任务 0 和调度 | 生成后的修改(`refine-resume`);经历提取(`extract-highlights`,阶段 4) |
+| 单任务运行 | 直接用指定的 step skill 跑一次 ReAct,不经过规划、任务 0 和调度 | 生成后的修改(`refine-resume`);经历提取(`extract-highlights`,阶段 4);助手抽屉(`assistant`,阶段 6) |
 
 单任务运行除了运行输入,还接受一段"之前的对话"(由前端带上),放在本次用户消息之前。结果同样写入只有一项的结果表,事件流和日志与按 plan 运行相同。
 
@@ -623,6 +618,86 @@ sequenceDiagram
     P->>P: 亮点填进左侧列表,回复追加到对话
     U->>P: 点"保存"(原有接口,不变)
 ```
+
+### 7.10 助手抽屉(阶段 6)
+
+右下角的助手抽屉用来**通过对话查看和修改应用自己的 skill**。阶段 6 之前它调用本机的 Claude Code CLI(Agent SDK),读写 `.claude/` 下的文件;现在每一轮是一次单任务运行:`POST /api/assistant` 用固定的内置 step skill `assistant` 调用 `runtime.runSingleTask`,模型是 `/settings` 里配置的强档模型,过程通过 SSE 显示在与生成页相同的进度面板里(工具调用可见)。
+
+owner 裁定 D6(原话):"skill 只能由你自己在背后修改,不能让模型改指令,也不能有任何工具去写 skill 文件.这个只适用于除了抽屉助手之外的其他路径。抽屉助手随便改。"所以抽屉是**唯一**可以写、删 skill 文件的路径;生成、修改、经历提取和生成的 skill 仍然没有任何写 skill 的工具。
+
+| skill | 档次 | 步数上限 | 工具 | 结果 | 引用的 knowledge |
+|---|---|---|---|---|---|
+| `assistant` | strong | 10 | `list_skills`、`read_skill`、`write_skill`、`delete_skill` | `reply`(非空字符串,按用户消息的语言写,默认中文) | 无 |
+
+运行输入是 `{ message, mentionedSkills }`:`mentionedSkills` 是用户在消息里 @ 的 skill 名;不为空时,skill 只读写和删除这几个(消息里另外点名的除外)。之前的对话由抽屉随请求带上(最近 20 条),服务端不保存任何会话。
+
+**skill 工具**(`src/lib/agent/tools/skillAdminTools.ts`,结果和错误都是给模型看的英文;出错一律返回 `{ error }`,不抛异常):
+
+| 工具 | 权限 | 参数 | 返回 |
+|---|---|---|---|
+| `list_skills` | read | 无 | `{ builtInFolder, userFolder, userFolderIsBuiltIn, skills }`;每个 skill `name`、`kind`、`description`、`origin`(`built-in` / `user` / `generated`)、`status`(`active`;`replaced`:被另一个同名副本取代;`broken`:加载不了)、`problems`(会让运行拒绝启动的问题) |
+| `read_skill` | read | `name` | 运行实际使用的那份:`name`、`origin`、`status`、`folder`、`skillJson`(解析后的对象;不是合法 JSON 时改为 `skillJsonText` 原文)、`skillMd`、`loadError?` |
+| `write_skill` | write | `name`、`skillMd?`(最多 14000 字符)、`skillJson?`(序列化后最多 4000 字符),至少给一个 | 先按加载规则检查,通过后写入用户 skill 目录:`{ ok, skill, written: [文件路径], replacesBuiltIn, note }`;不通过时 `{ error, problems }`,什么都不写 |
+| `delete_skill` | write | `name` | 删除用户 skill 目录里该 skill 的整个目录:`{ ok, deleted, note? }`;仍被别的 skill 需要时 `{ error, dependents, problems }` |
+
+`write_skill` 的检查(与运行启动时框架的检查一致,用英文报告):
+
+- 名字符合框架的 skill 名规则(`/^[a-z0-9][a-z0-9_-]{0,63}$/`,与生成 skill 的规则相同),不能是 `generated`;`skill.json` 里的 `name` 必须等于这个名字(即目录名)。
+- 只给了一个文件时,另一个取用户目录里的现有文件;用户目录里没有、但有同名内置 skill 时,取内置的那份(复制到用户目录);两处都没有就是新 skill,必须两个文件都给。
+- 用框架自己的 `SkillStore` 加载拼好的文件(种类的 schema、JSON 格式);再查 step skill 的 `output` 必须是 `type: "object"` 的合法 JSON Schema、`tools` 必须在简历注册表里(`assistant` 自己对照 skill 工具)、`toolArgs` 要对得上真实工具的参数 schema、`references` 必须是存在的 knowledge、plan 的 `outputSkill` 必须是 step skill、有 plan 就要有 planning skill。
+- 只拒绝**这次写入新引入**的问题:别的 skill 原本就有的问题不挡写入(抽屉正是用来修它们的),但写入弄坏别的 skill(例如把被引用的 knowledge 改成 step)会被拒绝并点名。
+- 用户目录与内置目录不同时,写入的 skill 的种类必须与同名内置 skill 相同:框架按种类分别合并,种类不同就不会取代内置的那份。
+- 文件只会是 `SKILL.md` 和 `skill.json`,先写 `SKILL.md` 再写 `skill.json`(与框架保存生成 skill 的顺序相同:没有 `skill.json` 的目录不算 skill);写入走现有的磁盘适配器(`createSkillFs`)。
+
+`delete_skill` 拒绝的情况:名字不合法;用户目录里没有这个 skill(只有内置的那份时说明内置 skill 不能删);删掉后会让别的 skill 出问题(被 `references` 引用的 knowledge、plan 的 `outputSkill`、plan 依赖的 planning skill),此时列出依赖它的 skill,要先删它们;应用按固定名字直接运行的 skill(`resume-generation`、`refine-resume`、`extract-highlights`、`assistant`)没有别的副本可用时。
+
+**路径安全在代码里把守**,不靠提示词:名字规则排除了 `..`、`/`、`.` 和绝对路径;拼出的目录必须正好是用户目录下的一层;写入和删除前用 `realpath` 确认目录和两个文件都不是符号链接、没有指向用户目录之外(创建目录后再查一次);`generated/` 和根目录的 `README.md` 写不了(前者是保留名,后者不符合名字规则);两个文件都有长度上限,保证 `read_skill` 的结果不超过框架 20000 字符的工具结果截断。
+
+**用户目录与内置目录**:框架按根目录顺序加载(内置在前、用户在后),同种类同名时后加载的覆盖先加载的,所以**用户目录里的同名 skill 会取代内置的那份**;生成的 skill 永远不会取代人写的 skill。
+
+| 情况 | 写入 | 删除 |
+|---|---|---|
+| 开发时(数据目录就是仓库根目录,用户目录 = 内置目录 = `skills/`) | 直接改 `skills/<名字>/` | 直接删 `skills/<名字>/` |
+| 安装版(用户目录是 `<数据目录>/skills/`) | 写到用户目录;改内置 skill 时在用户目录生成一份取代它的副本,内置文件不动 | 只能删用户目录里的;删掉内置 skill 的副本后内置的那份重新生效 |
+
+**两个注册表、两种视图**:框架每次加载都检查**所有** step skill 引用的工具。`assistant` 引用 skill 工具,而简历注册表里没有它们;反过来,其他 step skill 引用的简历工具也不在助手的注册表里。框架没有"把某个 skill 排除在外"的机制(`resolver.ts` 会把所有 step skill 都列为候选),所以在应用层用 skill 视图(`src/lib/agent/runtime.ts` 的 `withoutSkill` / `onlySkill`,包在 `SkillFs` 外面,只过滤根目录和 `generated/` 的目录列表)解决,框架不改:
+
+- 生成、修改、提取的运行用 `withoutSkill("assistant")`:看不到 `assistant`,任务 0 的候选里也就没有它。
+- 助手的运行用 `onlySkill("assistant")`:只加载 `assistant` 一个 skill,注册表里只有四个 skill 工具。这样即使别的 skill 坏了(运行会拒绝启动),抽屉仍然能用来修它;`list_skills` 等工具自己逐个目录加载,坏的那个只标为 `broken`。
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant D as 助手抽屉
+    participant A as POST /api/assistant
+    participant R as AgentRuntime(只有 assistant skill)
+    participant T as skill 工具
+    participant F as skill 目录
+    participant M as 强档模型
+    U->>D: 发消息(可 @ skill)
+    D->>A: message、mentionedSkills、最近 20 条对话
+    A->>A: 本机检查、JSON、zod 校验、模型配置
+    A-->>D: SSE 开始
+    A->>R: runSingleTask("assistant", 输入, 对话)
+    R->>M: skill 正文 + 对话 + 运行输入
+    M-->>R: list_skills / read_skill
+    R->>T: 执行
+    T->>F: 逐个目录用 SkillStore 加载
+    R-->>D: TOOL_INVOKED、TOOL_OBSERVATION
+    M-->>R: write_skill { name, skillMd?, skillJson? }
+    T->>T: 名字、路径、链接、加载规则检查
+    alt 通过
+        T->>F: 先写 SKILL.md,再写 skill.json
+        T-->>R: { ok, written, note }
+    else 不通过
+        T-->>R: { error, problems }(什么都不写)
+    end
+    M-->>R: submit_result { reply }
+    A-->>D: RUN_FINISHED { status, reply, usage, tasks }
+    D->>D: 回复追加到对话
+```
+
+`assistant` 的正文同样只写固定的祈使句。它先读后写;说明要改什么后在同一轮里直接改,不再多问一轮确认;只有用户消息明确要求删除时才删;写入或删除后在回复里列出改动的每个文件。正文还写明了 owner 对**其他** skill 的长期规则,让它写出的 skill 继续满足内容测试的意图:skill 文件用英文;step skill 的正文是固定的祈使句;step skill 看到亮点的哪些列由 `toolArgs` 固定;页数要求只写在 `resume-one-page-fitting` 里。
 
 ## 8. 事件系统与钩子
 
@@ -860,6 +935,28 @@ flowchart TD
 | `reply`、`highlights` | 仅成功时;亮点字段名与保存的 `Highlight` 相同 |
 | `usage`、`tasks` | 同生成接口 |
 
+`POST /api/assistant`(阶段 6)
+
+处理函数在 `src/lib/agent/assistantHandler.ts`,工作流在 `assistantWorkflow.ts`,真实依赖的接线在 `generateDeps.ts`(`defaultAssistantDeps`),路由文件只做转发。请求检查和 SSE 流与另两个接口共用 `streamedRun.ts`。
+
+请求体(zod,`assistantBodySchema`):
+
+| 字段 | 说明 |
+|---|---|
+| `message` | 去掉首尾空白后非空,最多 20000 字符 |
+| `mentionedSkills` | @ 的 skill 名,缺省为空,最多 20 个;每个都必须符合 skill 名规则(去重后交给模型) |
+| `history` | `{ role, content }` 的数组,缺省为空,最多 50 条,每条最多 20000 字符;抽屉只发最近 20 条 |
+
+检查顺序与错误同生成接口的前四步:403、415、400(`{ error: "请求内容不合法。", issues }`,`issues` 只列字段名,不回显提交的内容)、400 `{ error, missing }`(模型配置不完整);读配置出错时 500。API key 不出现在任何事件、响应、日志或错误里(SSE 帧逐帧脱敏)。
+
+响应:与生成接口相同的 SSE 帧和事件类型。最后一个事件 `RUN_FINISHED` 的 `data` 是 `AssistantResult`(`src/lib/assistantResult.ts`,前后端共用):`status`、`error?`、`reply?`(仅成功时)、`usage`、`tasks`。模型的结果先用 zod 校验成 `{ reply }`,不合格时为失败"助手的回复格式不正确。"。
+
+`GET /api/assistant/mentionables`
+
+返回抽屉 @ 自动补全的候选:`[{ id, label }]`,两者都是 skill 名,来自 skill 目录(与运行加载的同一组根目录,按名字去重、排序,加载不了的也列出,方便让助手修它)。不再有 `memory` 一项。只接受本机请求(403);读目录出错时 500。
+
+`POST /api/assistant/new-session` 已删除:没有 CLI 会话要删,"清空对话"只清浏览器里的对话。
+
 ## 11. 类型
 
 ```mermaid
@@ -960,7 +1057,7 @@ skills/                   内置 skill(随 npm 包发布,generated/ 除外)
   resume-generation/      plan skill(outputSkill: generate-resume)
   analyze-jd/ select-highlights/
   generate-resume/ review-resume/ refine-resume/
-  extract-highlights/                                     step skill
+  extract-highlights/ assistant/                          step skill
   resume-jd-reading/ resume-bullet-writing/
   resume-typst-writing/ resume-one-page-fitting/
   star-q-extraction/ resume-highlight-extraction/         knowledge skill
@@ -978,14 +1075,18 @@ src/lib/agent/            框架之外的简历业务
   generateHandler.ts      POST /api/resume/generate 的处理函数
   distillWorkflow.ts      经历提取的一轮:单任务运行 extract-highlights 并校验结果
   distillHandler.ts       POST /api/experience/distill 的处理函数
-  generateDeps.ts         两个处理函数的真实依赖接线(不含逻辑)
+  skillCatalog.ts         逐个目录用框架的加载器读 skill,标出来源和状态,用英文列出会让运行拒绝启动的问题
+  assistantWorkflow.ts    助手抽屉的一轮:单任务运行 assistant 并校验结果
+  assistantHandler.ts     POST /api/assistant 和 GET /api/assistant/mentionables 的处理函数
+  generateDeps.ts         各处理函数的真实依赖接线(不含逻辑)
   tools/policy.ts         标记常量与隔离策略 RESUME_SKILL_POLICY
   tools/resumeData.ts     数据读取接口与 Prisma 实现
   tools/dataTools.ts      list_experiences、list_supplementary_highlights、get_highlights、get_profile、get_template
   tools/fetchUrl.ts       fetch_url
   tools/compileDocument.ts  compile_document
-  tools/index.ts          buildResumeTools:把全部工具注册进一个 ToolRegistry
-  (assistant.ts、core.ts 仍是 Agent SDK 实现;旧的生成和模板分析代码已删除,见 9.1;starq.ts 已在阶段 4 删除)
+  tools/index.ts          buildResumeTools:把全部简历工具注册进一个 ToolRegistry(全部 read)
+  tools/skillAdminTools.ts  助手的四个 skill 工具和 buildAssistantTools(只给助手运行用的另一个注册表)
+  (Agent SDK 的 assistant.ts、core.ts 已在阶段 6 删除;旧的生成和模板分析代码已删除,见 9.1;starq.ts 已在阶段 4 删除)
 src/lib/
   localOnly.ts            只接受本机请求的检查(设置接口和生成接口共用)
   generationEvents.ts     前后端共用:最终结果与 SSE 事件的类型和 zod schema
@@ -995,12 +1096,17 @@ src/lib/
   generatePageView.ts     生成页和进度面板用的纯显示函数
   distillResult.ts        前后端共用:经历提取的最终结果类型和 zod schema
   experienceDistill.ts    经历页发请求、拼请求体、处理结果的纯函数
+  assistantResult.ts      前后端共用:助手一轮的最终结果类型和 zod schema
+  assistantChat.ts        助手抽屉发请求、拼请求体、读写本地对话、处理结果的纯函数
 src/components/RunProgress.tsx         进度面板(纯展示)
 src/app/settings/page.tsx              设置页面
 src/app/api/settings/llm/route.ts      GET、PUT
 src/app/api/settings/llm/test/route.ts POST
 src/app/api/resume/generate/route.ts   只调用 generateHandler
 src/app/api/experience/distill/route.ts  只调用 distillHandler
+src/app/api/assistant/route.ts           只调用 handleAssistant
+src/app/api/assistant/mentionables/route.ts  只调用 handleMentionables
+src/components/AssistantDrawer.tsx       助手抽屉(全局挂载)
 src/app/generate/page.tsx              生成页
 src/app/experience/page.tsx            经历页
 <数据目录>/.env                         模型配置(权限 0600)
@@ -1011,7 +1117,8 @@ src/app/experience/page.tsx            经历页
 ## 13. 依赖
 
 - 依赖:`openai`(新增)、`zod`、Prisma、现有的 `typstServerCompile.ts`、`typstOutput.ts`、`templateSanitize.ts`、`dotenv`(已有依赖,用于读写配置文件)。
-- 被依赖:`/api/resume/generate`、`/api/experience/distill`;之后的阶段 5、6。
+- 被依赖:`/api/resume/generate`、`/api/experience/distill`、`/api/assistant`;之后的阶段 5。
+- 阶段 6 移除了 `@anthropic-ai/claude-agent-sdk`(owner 同意):应用里已没有任何东西用 Agent SDK 或 Claude Code。
 - 数据库结构只有一处变化:删除 `ResumeTemplate.calibration` 列(9.1);其余不变。
 
 ## 14. 留给实现者
@@ -1126,9 +1233,9 @@ src/app/experience/page.tsx            经历页
 - `fetch_url`:按名字拒绝 `localhost`/`*.localhost`,IP 字面量去掉方括号后检查,域名解析出的每个地址都必须是公网地址,每一跳重新检查,最多 5 次重定向,整次调用 15 秒、正文 2000000 字节、只收网页和纯文本,去 HTML 的正则限定为线性时间:JD 链接可能重定向到内网或本机;恶意页面不能拖垮或卡住服务端。
 - 接受 `fetch_url` 的 DNS 重绑定窗口(检查与连接之间域名会再解析一次),只在代码和文档里注明:平台的 fetch 不能固定 IP,解决需要新依赖。
 - 已知限制:模型不能用已存在的生成 skill 的名字重新生成一个 skill,保持现状:"生成的 skill 只能用新名字写入 `generated/`"是保护人写 skill 不被遮蔽或覆盖的规则,本阶段不削弱。
-- 每次运行新建一个 `ToolRegistry` 和一个 `EventBus`,全部工具注册在同一个注册表里:运行之间不共享状态;skill 校验每次都检查所有 step skill 引用的工具。
+- 每次运行新建一个 `ToolRegistry` 和一个 `EventBus`,全部工具注册在同一个注册表里:运行之间不共享状态;skill 校验每次都检查所有 step skill 引用的工具。阶段 6 起,简历的全部工具仍在同一个注册表里;助手运行另用只有四个 skill 工具的注册表,并且只加载 `assistant` 一个 skill(见下)。
 - 模板分析功能及 `calibration` 列整体删除(owner 决定):删除的是 `/api/templates/[id]/analyze` 路由、`templateCalibration.ts`、`autoConverge.ts`、`charRange.ts`、`resumeGen.ts`,`core.ts` 里只给旧生成代码用的 `extractFencedBlock`、`AgentTurnUsage`、`ZERO_USAGE` 和 `AgentTurnResult.usage`/`structuredOutput`,`typstServerCompile.ts` 的 `measureRealPageHeight`,模板接口对 `calibration` 的置空写入,以及数据库的 `ResumeTemplate.calibration` 列(迁移 `20261224120000_drop_template_calibration`);此前阶段 3 还删除了旧的生成路由实现、生成页的多轮结果与两个篇幅按钮、模板页的分析 UI、`TypstCompileInfo.fillRatio` 及其测量、`core.ts` 里没人用的 `extractAllFencedBlocks`(见 9.1)。原计划是保留模板分析代码并标 deprecated;owner 改为删除,因为一页不再是系统要求,这套代码和数据不会再用上。
-- 助手抽屉仍用 Agent SDK,`.claude/skills/` 一个也没删:抽屉在阶段 6 迁移,它读写整个目录(见 6.1)。阶段 3 时经历提取也还用 Agent SDK,阶段 4 已迁移(见下)。
+- ~~助手抽屉仍用 Agent SDK,`.claude/skills/` 一个也没删~~(阶段 6 已迁移并删除,见下)。阶段 3 时经历提取也还用 Agent SDK,阶段 4 已迁移(见下)。
 - 经历提取改走框架,HTTP 调用设置页配置的模型(阶段 4,owner 要求"我要 http call",并抱怨原来"用的什么模型,过程中没有一点提示"):每轮是 `extract-highlights` 的单任务运行,进度通过与生成页相同的 SSE 事件和进度面板显示,任务行标出所用的模型档次。同一步删除了 `starq.ts`(及其测试)和 `POST /api/experience/distill/new-session`:没有 CLI 会话要删了,"清空对话"只清页面上的对话。
 - 经历提取不再写 `Experience.sessionId`(列保留,数据库结构不动):页面不再发送它,已保存的旧值留在库里,没有代码读它。
 - 经历提取每轮都把原文 `rawInput` 放进运行输入,而不只在第一轮:旧流程靠 CLI 会话记住原文,现在服务端不存对话,清空过对话或只发最近 20 条时模型仍要能核对原文,"不编造"才有依据。
@@ -1138,9 +1245,21 @@ src/app/experience/page.tsx            经历页
 - 生成和提取两个接口的请求检查和 SSE 流抽成 `streamedRun.ts`,进度面板的 reducer 改为按结果格式生成(`createRunViewReducer`),浏览器端的流读取抽成 `streamRun`:两条流程的事件和检查完全相同,只有最终结果的格式不同。
 - 进度面板的任务行加上模型档次("强档模型"等,取自 `TASK_STARTED` 的 `modelTier`),生成页也一样:owner 要看到用的是哪个模型;具体模型名在设置页里,事件里只有档次。
 - 新增的 step skill 会出现在 plan 运行时任务 0 的候选列表里,并改变 plan 缓存的键:生成流程会重新规划一次;`extract-highlights` 的说明只针对经历原文,不会被绑定到生成流程的任务上。
-- `core.ts` 仍被 `typstServerCompile.ts` 引用(取 `PROJECT_ROOT`),所以 `compile_document` 间接加载了 Agent SDK,留到阶段 6 移除 SDK 时处理:本阶段不得改动 `core.ts` 的 Agent SDK 部分。
+- ~~`core.ts` 仍被 `typstServerCompile.ts` 引用~~(阶段 6:`typstServerCompile.ts` 改为直接用 `process.cwd()`,`core.ts` 已删除)。
 - 发给模型的文字(skill、代码里的 prompt、工具说明和给模型的反馈)一律用英文;给用户看的文字保持中文(owner 决定)。
 - `extract-highlights` 在首次提取时先按固定规则给原文分类(owner 要求"如果判断输入的经历描述已经是bullet point了,就直接用,不用再生成新的bullet point"):每个"写好的 bullet"(一行一条、一句话、以动作或名词短语开头、能直接放进简历)成为一个亮点,`resumeBullet` 逐字照抄(只去掉列表符号和首尾空白、把折行接回),STAR-Q 只取这句话写到的内容;叙述性的部分照旧完整提取;混合时分别处理,只补充某条 bullet 的叙述不另成亮点、不改那条 bullet。改写时照抄的 bullet 只在用户明确要求时才改。knowledge 里"打磨/改写 bullet""190 字符上限"的说法与此冲突,在本 skill 的 Constraints 里加一句"本规则优先",不改 knowledge(它们也服务于生成简历)。`skill.json` 不变(`maxSteps` 仍为 3,说明不变,避免无谓地改变 plan 缓存的键)。
+- 抽屉可以改 skill(owner 裁定 D6,原话:"skill 只能由你自己在背后修改,不能让模型改指令,也不能有任何工具去写 skill 文件.这个只适用于除了抽屉助手之外的其他路径。抽屉助手随便改。把助手迁移到新框架上。"):助手抽屉是唯一能读、写、删 skill 文件的路径;其余路径维持原规则。
+- 助手的四个工具放在单独的注册表(`buildAssistantTools`),`buildResumeTools` 不变、全部 `read`:只有助手的运行用这个注册表建,生成、修改、提取的运行和生成的 skill 在任何情况下都引用不到写 skill 的工具;把写工具放进共用的注册表,就只能靠"生成 skill 不能用 write 工具"这一条规则挡住,而人写的 step skill 不受那条规则约束。
+- 用 skill 视图而不是改框架来解决"每次加载都检查所有 step skill 的工具":简历运行看不到 `assistant`(`withoutSkill`),助手运行只看到 `assistant`(`onlySkill`);框架没有排除某个 skill 的现成机制(`resolver.ts` 把所有 step skill 都列为候选),这样不用改框架,`assistant` 也不会成为任务 0 的候选。助手运行只加载自己,是为了别的 skill 坏掉时抽屉仍然能用来修。内容测试的运行同样按名字套用视图,其他 skill 的检查没有放宽。
+- `write_skill` 的检查在应用层用英文重写了框架的工具、引用、结果格式、`toolArgs` 和 plan 检查(`skillCatalog.ts`),种类的 schema 仍交给框架的 `SkillStore` 加载:框架的问题描述是中文,而模型读的一律英文;测试对照框架对同一组 skill 报告的问题数,防止两边走样。框架的 skill 名规则 `GENERATED_NAME_PATTERN` 没有导出,在 `skillCatalog.ts` 里抄了一份并注明出处。
+- 只拒绝写入新引入的问题:已经坏掉的 skill 不挡别的写入,否则抽屉无法用来修复它。
+- 用户目录与内置目录不同时,改内置 skill 是在用户目录里写一份同名副本(只给了一个文件时另一个从内置复制),内置文件从不改动;框架让用户目录里同种类的同名 skill 取代内置的那份,所以不需要改框架。种类不同的同名 skill 不会取代(框架按种类分别合并),因此拒绝。
+- 应用按固定名字直接运行的四个 skill(`resume-generation`、`refine-resume`、`extract-highlights`、`assistant`)没有别的副本时不能删:删了对应的页面就坏了。允许改 `assistant` 自己(按 skill 工具检查):"抽屉助手随便改"。
+- `SKILL.md` 最多 14000 字符、`skill.json` 最多 4000 字符:`read_skill` 一次返回两个文件,JSON 转义后要在框架 20000 字符的工具结果截断以内,否则模型读到的是截断的正文,再写回就会丢内容。现有最长的 `SKILL.md` 约 9600 字符。
+- 删除不需要额外确认:skill 正文规定只有用户消息明确要求删除时才调用 `delete_skill`;改写在同一轮内完成,不多问一轮(owner 要求"抽屉助手随便改")。
+- 抽屉的对话只存在浏览器 `localStorage`(`resume-agent:assistant-drawer`,只存 `messages`,旧格式里的 `sessionId` 读入时丢弃),每次请求带最近 20 条;服务端接受最多 50 条,比经历接口的 200 条更紧,因为抽屉从不保存长对话。
+- 删除 `.claude/skills/` 和 `package.json` `files` 里的 `.claude/CLAUDE.md`、`.claude/skills`:没有代码再加载它们,其内容已提取到 `skills/`。`.claude/CLAUDE.md` 和 `.claude/settings*.json` 不动(controller 裁定:它们配置的是开发用的 Claude Code 会话,不是应用),但 `.claude/CLAUDE.md` 里关于"抽屉会话加载这个文件"的描述已经过时。
+- 经历接口不再接收和转写 `sessionId`(`experienceInputSchema` 和两个路由):那是 CLI 会话的残留。`Experience.sessionId`、`GeneratedResume.sessionId` 两列已没有代码读写,数据库结构不动(删列需要迁移 owner 的数据库,单独决定)。
 
 ## Open questions
 
@@ -1155,5 +1274,8 @@ src/app/experience/page.tsx            经历页
 7. `src/lib/settings/llmSettings.ts` 的 `LLM_ENV_KEYS` 是没人用的导出。
 8. 生成接口拒绝超过 200 条的 `history`(400);对话非常长时页面会收到这个错误,而不是只发最近的若干条。
 9. 设置页、生成页、模板页的新界面除 owner 外还没有人在浏览器里核对过。
-10. `.claude/skills/` 里已没有代码加载的旧 skill(阶段 4 起还包括 `resume-highlight-extraction`、`star-q-extraction`,`resume-bullet-writing` 也已没有代码加载)是现在删,还是等阶段 6。
+10. ~~`.claude/skills/` 里的旧 skill 是现在删还是等阶段 6~~(阶段 6 已删除)。
 11. 经历页的新界面(流式进度、缺配置提示)除 owner 外还没有人在浏览器里核对过。
+12. 助手抽屉的新界面和 `assistant` skill 还没有在浏览器里、用真实模型试过(只有单元测试和对运行中的开发服务器的只读接口检查)。
+13. `Experience.sessionId`、`GeneratedResume.sessionId` 两列已无人使用,是否写迁移删除。
+14. `.claude/CLAUDE.md` 仍说抽屉会话会加载它和 `.claude/skills/`,已过时;按 controller 裁定未改动。

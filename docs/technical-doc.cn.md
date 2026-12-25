@@ -19,8 +19,7 @@
 | | `typescript` | ^5 | |
 | DB / ORM | `prisma` / `@prisma/client` | ^7.9.1 | generator 输出到 `src/generated/prisma`（非默认位置） |
 | | `@prisma/adapter-better-sqlite3` | ^7.9.1 | Prisma 7 的 driver adapter 模式，取代内置 query engine |
-| AI / Agent | `openai` | ^7.82.1 | 自研 agent 框架(`src/lib/framework/`)用它调用任何兼容 OpenAI 的接口;简历生成走这条路 |
-| | `@anthropic-ai/claude-agent-sdk` | ^0.3.220 | 只有悬浮助手仍走这个包(阶段 6 迁移;经历蒸馏已在阶段 4 迁到自建框架);**没有**直接用 `@anthropic-ai/sdk`（原生 Messages API） |
+| AI / Agent | `openai` | ^7.82.1 | 自研 agent 框架(`src/lib/framework/`)用它调用任何兼容 OpenAI 的接口;简历生成、经历蒸馏、悬浮助手都走这条路。`@anthropic-ai/claude-agent-sdk` 已在阶段 6 移除,项目里没有任何东西再用 Claude Code |
 | | `zod` | ^4.4.3 | API 路由入参校验 + agent 结构化输出校验 + MCP 工具 schema |
 | 编辑器/高亮 | `@uiw/react-codemirror` | ^4.25.11 | CodeMirror 6 的 React 封装 |
 | | `@codemirror/language` | ^6.12.4 | 仅用它的 `StreamLanguage`/`StreamParser` 搭自定义 Typst 高亮 |
@@ -45,7 +44,7 @@ src/app/                    App Router 页面 + API 路由
   templates/                 「模板编辑」页
   settings/                  「设置」页(模型配置)
   api/
-    assistant/               悬浮助手的对话接口（+ new-session, mentionables）
+    assistant/               悬浮助手的对话接口(SSE 流,每轮一次单任务运行)+ mentionables(@ 候选:skill 名)
     experience/distill/      经历蒸馏的接口(SSE 流,每轮一次单任务运行)
     experiences/[id]/        经历 CRUD
     profile/                 个人信息 CRUD
@@ -61,7 +60,8 @@ src/lib/                     跨功能工具：db.ts / apiClient.ts / apiError.t
                              typstClient.ts / typstLanguage.ts / unsavedChanges.tsx /
                              useIsDarkMode.ts / localOnly.ts(只接受本机请求) /
                              generationEvents.ts / sseClient.ts / generateClient.ts /
-                             runView.ts / generatePageView.ts(生成页的事件解析与状态)
+                             runView.ts / generatePageView.ts(生成页的事件解析与状态) /
+                             assistantResult.ts / assistantChat.ts(悬浮助手的结果类型与纯函数)
 
 src/lib/framework/           自研 agent 框架(不含简历业务知识):模型调用、工具注册表、
                              skill 加载、ReAct、规划、skill 解析、调度器、plan 缓存、事件总线
@@ -72,19 +72,20 @@ src/lib/agent/               框架之外的业务逻辑
                              简历生成:运行时装配、接口处理、运行后的后处理、SSE
   distillHandler.ts / distillWorkflow.ts
                              经历蒸馏:接口处理、单任务运行 extract-highlights 并校验结果
+  assistantHandler.ts / assistantWorkflow.ts / skillCatalog.ts
+                             悬浮助手:接口处理、单任务运行 assistant 并校验结果、逐个目录加载 skill 并列出问题
   tools/                     简历生成的工具(fetch_url、list_experiences、
                              list_supplementary_highlights、get_highlights、
-                             get_profile、get_template、compile_document)
+                             get_profile、get_template、compile_document);
+                             skillAdminTools.ts:只给悬浮助手的四个 skill 工具(另一个注册表)
   typstCheck.ts              编译并量出页数、填充率
-  core.ts                    Claude Agent SDK 最底层：runAgentTurn，封装 SDK 的 query()
-  assistant.ts                悬浮助手(Agent SDK)
   templateSanitize.ts             模板脱敏替换(get_template 工具在用)
   typstOutput.ts / typstServerCompile.ts   服务端 Typst 编译与文本处理（无 SDK 调用）
 
-skills/                      简历生成和经历蒸馏用的内置 skill(planning、plan、step、knowledge)和只给人看的 README.md
+skills/                      简历生成、经历蒸馏和悬浮助手用的内置 skill(planning、plan、step、knowledge)和只给人看的 README.md
 
 prisma/                      schema.prisma + migrations/（10 个迁移,最新一个删除了 `ResumeTemplate.calibration`）
-.claude/                     CLAUDE.md（项目记忆）+ skills/（悬浮助手读写的技能文档;生成简历和经历蒸馏不读这里）
+.claude/                     开发用 Claude Code 会话的配置(CLAUDE.md、settings*.json);应用不读这里,`.claude/skills/` 已删除
 public/typst/                两个 wasm 二进制的拷贝目标（postinstall 生成，不进 git）
 scripts/copy-typst-wasm.mjs  postinstall 脚本
 storage/resumes/             已保存简历的 PDF 文件，按 <id>.pdf 平铺存放
@@ -114,46 +115,17 @@ storage/resumes/             已保存简历的 PDF 文件，按 <id>.pdf 平铺
 - **接口**:`POST /api/resume/generate` 返回 SSE,最后一个事件 `RUN_FINISHED` 带后处理(终稿编译、检查结果)之后的最终结果;生成后的修改是只跑 `refine-resume` 一个任务的单任务运行。
 - **模型配置**:设置页写入数据目录的 `.env`(权限 0600),每次运行时读取,不用重启。设置接口和生成接口只接受本机请求。
 
-## 5A. Claude Agent SDK 会话机制(悬浮助手)
+## 5A. 悬浮助手:skill 管理
 
-本节描述仍走 Agent SDK 的部分(悬浮助手)。旧的简历生成(`resumeGen.ts`、`autoConverge.ts`)、模板分析(`templateCalibration.ts`、`charRange.ts`)和旧的经历蒸馏(`starq.ts`)代码已删除。
+悬浮助手(`src/components/AssistantDrawer.tsx`)在阶段 6 从 Claude Agent SDK 迁到自建框架,详细设计见 [`design/backend/agent-framework.md`](./design/backend/agent-framework.md) 7.10 节,界面见 [`design/frontend.md`](./design/frontend.md) 第 9 节。要点:
 
-### 5.1 最底层：`runAgentTurn`（`src/lib/agent/core.ts`）
-
-```
-PROJECT_ROOT = process.cwd()   // 作为每次调用的 cwd，让 SDK 能加载本仓库自己的
-                                // .claude/CLAUDE.md 和 .claude/skills/
-```
-
-`runAgentTurn(prompt, options)` 调用 SDK 的 `query({ prompt, options })`。关键点：
-
-- 这是"**每个 HTTP 请求对应一次一次性的 SDK 调用**"的模型——不是长连接、不是常驻进程里的多轮状态机。SDK 会 spawn 或复用本机的 Claude Code CLI 子进程，"蹭"用户本机已登录的订阅账号。
-- 多轮对话的状态**不存在这个 Node 进程里**，而是活在 Claude Code CLI 自己的本地会话存储里（"each call is a short-lived subprocess, so multi-turn state lives in the CLI's own on-disk session store, not in this Node process" —— `core.ts` 原文注释）。续接靠传 `options.resume = sessionId`；应用自己的数据库/前端状态，**只存这个不透明的 sessionId 字符串**，从不在本地重放消息历史。
-- 并发：由于每次调用是独立子进程、以 `sessionId` 区分，不同 session 之间天然隔离；但代码里**没有对同一个 sessionId 的并发请求做互斥/排队**——因为这是单用户本地工具，默认不会有这种竞态场景。
-- 错误处理：整个 async generator 消费过程包在 try/catch 里，把子进程层面的异常（鉴权失败、速率限制、崩溃）统一转成 `{ isError: true }`，保证 API 路由永远能返回合法 JSON，不会抛出未处理的异常。
-- `permissionMode: "default"` 在每个业务模块里都显式设置——因为这是个无人值守的后端调用，没有 UI 能弹出权限确认框，所有工具调用的允许/拒绝必须完全靠 `canUseTool` 用代码判断完，见下节。
-
-### 5.2 各业务模块如何在 `core.ts` 之上组合
-
-| 模块 | 用途 | system prompt | skills 白名单 | 工具白名单（canUseTool） |
-|---|---|---|---|---|
-| `assistant.ts` | 悬浮助手，改 `.claude/` 下的文件 | Claude Code 官方 preset + 追加说明 | 不设（靠 `settingSources` 让它能发现所有 skill） | `Read/Write/Edit`（路径必须在 `.claude/` 内）+ 自定义 MCP 工具 `delete_claude_file` |
-| `typstServerCompile.ts` / `typstOutput.ts` | 服务端 Typst 编译与文本清理 | 不涉及 SDK | — | — |
-
-
-### 5.3 `canUseTool`：为什么必须存在
-
-这是全项目最重要的一条安全注释(最初写在已删除的 `resumeGen.ts` 里;已删除的 `starq.ts` 里也有过简短版本,现在只剩 `assistant.ts` 用 Agent SDK)：
-
-> `tools`/`allowedTools` 只能限制 Claude Code **自带**的工具，**限制不了**通过 `settingSources` 继承进来的 MCP server 工具。曾经实测过：只设了 `tools: ["WebFetch", "Skill"]`、没设 `canUseTool` 的情况下，一次真实的生成调用直接调用了 `mcp__claude_ai_Google_Drive__create_file`，试图把简历写进用户真实的 Google Drive——而这和这个"窄用途" session 完全无关，本不该能碰到。
-
-因此每个业务模块都自己实现一个**默认拒绝（default-deny）的白名单** `canUseTool`，而不是尝试去"拉黑"所有已知的 MCP server——因为用户以后新装的任何 MCP 集成，若不用默认拒绝的思路，都会被无声地暴露给这些窄用途 session。具体范围见上表最后一列。
-
-### 5.4 skills 白名单机制
-
-`skills: string[]` 是 SDK 提供的选项，用来限定这次 session 只能"看到"并通过 `Skill` 工具调用列出的这几个技能——不是"user 全局的 `~/.claude/skills`"或"Claude Code 自带技能"，而是精确限定到这个工具自己 `.claude/skills/` 下的、和当前任务相关的那几份。(旧的经历蒸馏曾用它限定到三份提取技能;)`assistant.ts` 不设这个选项，因为它本身的职责就是管理 `.claude/skills/` 目录，需要能发现全部技能。
-
-`/api/assistant/mentionables` 路由则是**完全独立**的另一套逻辑：直接扫描磁盘上 `.claude/skills/` 目录（同时支持 `<name>/SKILL.md` 目录型和 `<name>.md` 扁平型两种布局），给悬浮助手的 `@` 自动补全提供候选列表——它和上面 SDK 的 `skills` 白名单没有直接关系，只是恰好都在读同一个目录。
+- **每轮一次单任务运行**:`POST /api/assistant` 用固定的内置 step skill `skills/assistant` 跑一次 ReAct,用设置页的强档模型,事件以 SSE 推给抽屉,抽屉显示与生成页相同的进度面板。对话存在浏览器 `localStorage`,每次请求带最近 20 条;服务端不保存会话(旧的 CLI 会话和 `new-session` 接口已删除)。
+- **只有它能改 skill**(owner 裁定 D6):四个工具 `list_skills`、`read_skill`、`write_skill`、`delete_skill`(`src/lib/agent/tools/skillAdminTools.ts`)放在只给助手运行用的注册表里;简历注册表(`buildResumeTools`)仍然全部只读,生成、修改、蒸馏和生成的 skill 都拿不到写 skill 的工具。
+- **写入前按加载规则检查**:用框架的 `SkillStore` 加载拼好的文件,再查工具、引用、结果格式、`toolArgs`、plan 的 `outputSkill`;只拒绝这次写入新引入的问题。删除时点名仍依赖它的 skill。问题描述是英文(给模型看)。
+- **路径安全在代码里**:名字规则(`/^[a-z0-9][a-z0-9_-]{0,63}$/`,不能是 `generated`)、只写 `SKILL.md` 和 `skill.json`、`realpath` 检查符号链接和越界、长度上限。
+- **两个 skill 视图**:框架每次加载都检查所有 step skill 的工具,所以简历运行看不到 `assistant`(`withoutSkill`),助手运行只看到 `assistant`(`onlySkill`,别的 skill 坏了抽屉也能用)。两者都在 `src/lib/agent/runtime.ts`,框架本身没有改。
+- **改到哪**:开发时数据目录就是仓库根目录,直接改 `skills/`;安装版写到 `~/.resume-agent/skills/`,同名同种类的 skill 取代内置的那份,内置文件不动。
+- `/api/assistant/mentionables` 列出 skill 目录里的 skill 名(与运行加载同一组根目录),给 `@` 自动补全用。
 
 ## 6. Typst 编译：为什么客户端和服务端各有一套
 
@@ -212,7 +184,7 @@ PROJECT_ROOT = process.cwd()   // 作为每次调用的 cwd，让 SDK 能加载�
 
 ## 11. 其它值得记录的机制
 
-**Session ID 存哪：数据库列 vs. localStorage**——`Experience.sessionId`、`GeneratedResume.sessionId` 是数据库字段，当初因为这两类对话都绑定着一条具体的、永久的数据记录（某条经历的蒸馏对话、某份简历的定制对话）。生成简历和经历蒸馏迁到自建框架后都不再读写这两列（对话本身随记录存在 `chatHistory` 里，每次请求由页面带上），列保留到阶段 6 清理。悬浮助手则相反——它不属于任何一条具体数据，是一个跨页面的全局小工具，所以它的 `{sessionId, messages}` 存在浏览器 `localStorage`（key: `resume-agent:assistant-drawer`），另外还单独存了一个 `resume-agent:assistant-drawer-y` 记录它被拖拽到的垂直位置。
+**Session ID 存哪：数据库列 vs. localStorage**——`Experience.sessionId`、`GeneratedResume.sessionId` 是数据库字段，当初因为这两类对话都绑定着一条具体的、永久的数据记录（某条经历的蒸馏对话、某份简历的定制对话）。生成简历和经历蒸馏迁到自建框架后都不再读写这两列（对话本身随记录存在 `chatHistory` 里，每次请求由页面带上）;阶段 6 删掉了经历接口里最后一处转写,两列已没有代码使用,数据库结构暂不改动。悬浮助手则相反——它不属于任何一条具体数据，是一个跨页面的全局小工具，所以它的对话 `{messages}` 存在浏览器 `localStorage`（key: `resume-agent:assistant-drawer`;旧格式里的 `sessionId` 读入时丢弃），另外还单独存了一个 `resume-agent:assistant-drawer-y` 记录它被拖拽到的垂直位置。
 
 **Typst 语法高亮**（`src/lib/typstLanguage.ts`）——明确是一个轻量的手写 tokenizer，不是完整语法解析：基于 `@codemirror/language` 的 `StreamLanguage.define`，状态只跟踪"是否在块注释里"这一个标志位。能识别：块/行注释、行首 `=` 开头的标题、字符串、`$...$` 数学（不处理嵌套 `$`）、`` `代码` `` raw span、`<label>`、`@citation`、`#`（代码模式入口，标成 keyword）、带 Typst 单位后缀的数字（`pt/em/cm/mm/in/fr/deg/rad/%`）、固定关键字集合（`let/set/show/import/include/if/else/for/while/return/break/continue/in/not/and/or/none/auto/true/false/as/context`），以及 `*粗体*`/`_斜体_`。源码自己的注释也承认"不是完整语法，只是刚好够让模板编辑器可读"。
 
@@ -232,9 +204,9 @@ PROJECT_ROOT = process.cwd()   // 作为每次调用的 cwd，让 SDK 能加载�
 
 - **`bin/resume-agent.js`**（`package.json` 的 `bin` 字段指向它）是 npm 链接到 `PATH` 上的入口。每次启动都会：定位/首次创建 `~/.resume-agent/`（内含 `~/.resume-agent/storage/resumes/`）、把 `DATABASE_URL` 和 `RESUME_STORAGE_DIR` 这两个环境变量指到这里、检查是否需要跑迁移（见下一条），然后对着包里自带的 `.next` 构建产物启动 `next start`，并自动打开默认浏览器。
 - **迁移检查现在靠一个标记文件（`~/.resume-agent/.last-migration`）在没有变化时直接跳过，而不是每次启动都无条件跑一遍**。`prisma migrate deploy` 本身重复跑是安全的（只会应用还没被记录为"已应用"的迁移，绝不会 drop/reset/diff 任何东西——这也是 CI/CD 每次部署都在跑的同一条命令，它本身不会导致数据丢失），但每次启动都要重新拉起 Prisma CLI 子进程、加载它的 bundle、连接数据库、比对迁移记录表，哪怕根本没有新迁移要跑也要花这些时间——对一个本该秒开的本地小工具来说这个延迟很明显。`latestMigrationName()` 直接读 `prisma/migrations/` 目录里最新的文件夹名字（不需要拉子进程），跟标记文件比对；两者一致就直接从 `runMigrations()` 返回。标记文件比对的是迁移目录的**实际内容**（不是简单的"是否迁移过"布尔值），所以新版本 `resume-agent` 带来的新迁移仍然会被自动识别到；而且这个标记只会在 `migrate deploy` 真正成功退出**之后**才写入，所以一次失败或被中断的迁移永远不可能让标记文件谎称"已经迁移过"。（已知但没有特意处理的边界情况：如果用户手动把 `~/.resume-agent/dev.db` 换成一份更旧的备份，标记文件依然会显示"已是最新"，即使换上去的这份数据库实际上落后——对一个单用户本地工具来说这是可以接受的取舍，这里没有专门去解决它。）
-- **为什么要把 spawn 出来的 server 进程的 `cwd` 强行钉死在包根目录**：`next start <dir>` 并**不会** `process.chdir()`——它只是把 `<dir>` 用来定位构建产物，不影响进程本身的当前目录。如果不显式在 `spawn()` 时传 `cwd: PACKAGE_ROOT`，这个 server 进程就会继承用户敲 `resume-agent` 命令时所在的那个目录，而 `src/lib/agent/core.ts` 里的 `PROJECT_ROOT = process.cwd()` 就会指向错误的地方——结果是**默默地**找不到 `.claude/CLAUDE.md`/`.claude/skills/`（不会报错崩溃，只是所有 AI 功能都会丢失行为定制，退化成通用回答）。这是 v0.1.0 首次发布之后才发现的真实 bug，修复方式就是在 `bin/resume-agent.js` 的 `spawn()` 调用里加上 `cwd` 选项。
+- **为什么要把 spawn 出来的 server 进程的 `cwd` 强行钉死在包根目录**：`next start <dir>` 并**不会** `process.chdir()`——它只是把 `<dir>` 用来定位构建产物，不影响进程本身的当前目录。如果不显式在 `spawn()` 时传 `cwd: PACKAGE_ROOT`，这个 server 进程就会继承用户敲 `resume-agent` 命令时所在的那个目录，而当时 `src/lib/agent/core.ts`(已删除)里的 `PROJECT_ROOT = process.cwd()` 就会指向错误的地方——结果是**默默地**找不到当时的 `.claude/CLAUDE.md`/`.claude/skills/`（不会报错崩溃，只是所有 AI 功能都会丢失行为定制，退化成通用回答）。这是 v0.1.0 首次发布之后才发现的真实 bug，修复方式就是在 `bin/resume-agent.js` 的 `spawn()` 调用里加上 `cwd` 选项。现在依赖这一点的是内置 `skills/` 目录(`src/lib/agent/runtime.ts`)和服务端 Typst 编译读取的 `node_modules` 下的 wasm(`typstServerCompile.ts`)。
 - **`RESUME_STORAGE_DIR`**：`src/app/api/resumes/[id]/pdf/route.ts` 里的 `STORAGE_DIR` 现在会读这个环境变量（读不到时退回旧的、相对 `process.cwd()` 的路径，兼容本地 `npm run dev`），这样已保存简历的 PDF 就会稳定落在 `~/.resume-agent/` 这个固定目录，不管用户在哪个目录敲的命令——这一处也是在同一次 v0.1.0 发布之后才补上的，原因和上一条一样：这段代码原本是按"cwd 就是仓库根目录"这个假设写的，一旦这个应用能以装好的 CLI 形式从任意目录启动，这个假设就不再成立了。
-- **`package.json` 的 `files` 字段**精确控制打包进 tarball 的内容：`bin`、一份**生产环境**的 `.next` 构建产物（显式排除了 `.next/dev` 和 `.next/cache`，原因见下一条）、`prisma`（迁移文件 + schema）、`public`（Typst 的 wasm 二进制）、`scripts`、生成好的 `src/generated/prisma` client、内置 skill 目录 `skills`(排除 `skills/generated`),以及 `.claude/CLAUDE.md` + `.claude/skills`（但故意**不**包含 `.claude/settings.json`——那是仓库本地的 worktree 隔离开发配置，对终端用户没有意义）。
+- **`package.json` 的 `files` 字段**精确控制打包进 tarball 的内容：`bin`、一份**生产环境**的 `.next` 构建产物（显式排除了 `.next/dev` 和 `.next/cache`，原因见下一条）、`prisma`（迁移文件 + schema）、`public`（Typst 的 wasm 二进制）、`scripts`、生成好的 `src/generated/prisma` client、内置 skill 目录 `skills`(排除 `skills/generated`)。`.claude/` 下的任何文件都不打包(阶段 6 起应用不再读它们;`.claude/settings.json` 是仓库本地的开发配置)。
 - **`prepublishOnly`: `rm -rf .next && next build && prisma generate`**——保证每次发布前都是一次干净的生产构建、Prisma Client 也是现生成的，这样本地残留的 `.next`（比如里面还留着 `next dev`/Turbopack 的开发缓存）就不可能混进发布包里。加上这一条的起因是：第一次 `npm pack` 生成了一个 **336 MB** 的 tarball——光是 `.next/dev/cache`（Turbopack 的持久化开发缓存）就占了未压缩内容约 530 MB 里的约 407 MB；靠 `files` 字段排除掉 `.next/dev` 和 `.next/cache` 之后，`.next` 真正的体积降到了约 22 MB（也就是真实的 `.next/server`/`.next/static`/`.next/build` 生产产物）。
 - **`prisma.config.ts` 必须一起发布，而且要显式指定路径**：这个项目 `schema.prisma` 里的 `datasource db { }` 块故意没有写 `url`——在 Prisma 7 下，datasource 的 URL 完全是从 `prisma.config.ts` 的 `defineConfig({ datasource: { url: env("DATABASE_URL") } })` 里读的。`prisma.config.ts` 放在仓库根目录，不在 `files` 字段原本列出的任何一个路径下，所以 v0.1.0 发布时根本没把它打进去——结果是所有平台（不分 Windows/macOS/Linux）上 `prisma migrate deploy` 都会报错 `The datasource.url property is required in your Prisma config file`。修复方式：把 `prisma.config.ts` 加进 `files`，并且让 `bin/resume-agent.js` 在跑 `migrate deploy` 子进程时显式传 `--config <绝对路径>`，而不是依赖 Prisma 基于 cwd 的自动发现。
 - **npm 发布时会无条件剔除包里任何一个名字叫 `node_modules` 的目录——不管在哪一层，也不管 `files` 字段怎么写。** Next.js 16 把 `next dev` 和 `next build` 的默认打包器都换成了 Turbopack。Turbopack 的生产构建会把一些没法直接打进 JS chunk 的依赖（原生插件如 `better-sqlite3`，以及 `@prisma/client`）单独 trace 出来，物理复制一份到 `.next/node_modules/<内容哈希>/`，编译产物里用这个哈希名去 `require()` 它，靠 Node 正常的 `node_modules` 查找规则把这个目录当成 requiring chunk 的祖先目录去找到。由于 `files` 字段根本压不住 npm 这条硬编码的 `node_modules` 排除规则，`.next/node_modules` 会在每次发布时被无声剔除——不管 `files` 怎么写都没用——结果是服务一收到第一个碰数据库的请求就崩，报 `Cannot find module '<哈希名>'`。同样是所有平台都会中招，也是先从一位 Windows 用户的报告里发现的。
@@ -246,4 +218,3 @@ PROJECT_ROOT = process.cwd()   // 作为每次调用的 cwd，让 SDK 能加载�
 ## 14. 已知的技术债 / 值得关注的点
 
 - `serialize()`（JSON 字段反序列化 helper）在 `src/app/api/resumes/route.ts` 和 `src/app/api/resumes/[id]/route.ts` 里各自复制了一份，没有抽到公共模块。
-- 同一个 `sessionId` 理论上可能被并发请求同时续接（比如用户手快连点两次"重新生成"），代码里没有互斥保护——单用户场景下概率低，但不是完全不可能触发。

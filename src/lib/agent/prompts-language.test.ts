@@ -4,9 +4,11 @@ import {
   AgentRuntime, EventBus, PlanCache, SkillStore,
   type CacheFs, type LlmClient, type LlmRequest, type LlmResponse, type LlmToolCall, type SkillFs,
 } from "@/lib/framework";
+import { onlySkill } from "./runtime";
 import { buildResumeTools } from "./tools";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import type { ResumeData } from "./tools/resumeData";
+import { buildAssistantTools, type SkillDirFs } from "./tools/skillAdminTools";
 
 const CJK = /[一-鿿]/;
 
@@ -147,6 +149,80 @@ describe("prompts the resume tools send to the model", () => {
       "not among the tools", "does not match the required format", "step limit",
       "No highlights were found", "fields must not contain duplicates", "The template does not exist",
       "Fetch specific highlights", "Compile a Typst document",
+    ]) {
+      expect(all, marker).toContain(marker);
+    }
+    sent.forEach((text, i) => expect(CJK.test(text), `request ${i}: ${text.match(/.{0,40}[一-鿿].{0,40}/)?.[0]}`).toBe(false));
+  });
+});
+
+const assistantFiles: Record<string, string> = {
+  ...skillFiles,
+  "/skills/guide/skill.json": JSON.stringify({ kind: "knowledge", name: "guide", description: "How to write." }),
+  "/skills/guide/SKILL.md": "Write short sentences.",
+  "/skills/write-resume/skill.json": JSON.stringify({
+    kind: "step", name: "write-resume", description: "Write the resume.", maxSteps: 3, output: object("typstSource"),
+    tools: ["get_profile"], references: ["guide"],
+  }),
+  "/skills/assistant/skill.json": JSON.stringify({
+    kind: "step", name: "assistant", description: "Answer the user's message about the skills.", maxSteps: 8,
+    output: object("reply"), tools: ["list_skills", "read_skill", "write_skill", "delete_skill"],
+  }),
+  "/skills/assistant/SKILL.md": "Maintain the app's skills.",
+};
+
+/** A folder exists when a file is under it; no links. */
+function memoryDirs(files: Record<string, string>): SkillDirFs {
+  return {
+    async realpath(path) {
+      if (path === "/skills" || path in files || Object.keys(files).some((p) => p.startsWith(`${path}/`))) return path;
+      throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+    },
+    async removeDir(path) {
+      for (const p of Object.keys(files)) if (p.startsWith(`${path}/`)) delete files[p];
+    },
+  };
+}
+
+describe("prompts the assistant's skill tools send to the model", () => {
+  it("contain no Chinese text when the skills and inputs are English, refusals included", async () => {
+    const files = { ...assistantFiles };
+    const fs = memorySkillFs(files);
+    const llm = scriptedLlm([
+      res([tc("list_skills", {}), tc("read_skill", { name: "write-resume" }), tc("read_skill", { name: "gone" })]),
+      res([
+        tc("write_skill", { name: "write-resume", skillJson: { kind: "step", name: "write-resume", description: "x", output: object("typstSource"), tools: ["write_skill"] } }),
+        tc("write_skill", { name: "write-resume", skillJson: { kind: "step", name: "write-resume" } }),
+        tc("write_skill", { name: "../escape", skillMd: "x" }),
+        tc("write_skill", { name: "new-one", skillMd: "x" }),
+        tc("delete_skill", { name: "guide" }),
+        tc("write_skill", { name: "alpha" }),
+      ]),
+      res([tc("submit_result", { reply: "Nothing was changed." })]),
+    ]);
+    const tools = buildAssistantTools({ roots: { builtIn: "/skills", user: "/skills" }, fs, dirs: memoryDirs(files), resumeTools: buildResumeTools({
+      data, engine: { compileToSvg: async () => ({ svg: "", pageCount: 1 }), measureAutoHeight: async () => null, countBodyChars: () => 0 },
+      fetch: (async () => new Response("")) as typeof fetch, lookup: async () => [],
+    }).list() });
+    const runtime = new AgentRuntime({
+      llm, tools,
+      skillStore: new SkillStore(["/skills"], onlySkill("assistant")(fs, ["/skills"])),
+      planCache: new PlanCache("/cache", memoryCacheFs()),
+      bus: new EventBus({ capacity: 1000, now: () => new Date(0) }),
+      flags: { maxConcurrency: 1, forceReplan: true, logResultMap: false, eventQueueCapacity: 1000 },
+      log: () => undefined,
+    });
+
+    const result = await runtime.runSingleTask("assistant", { message: "Change the skills.", mentionedSkills: ["write-resume"] }, [
+      { role: "user", content: "Which skills are there?" }, { role: "assistant", content: "Six." },
+    ]);
+    expect(result).toMatchObject({ status: "succeeded", output: { reply: "Nothing was changed." } });
+
+    const sent = llm.requests.map((r) => JSON.stringify({ messages: r.messages, tools: r.tools }));
+    const all = sent.join("\n");
+    for (const marker of [
+      "List every skill of the app", "There is no skill named", "which does not exist", "does not match the skill format",
+      "not a valid skill name", "a new skill needs both", "is still needed by", "Invalid tool arguments",
     ]) {
       expect(all, marker).toContain(marker);
     }

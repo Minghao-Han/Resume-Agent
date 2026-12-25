@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { PROJECT_ROOT } from "./core";
 import { computeCodeMask } from "./typstOutput";
 
 // Server-side (Node) counterpart to src/lib/typstClient.ts — that module is
@@ -37,10 +36,8 @@ function getTypst() {
       const { $typst, TypstSnippet } = snippetMod;
       const { MemoryAccessModel } = mainMod;
 
-      const wasmDir = path.resolve(
-        PROJECT_ROOT,
-        "node_modules/@myriaddreamin"
-      );
+      // bin/resume-agent.js pins the server's cwd to the package root, so node_modules is found from it.
+      const wasmDir = path.resolve(process.cwd(), "node_modules/@myriaddreamin");
       const [compilerWasm, rendererWasm] = await Promise.all([
         readFile(path.join(wasmDir, "typst-ts-web-compiler/pkg/typst_ts_web_compiler_bg.wasm")),
         readFile(path.join(wasmDir, "typst-ts-renderer/pkg/typst_ts_renderer_bg.wasm")),

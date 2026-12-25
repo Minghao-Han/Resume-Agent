@@ -67,6 +67,34 @@ export function createSkillFs(disk: DiskFs = nodeDisk): SkillFs {
   };
 }
 
+/** Narrows which skill folders a run's SkillStore sees; `roots` are the run's skill roots. */
+export type SkillView = (fs: SkillFs, roots: string[]) => SkillFs;
+
+const GENERATED_DIR = "generated";
+
+/** Filters the listing of every root and of every `<root>/generated`; every other listing passes through. */
+function filteredView(keep: (entry: string, generated: boolean) => boolean): SkillView {
+  return (fs, roots) => ({
+    ...fs,
+    async readdir(dir) {
+      const entries = await fs.readdir(dir);
+      if (roots.includes(dir)) return entries.filter((entry) => keep(entry, false));
+      if (roots.some((root) => dir === `${root}/${GENERATED_DIR}`)) return entries.filter((entry) => keep(entry, true));
+      return entries;
+    },
+  });
+}
+
+/** Every skill folder except `name`, generated or not. */
+export function withoutSkill(name: string): SkillView {
+  return filteredView((entry) => entry !== name);
+}
+
+/** Only the human-written skill folder `name` in each root; no generated skill. */
+export function onlySkill(name: string): SkillView {
+  return filteredView((entry, generated) => !generated && entry === name);
+}
+
 export function createCacheFs(disk: DiskFs = nodeDisk): CacheFs {
   return {
     readFile: (path) => readOrNull(disk, path),
@@ -135,9 +163,12 @@ export type RunSetup = { runtime: AgentRuntime; bus: EventBus };
 export function createRun(opts: {
   config: LlmConfig; flags: AgentFlags; paths: AppPaths; tools: ToolRegistry;
   policy?: GeneratedSkillPolicy; subscribers?: EventSubscriber[];
+  /** Which skill folders the run sees; all of them when omitted. */
+  skillView?: SkillView;
   llm?: LlmClient; disk?: DiskFs; log?: (line: string) => void;
 }): RunSetup {
   const { config, flags, paths, tools, policy, subscribers = [], disk = nodeDisk } = opts;
+  const skillFs = opts.skillView ? opts.skillView(createSkillFs(disk), paths.skillRoots) : createSkillFs(disk);
   const log = opts.log ?? ((line: string) => console.log(line));
 
   const bus = new EventBus({ capacity: flags.eventQueueCapacity });
@@ -151,7 +182,7 @@ export function createRun(opts: {
   const runtime = new AgentRuntime({
     llm: flags.logResultMap ? withLlmLog(baseLlm, llmLogPath, createAppendFile(disk)) : baseLlm,
     tools,
-    skillStore: new SkillStore(paths.skillRoots, createSkillFs(disk)),
+    skillStore: new SkillStore(paths.skillRoots, skillFs),
     planCache: new PlanCache(paths.planCacheDir, createCacheFs(disk)),
     bus,
     flags,

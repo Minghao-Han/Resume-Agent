@@ -2,13 +2,17 @@
 import { lookup } from "node:dns/promises";
 import type { AgentFlags, EventSubscriber, LlmConfig } from "@/lib/framework";
 import { prisma } from "@/lib/db";
+import type { AssistantHandlerDeps, MentionablesDeps } from "./assistantHandler";
+import type { AssistantDeps } from "./assistantWorkflow";
 import type { DistillHandlerDeps } from "./distillHandler";
 import type { GenerateDeps } from "./generateHandler";
 import type { WorkflowDeps } from "./resumeWorkflow";
-import { createRun, defaultAppPaths, defaultLlmSettingsStore } from "./runtime";
+import { createRun, createSkillFs, defaultAppPaths, defaultLlmSettingsStore, onlySkill, withoutSkill } from "./runtime";
+import { ASSISTANT_SKILL, loadCatalog, mentionableSkillNames, skillRootsOf } from "./skillCatalog";
 import { buildResumeTools } from "./tools";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import { createPrismaResumeData } from "./tools/resumeData";
+import { buildAssistantTools, nodeSkillDirFs } from "./tools/skillAdminTools";
 import type { TypstEngine } from "./typstCheck";
 import { compileToSvg, countBodyChars, measureAutoHeight } from "./typstServerCompile";
 
@@ -20,16 +24,32 @@ async function lookupAll(hostname: string): Promise<string[]> {
 
 type StartArgs = { config: LlmConfig; flags: AgentFlags; subscribers: EventSubscriber[] };
 
-/** A fresh registry with every tool and a fresh runtime (so a fresh EventBus) for every run. */
+function resumeTools(engine: TypstEngine) {
+  return buildResumeTools({ data: createPrismaResumeData(prisma), engine, fetch: globalThis.fetch, lookup: lookupAll });
+}
+
+const engine = (): TypstEngine => ({ compileToSvg, measureAutoHeight, countBodyChars });
+
+/** A fresh registry with every resume tool and a fresh runtime (so a fresh EventBus) for every run. */
 function startRun({ config, flags, subscribers }: StartArgs): WorkflowDeps {
-  const data = createPrismaResumeData(prisma);
-  const engine: TypstEngine = { compileToSvg, measureAutoHeight, countBodyChars };
-  // One registry holds all tools: every run checks the tools that any step skill names.
-  const tools = buildResumeTools({ data, engine, fetch: globalThis.fetch, lookup: lookupAll });
+  const typst = engine();
+  // One registry holds all resume tools: every run checks the tools that any step skill names. The assistant
+  // skill names the skill tools, which are not in it, so resume runs do not see that skill at all.
   const { runtime } = createRun({
-    config, flags, paths: defaultAppPaths(), tools, policy: RESUME_SKILL_POLICY, subscribers,
+    config, flags, paths: defaultAppPaths(), tools: resumeTools(typst), policy: RESUME_SKILL_POLICY, subscribers,
+    skillView: withoutSkill(ASSISTANT_SKILL),
   });
-  return { runtime, engine };
+  return { runtime, engine: typst };
+}
+
+/** An assistant run: the skill tools only, and only the assistant skill (so a broken skill cannot stop the drawer). */
+function startAssistantRun({ config, flags, subscribers }: StartArgs): AssistantDeps {
+  const paths = defaultAppPaths();
+  const tools = buildAssistantTools({
+    roots: skillRootsOf(paths.skillRoots), fs: createSkillFs(), dirs: nodeSkillDirFs, resumeTools: resumeTools(engine()).list(),
+  });
+  const { runtime } = createRun({ config, flags, paths, tools, subscribers, skillView: onlySkill(ASSISTANT_SKILL) });
+  return { runtime };
 }
 
 export function defaultGenerateDeps(): GenerateDeps {
@@ -43,4 +63,17 @@ export function defaultGenerateDeps(): GenerateDeps {
 
 export function defaultDistillDeps(): DistillHandlerDeps {
   return { settings: defaultLlmSettingsStore(), startRun };
+}
+
+export function defaultAssistantDeps(): AssistantHandlerDeps {
+  return { settings: defaultLlmSettingsStore(), startRun: startAssistantRun };
+}
+
+export function defaultMentionablesDeps(): MentionablesDeps {
+  return {
+    async skillNames() {
+      const catalog = await loadCatalog(skillRootsOf(defaultAppPaths().skillRoots), createSkillFs(), { resume: [], assistant: [] });
+      return mentionableSkillNames(catalog);
+    },
+  };
 }

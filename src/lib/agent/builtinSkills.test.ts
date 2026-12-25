@@ -5,8 +5,10 @@ import {
   AgentRuntime, EventBus, PlanCache, SkillStore,
   type CacheFs, type LlmClient, type LlmRequest, type LlmResponse, type PlanTask, type SkillSet,
 } from "@/lib/framework";
-import { createSkillFs } from "./runtime";
+import { createSkillFs, onlySkill, withoutSkill } from "./runtime";
+import { ASSISTANT_SKILL } from "./skillCatalog";
 import { buildResumeTools, type ResumeToolDeps } from "./tools";
+import { buildAssistantTools, nodeSkillDirFs, SKILL_TOOL_NAMES } from "./tools/skillAdminTools";
 import { failureMessage, NOT_A_JD_ERROR } from "./resumeWorkflow";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import type { TypstEngine } from "./typstCheck";
@@ -109,9 +111,11 @@ function fakeToolDeps(): ResumeToolDeps {
   };
 }
 
+/** A resume run, built as the app builds it: the resume registry, and every skill but the assistant's. */
 function makeRuntime(llm: LlmClient): AgentRuntime {
   return new AgentRuntime({
-    llm, tools: buildResumeTools(fakeToolDeps()), skillStore: new SkillStore([skillsDir], createSkillFs()),
+    llm, tools: buildResumeTools(fakeToolDeps()),
+    skillStore: new SkillStore([skillsDir], withoutSkill(ASSISTANT_SKILL)(createSkillFs(), [skillsDir])),
     planCache: new PlanCache("/cache", memoryCacheFs()), bus: new EventBus({ capacity: 1000 }),
     flags: { maxConcurrency: 3, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 },
     generatedSkillPolicy: RESUME_SKILL_POLICY, log: () => {},
@@ -164,6 +168,12 @@ describe("built-in skills", () => {
     ["extract-highlights", "strong", 3, [], ["resume-highlight-extraction", "star-q-extraction", "resume-bullet-writing"]],
   ])("configures %s as designed", async (name, modelTier, maxSteps, tools, references) => {
     expect((await load()).steps.get(name)).toMatchObject({ modelTier, maxSteps, tools, references, generated: false });
+  });
+
+  it("configures the assistant as designed", async () => {
+    expect((await load()).steps.get(ASSISTANT_SKILL)).toMatchObject({
+      modelTier: "strong", maxSteps: 10, tools: SKILL_TOOL_NAMES, references: [], generated: false,
+    });
   });
 
   it.each(["generate-resume", "refine-resume"])("pins the highlight columns of %s to the saved bullet", async (name) => {
@@ -275,7 +285,11 @@ describe("built-in skills", () => {
     const set = await load();
     const others = [set.planning!, ...set.plans.values(), ...set.steps.values(),
       ...[...set.knowledge.values()].filter((k) => k.name !== "resume-one-page-fitting")];
-    for (const skill of others) expect(skill.prompt, skill.name).not.toMatch(/一页|单页|one[- ]page|single[- ]page/i);
+    for (const skill of others) {
+      // The assistant names the one skill where page rules belong; nothing else about pages is allowed in it.
+      const text = skill.name === ASSISTANT_SKILL ? skill.prompt.replaceAll("resume-one-page-fitting", "") : skill.prompt;
+      expect(text, skill.name).not.toMatch(/一页|单页|one[- ]page|single[- ]page/i);
+    }
   });
 
   it("runs the whole built-in plan with a scripted model", async () => {
@@ -371,6 +385,37 @@ describe("built-in skills", () => {
 
   it("tells extract-highlights to rewrite a kept bullet only on the user's request", async () => {
     expect((await load()).steps.get("extract-highlights")!.prompt).toContain(KEPT_BULLET_REVISION_SENTENCE);
+  });
+
+  it("offers the resume resolver no assistant skill", async () => {
+    const requests: LlmRequest[] = [];
+    const set = await load();
+    const inner = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+      "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: [], requirements: [] }),
+      "select-highlights": submit({ selections: [] }), "generate-resume": submit(resume), "review-resume": submit({ issues: [] }),
+    }, set);
+    const llm: LlmClient = { complete: (request) => (requests.push(request), inner.complete(request)) };
+    await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
+    const nameEntry = (name: string) => `\\"name\\": \\"${name}\\"`;
+    const resolution = JSON.stringify(requests[1].messages);
+    expect([resolution.includes(nameEntry("generate-resume")), resolution.includes(nameEntry(ASSISTANT_SKILL))]).toEqual([true, false]);
+  });
+
+  it("runs the assistant as a single task with only the skill tools", async () => {
+    const llm = scriptedLlm([], { [ASSISTANT_SKILL]: submit({ reply: "共有 19 个 skill。" }) }, await load());
+    const runtime = new AgentRuntime({
+      llm,
+      tools: buildAssistantTools({
+        roots: { builtIn: skillsDir, user: skillsDir }, fs: createSkillFs(), dirs: nodeSkillDirFs,
+        resumeTools: buildResumeTools(fakeToolDeps()).list(),
+      }),
+      skillStore: new SkillStore([skillsDir], onlySkill(ASSISTANT_SKILL)(createSkillFs(), [skillsDir])),
+      planCache: new PlanCache("/cache", memoryCacheFs()), bus: new EventBus({ capacity: 1000 }),
+      flags: { maxConcurrency: 1, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 }, log: () => {},
+    });
+    const result = await runtime.runSingleTask(ASSISTANT_SKILL, { message: "有哪些 skill?", mentionedSkills: [] }, []);
+    expect(result).toMatchObject({ status: "succeeded", output: { reply: "共有 19 个 skill。" } });
+    expect(llm.toolsOfferedTo(ASSISTANT_SKILL)).toEqual([...SKILL_TOOL_NAMES, "submit_result"]);
   });
 
   it("keeps the tool of the old extraction flow out of every prompt", async () => {

@@ -1,0 +1,21 @@
+{
+  "kind": "step",
+  "name": "assistant",
+  "description": "Answer the user's message about the app's skills: inspect them with the skill tools, make the changes the message asks for in this turn, and submit the reply to the user.",
+  "tools": ["list_skills", "read_skill", "write_skill", "delete_skill"],
+  "modelTier": "strong",
+  "maxSteps": 10,
+  "references": [],
+  "output": {
+    "type": "object",
+    "properties": {
+      "reply": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The reply to the user, in the language of the user's message: the answer, what was changed, and the path of every file written or folder deleted"
+      }
+    },
+    "required": ["reply"],
+    "additionalProperties": false
+  }
+}

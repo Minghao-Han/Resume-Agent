@@ -268,11 +268,11 @@ function startServer() {
       // `next start <dir>` does NOT chdir the process — it only resolves
       // build artifacts relative to <dir>. Without this, the server's
       // process.cwd() would stay whatever directory the user happened to
-      // invoke `resume-agent` from, and src/lib/agent/core.ts's
-      // `PROJECT_ROOT = process.cwd()` would then fail to find
-      // .claude/CLAUDE.md and .claude/skills/ (they'd silently not load —
-      // no crash, just degraded AI behavior). Pinning cwd here is what
-      // actually makes PROJECT_ROOT resolve to the package root.
+      // invoke `resume-agent` from, and the server code that resolves paths
+      // from process.cwd() (the built-in skills/ folder in
+      // src/lib/agent/runtime.ts, the Typst wasm under node_modules in
+      // src/lib/agent/typstServerCompile.ts) would look in the wrong place.
+      // Pinning cwd here is what makes process.cwd() the package root.
       cwd: PACKAGE_ROOT,
     }
   );

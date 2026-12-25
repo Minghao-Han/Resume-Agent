@@ -13,7 +13,7 @@ export default function Home() {
     <div className="mx-auto h-full max-w-3xl overflow-y-auto p-8">
       <h1 className="mb-2 text-2xl font-semibold">Resume Tailor</h1>
       <p className="mb-8 text-sm text-neutral-500">
-        用 Claude 帮你把经历整理成结构化条目，再根据 JD 生成 tailored 简历。右下角可以随时打开助手调整 skill / memory。
+        用设置页里配置的模型帮你把经历整理成结构化条目，再根据 JD 生成 tailored 简历。右下角可以随时打开助手查看或修改 skill。
       </p>
       <div className="grid grid-cols-2 gap-4">
         {CARDS.map((c) => (

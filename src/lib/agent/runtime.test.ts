@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ToolRegistry } from "@/lib/framework";
+import { ToolRegistry, type SkillFs } from "@/lib/framework";
 import {
-  createAppendFile, createCacheFs, createEnvFileFs, createRun, createSkillFs, nodeDisk, resolveAppPaths,
-  type DiskFs,
+  createAppendFile, createCacheFs, createEnvFileFs, createRun, createSkillFs, nodeDisk, onlySkill, resolveAppPaths,
+  withoutSkill, type DiskFs,
 } from "./runtime";
 
 function errno(code: string): Error {
@@ -140,6 +140,39 @@ describe("resolveAppPaths", () => {
   });
 });
 
+describe("skill views", () => {
+  const listings: Record<string, string[]> = {
+    "/b": ["assistant", "flow", "generated"], "/b/generated": ["assistant", "g1"], "/u": ["assistant", "x"],
+    "/b/flow": ["SKILL.md", "skill.json"],
+  };
+  const base: SkillFs = {
+    readdir: async (dir) => listings[dir] ?? [], readFile: async () => "", writeFile: async () => {}, mkdir: async () => {},
+  };
+  const roots = ["/b", "/u"];
+
+  it("hides the named skill folder in every root", async () => {
+    const view = withoutSkill("assistant")(base, roots);
+    expect([await view.readdir("/b"), await view.readdir("/u")]).toEqual([["flow", "generated"], ["x"]]);
+  });
+
+  it("hides a generated skill folder of the same name", async () => {
+    expect(await withoutSkill("assistant")(base, roots).readdir("/b/generated")).toEqual(["g1"]);
+  });
+
+  it("shows only the named skill folder in every root", async () => {
+    const view = onlySkill("assistant")(base, roots);
+    expect([await view.readdir("/b"), await view.readdir("/u")]).toEqual([["assistant"], ["assistant"]]);
+  });
+
+  it("shows no generated skill in a view of one skill", async () => {
+    expect(await onlySkill("assistant")(base, roots).readdir("/b/generated")).toEqual([]);
+  });
+
+  it("leaves the listing inside a skill folder unchanged", async () => {
+    expect(await onlySkill("assistant")(base, roots).readdir("/b/flow")).toEqual(["SKILL.md", "skill.json"]);
+  });
+});
+
 describe("createRun", () => {
   const config = { apiKey: "k", models: { fast: "f", standard: "s", strong: "g" } };
   const flags = { maxConcurrency: 3, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 };
@@ -158,6 +191,13 @@ describe("createRun", () => {
     const { runtime } = createRun({ ...base(), disk: fakeDisk(), subscribers: [{ name: "t", handle: (e) => void seen.push(e.type) }] });
     await runtime.runSingleTask("no-such-skill", {});
     expect(seen).toEqual(["RUN_STARTED", "RUN_COMPLETED"]);
+  });
+
+  it("loads the run's skills through the skill view it is given", async () => {
+    const listed: string[] = [];
+    const skillView = (fs: SkillFs): SkillFs => ({ ...fs, readdir: async (dir) => (listed.push(dir), []) });
+    await createRun({ ...base(), disk: fakeDisk(), skillView }).runtime.runSingleTask("no-such-skill", {});
+    expect(listed).toContain("/repo/skills");
   });
 
   it("writes the JSONL run log only when logResultMap is on", async () => {

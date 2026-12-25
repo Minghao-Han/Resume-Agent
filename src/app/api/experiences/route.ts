@@ -28,7 +28,6 @@ export async function POST(request: Request) {
         endDate: body.endDate,
         location: body.location,
         rawInput: body.rawInput,
-        sessionId: body.sessionId,
         chatHistory: JSON.stringify(body.chatHistory),
         highlights: {
           create: body.highlights.map((h, index) => ({
