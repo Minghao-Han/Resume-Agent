@@ -99,11 +99,15 @@ HARD REQUIREMENT: call the ${TOOL_NAME} tool exactly once in EVERY reply you sen
 
 You have Skill access to this project's own extraction skills (resume-highlight-extraction, star-q-extraction) — consult them for the five lenses for finding highlights, verification discipline, and output-format guidance. Follow their guidance over your own general instincts when they conflict.`;
 
-function findHighlightsCall(toolCalls: AgentToolCall[]): HighlightResult[] | null {
-  const call = toolCalls.find((c) => c.name === FULL_TOOL_NAME || c.name === TOOL_NAME);
-  if (!call) return null;
-  const highlights = (call.input as { highlights?: unknown }).highlights;
-  if (!Array.isArray(highlights)) return null;
+export function findHighlightsCall(toolCalls: AgentToolCall[]): HighlightResult[] | null {
+  // The model may call the tool more than once in a turn: a malformed first
+  // attempt is rejected by the tool's schema and then retried. Only the last
+  // call that carries a list is the accepted submission.
+  const highlights = toolCalls
+    .filter((c) => c.name === FULL_TOOL_NAME || c.name === TOOL_NAME)
+    .map((c) => (c.input as { highlights?: unknown }).highlights)
+    .findLast((h): h is unknown[] => Array.isArray(h));
+  if (!highlights) return null;
   return highlights.map((h) => {
     const input = h as Partial<HighlightResult>;
     return {
