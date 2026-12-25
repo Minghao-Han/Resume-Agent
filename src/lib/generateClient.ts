@@ -1,4 +1,5 @@
-// Browser client of POST /api/resume/generate: sends the request and delivers the validated SSE events.
+// Browser client of the streamed agent runs (POST /api/resume/generate, POST /api/experience/distill):
+// sends the request and delivers the validated SSE events.
 import { z } from "zod";
 import { wireEventSchema, type WireEvent } from "./generationEvents";
 import { createSseParser } from "./sseClient";
@@ -54,16 +55,19 @@ function parseEvent(data: string): WireEvent | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Resolves after RUN_FINISHED was delivered. Rejects with GenerateError on an error response,
- *  or when the stream ends without RUN_FINISHED. An abort rejects with the abort error itself. */
-export async function streamGeneration(
-  body: GenerateRequest, onEvent: (event: WireEvent) => void, opts?: { fetch?: typeof fetch; signal?: AbortSignal },
+export type StreamOptions = { fetch?: typeof fetch; signal?: AbortSignal };
+
+/** POSTs `body` as JSON to a streamed-run `endpoint`. Resolves after RUN_FINISHED was delivered. Rejects with
+ *  GenerateError on an error response, or when the stream ends without RUN_FINISHED. An abort rejects with the
+ *  abort error itself. */
+export async function streamRun(
+  endpoint: string, body: unknown, onEvent: (event: WireEvent) => void, opts?: StreamOptions,
 ): Promise<void> {
   const doFetch = opts?.fetch ?? fetch;
   const signal = opts?.signal;
   let res: Response;
   try {
-    res = await doFetch(ENDPOINT, {
+    res = await doFetch(endpoint, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
     });
   } catch (err) {
@@ -99,4 +103,8 @@ export async function streamGeneration(
     // Stops reading once RUN_FINISHED arrived (or on error); a stream that is already closed ignores this.
     reader.cancel().catch(() => {});
   }
+}
+
+export function streamGeneration(body: GenerateRequest, onEvent: (event: WireEvent) => void, opts?: StreamOptions): Promise<void> {
+  return streamRun(ENDPOINT, body, onEvent, opts);
 }

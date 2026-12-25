@@ -10,8 +10,8 @@
 |---|---|---|
 | planning | `planning` | 告诉模型怎样把一段自然语言流程拆成任务(plan)。 |
 | plan | `resume-generation` | 用自然语言写的"按 JD 生成简历"流程。`outputSkill` 指定由哪个 step skill 给出最终结果(`generate-resume`)。 |
-| step | `read-jd`、`analyze-jd`、`survey-experiences`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历。 |
-| knowledge | `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting` | 写作知识。step skill 在 `references` 里列出它们,正文会附在该 step skill 的 system prompt 后面。 |
+| step | `read-jd`、`analyze-jd`、`survey-experiences`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume`、`extract-highlights` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill。 |
+| knowledge | `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`、`star-q-extraction`、`resume-highlight-extraction` | 写作知识。step skill 在 `references` 里列出它们,正文会附在该 step skill 的 system prompt 后面。后两份(STAR-Q 拆分、找亮点与核实)只给 `extract-highlights` 用。 |
 
 **怎样改**:安装版不要直接改这里的文件(升级时会被覆盖)。把要改的 skill 目录整个复制到数据目录(`RESUME_AGENT_DATA_DIR`)的 `skills/` 下再改;数据目录里的 skill 与内置 skill 同名时,数据目录里的那份生效。从源码运行且没有设置数据目录时,数据目录就是仓库根目录,直接改这里即可。
 
@@ -51,6 +51,18 @@
 
 - 从 `generate-resume` 和 `refine-resume` 的 `skill.json` 的 `references` 里去掉 `"resume-one-page-fitting"`。去掉后能编译通过即算完成,不再检查页数和填充率。
 - 或者改写 `resume-one-page-fitting/SKILL.md` 开头的页数与填充率要求(目标是 `compile_document` 返回的 `pageCount` 为 1 且 `fillRatio` 不低于 0.9),例如改成两页。
+
+## 经历提取(`extract-highlights`)怎么改
+
+经历页点"提取 Highlights"或在对话里发消息时,应用总是跑 `extract-highlights` 这一个 skill(名字写在代码里),不经过规划。
+
+- **换模型档位**:改 `extract-highlights/skill.json` 的 `modelTier`(`fast`、`standard`、`strong`,对应设置页的快/中/强档模型)。默认是 `strong`。
+- **步数**:`maxSteps` 默认 3。这个 skill 没有工具,一次合格的提交一步就结束,多出的步数只用来在提交格式不合格时重试。
+- **提取的规矩**(怎么拆亮点、怎么量化、怎么写技能名):改 `star-q-extraction/SKILL.md` 和 `resume-highlight-extraction/SKILL.md`;bullet 的写法在 `resume-bullet-writing/SKILL.md`,它同时影响生成简历。
+- **每轮的做法和回复的内容**:改 `extract-highlights/SKILL.md`。
+- **不要改** `skill.json` 里 `output` 的字段名:页面按这些名字把结果填进亮点卡片,改名后结果会被当作格式不正确而丢弃。
+
+`.claude/skills/` 下同名的旧文件只给右下角的助手抽屉用,改它们不影响经历提取。
 
 ## 怎么改流程
 

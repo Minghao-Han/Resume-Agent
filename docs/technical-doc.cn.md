@@ -20,7 +20,7 @@
 | DB / ORM | `prisma` / `@prisma/client` | ^7.9.1 | generator 输出到 `src/generated/prisma`（非默认位置） |
 | | `@prisma/adapter-better-sqlite3` | ^7.9.1 | Prisma 7 的 driver adapter 模式，取代内置 query engine |
 | AI / Agent | `openai` | ^7.82.1 | 自研 agent 框架(`src/lib/framework/`)用它调用任何兼容 OpenAI 的接口;简历生成走这条路 |
-| | `@anthropic-ai/claude-agent-sdk` | ^0.3.220 | 经历蒸馏和悬浮助手仍走这个包(阶段 4、6 迁移);**没有**直接用 `@anthropic-ai/sdk`（原生 Messages API） |
+| | `@anthropic-ai/claude-agent-sdk` | ^0.3.220 | 只有悬浮助手仍走这个包(阶段 6 迁移;经历蒸馏已在阶段 4 迁到自建框架);**没有**直接用 `@anthropic-ai/sdk`（原生 Messages API） |
 | | `zod` | ^4.4.3 | API 路由入参校验 + agent 结构化输出校验 + MCP 工具 schema |
 | 编辑器/高亮 | `@uiw/react-codemirror` | ^4.25.11 | CodeMirror 6 的 React 封装 |
 | | `@codemirror/language` | ^6.12.4 | 仅用它的 `StreamLanguage`/`StreamParser` 搭自定义 Typst 高亮 |
@@ -46,7 +46,7 @@ src/app/                    App Router 页面 + API 路由
   settings/                  「设置」页(模型配置)
   api/
     assistant/               悬浮助手的对话接口（+ new-session, mentionables）
-    experience/distill/      经历蒸馏的对话接口（+ new-session）
+    experience/distill/      经历蒸馏的接口(SSE 流,每轮一次单任务运行)
     experiences/[id]/        经历 CRUD
     profile/                 个人信息 CRUD
     resume/generate/         生成简历接口:SSE 流式返回进度,只做接线,逻辑在 src/lib/agent/generateHandler.ts
@@ -68,22 +68,23 @@ src/lib/framework/           自研 agent 框架(不含简历业务知识):模�
 src/lib/settings/            模型配置的读写、校验、测试连接
 
 src/lib/agent/               框架之外的业务逻辑
-  runtime.ts / generateHandler.ts / generateDeps.ts / resumeWorkflow.ts / sse.ts
+  runtime.ts / generateHandler.ts / generateDeps.ts / resumeWorkflow.ts / sse.ts / streamedRun.ts
                              简历生成:运行时装配、接口处理、运行后的后处理、SSE
+  distillHandler.ts / distillWorkflow.ts
+                             经历蒸馏:接口处理、单任务运行 extract-highlights 并校验结果
   tools/                     简历生成的工具(fetch_url、list_experiences、get_highlights、
                              get_profile、get_template、compile_document)
   typstCheck.ts              编译并量出页数、填充率
   keywordCoverage.ts         关键词覆盖检查
   core.ts                    Claude Agent SDK 最底层：runAgentTurn，封装 SDK 的 query()
   assistant.ts                悬浮助手(Agent SDK)
-  starq.ts                    经历蒸馏（STAR-Q,Agent SDK）
   templateSanitize.ts             模板脱敏替换(get_template 工具在用)
   typstOutput.ts / typstServerCompile.ts   服务端 Typst 编译与文本处理（无 SDK 调用）
 
-skills/                      简历生成用的内置 skill(planning、plan、step、knowledge)和只给人看的 README.md
+skills/                      简历生成和经历蒸馏用的内置 skill(planning、plan、step、knowledge)和只给人看的 README.md
 
 prisma/                      schema.prisma + migrations/（10 个迁移,最新一个删除了 `ResumeTemplate.calibration`）
-.claude/                     CLAUDE.md（项目记忆）+ skills/（经历蒸馏和悬浮助手用的技能文档;生成简历不读这里）
+.claude/                     CLAUDE.md（项目记忆）+ skills/（悬浮助手读写的技能文档;生成简历和经历蒸馏不读这里）
 public/typst/                两个 wasm 二进制的拷贝目标（postinstall 生成，不进 git）
 scripts/copy-typst-wasm.mjs  postinstall 脚本
 storage/resumes/             已保存简历的 PDF 文件，按 <id>.pdf 平铺存放
@@ -113,9 +114,9 @@ storage/resumes/             已保存简历的 PDF 文件，按 <id>.pdf 平铺
 - **接口**:`POST /api/resume/generate` 返回 SSE,最后一个事件 `RUN_FINISHED` 带后处理(终稿编译、检查结果、关键词覆盖)之后的最终结果;生成后的修改是只跑 `refine-resume` 一个任务的单任务运行。
 - **模型配置**:设置页写入数据目录的 `.env`(权限 0600),每次运行时读取,不用重启。设置接口和生成接口只接受本机请求。
 
-## 5A. Claude Agent SDK 会话机制(经历蒸馏、悬浮助手)
+## 5A. Claude Agent SDK 会话机制(悬浮助手)
 
-本节描述仍走 Agent SDK 的部分(经历蒸馏、悬浮助手)。旧的简历生成(`resumeGen.ts`、`autoConverge.ts`)和模板分析(`templateCalibration.ts`、`charRange.ts`)代码已删除。
+本节描述仍走 Agent SDK 的部分(悬浮助手)。旧的简历生成(`resumeGen.ts`、`autoConverge.ts`)、模板分析(`templateCalibration.ts`、`charRange.ts`)和旧的经历蒸馏(`starq.ts`)代码已删除。
 
 ### 5.1 最底层：`runAgentTurn`（`src/lib/agent/core.ts`）
 
@@ -137,21 +138,20 @@ PROJECT_ROOT = process.cwd()   // 作为每次调用的 cwd，让 SDK 能加载�
 | 模块 | 用途 | system prompt | skills 白名单 | 工具白名单（canUseTool） |
 |---|---|---|---|---|
 | `assistant.ts` | 悬浮助手，改 `.claude/` 下的文件 | Claude Code 官方 preset + 追加说明 | 不设（靠 `settingSources` 让它能发现所有 skill） | `Read/Write/Edit`（路径必须在 `.claude/` 内）+ 自定义 MCP 工具 `delete_claude_file` |
-| `starq.ts` | 经历蒸馏对话 | 自定义 system prompt | `resume-highlight-extraction`、`star-q-extraction`、`resume-bullet-writing` | 仅 `mcp__starq__submit_highlights` + `Skill` |
 | `typstServerCompile.ts` / `typstOutput.ts` | 服务端 Typst 编译与文本清理 | 不涉及 SDK | — | — |
 
 
 ### 5.3 `canUseTool`：为什么必须存在
 
-这是全项目最重要的一条安全注释(最初写在已删除的 `resumeGen.ts` 里,`starq.ts` 里留有简短版本)：
+这是全项目最重要的一条安全注释(最初写在已删除的 `resumeGen.ts` 里;已删除的 `starq.ts` 里也有过简短版本,现在只剩 `assistant.ts` 用 Agent SDK)：
 
 > `tools`/`allowedTools` 只能限制 Claude Code **自带**的工具，**限制不了**通过 `settingSources` 继承进来的 MCP server 工具。曾经实测过：只设了 `tools: ["WebFetch", "Skill"]`、没设 `canUseTool` 的情况下，一次真实的生成调用直接调用了 `mcp__claude_ai_Google_Drive__create_file`，试图把简历写进用户真实的 Google Drive——而这和这个"窄用途" session 完全无关，本不该能碰到。
 
-因此每个业务模块都自己实现一个**默认拒绝（default-deny）的白名单** `canUseTool`，而不是尝试去"拉黑"所有已知的 MCP server——因为用户以后新装的任何 MCP 集成，若不用默认拒绝的思路，都会被无声地暴露给这些窄用途 session。两个模块的具体范围见上表最后一列。
+因此每个业务模块都自己实现一个**默认拒绝（default-deny）的白名单** `canUseTool`，而不是尝试去"拉黑"所有已知的 MCP server——因为用户以后新装的任何 MCP 集成，若不用默认拒绝的思路，都会被无声地暴露给这些窄用途 session。具体范围见上表最后一列。
 
 ### 5.4 skills 白名单机制
 
-`skills: string[]` 是 SDK 提供的选项，用来限定这次 session 只能"看到"并通过 `Skill` 工具调用列出的这几个技能——不是"user 全局的 `~/.claude/skills`"或"Claude Code 自带技能"，而是精确限定到这个工具自己 `.claude/skills/` 下的、和当前任务相关的那几份。`STARQ_SKILLS` 常量列出了经历蒸馏需要的技能名；`assistant.ts` 不设这个选项，因为它本身的职责就是管理 `.claude/skills/` 目录，需要能发现全部技能。
+`skills: string[]` 是 SDK 提供的选项，用来限定这次 session 只能"看到"并通过 `Skill` 工具调用列出的这几个技能——不是"user 全局的 `~/.claude/skills`"或"Claude Code 自带技能"，而是精确限定到这个工具自己 `.claude/skills/` 下的、和当前任务相关的那几份。(旧的经历蒸馏曾用它限定到三份提取技能;)`assistant.ts` 不设这个选项，因为它本身的职责就是管理 `.claude/skills/` 目录，需要能发现全部技能。
 
 `/api/assistant/mentionables` 路由则是**完全独立**的另一套逻辑：直接扫描磁盘上 `.claude/skills/` 目录（同时支持 `<name>/SKILL.md` 目录型和 `<name>.md` 扁平型两种布局），给悬浮助手的 `@` 自动补全提供候选列表——它和上面 SDK 的 `skills` 白名单没有直接关系，只是恰好都在读同一个目录。
 
@@ -212,7 +212,7 @@ PROJECT_ROOT = process.cwd()   // 作为每次调用的 cwd，让 SDK 能加载�
 
 ## 11. 其它值得记录的机制
 
-**Session ID 存哪：数据库列 vs. localStorage**——`Experience.sessionId`、`GeneratedResume.sessionId` 都存成数据库字段，因为这两类对话都绑定着一条具体的、永久的数据记录（某条经历的蒸馏对话、某份简历的定制对话），只要这条记录还在，就应该能在任何时候重新打开、无缝续接。悬浮助手则相反——它不属于任何一条具体数据，是一个跨页面的全局小工具，所以它的 `{sessionId, messages}` 存在浏览器 `localStorage`（key: `resume-agent:assistant-drawer`），另外还单独存了一个 `resume-agent:assistant-drawer-y` 记录它被拖拽到的垂直位置。
+**Session ID 存哪：数据库列 vs. localStorage**——`Experience.sessionId`、`GeneratedResume.sessionId` 是数据库字段，当初因为这两类对话都绑定着一条具体的、永久的数据记录（某条经历的蒸馏对话、某份简历的定制对话）。生成简历和经历蒸馏迁到自建框架后都不再读写这两列（对话本身随记录存在 `chatHistory` 里，每次请求由页面带上），列保留到阶段 6 清理。悬浮助手则相反——它不属于任何一条具体数据，是一个跨页面的全局小工具，所以它的 `{sessionId, messages}` 存在浏览器 `localStorage`（key: `resume-agent:assistant-drawer`），另外还单独存了一个 `resume-agent:assistant-drawer-y` 记录它被拖拽到的垂直位置。
 
 **Typst 语法高亮**（`src/lib/typstLanguage.ts`）——明确是一个轻量的手写 tokenizer，不是完整语法解析：基于 `@codemirror/language` 的 `StreamLanguage.define`，状态只跟踪"是否在块注释里"这一个标志位。能识别：块/行注释、行首 `=` 开头的标题、字符串、`$...$` 数学（不处理嵌套 `$`）、`` `代码` `` raw span、`<label>`、`@citation`、`#`（代码模式入口，标成 keyword）、带 Typst 单位后缀的数字（`pt/em/cm/mm/in/fr/deg/rad/%`）、固定关键字集合（`let/set/show/import/include/if/else/for/while/return/break/continue/in/not/and/or/none/auto/true/false/as/context`），以及 `*粗体*`/`_斜体_`。源码自己的注释也承认"不是完整语法，只是刚好够让模板编辑器可读"。
 

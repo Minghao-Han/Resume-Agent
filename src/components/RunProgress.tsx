@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { phaseLabel, type RunView, type StepEntry, type TaskView } from "@/lib/runView";
-import { isTaskExpanded, runInProgress, taskStatusLabel, taskUsageText } from "@/lib/generatePageView";
+import { phaseLabel, type RunOutcome, type RunView, type StepEntry, type TaskView } from "@/lib/runView";
+import { isTaskExpanded, modelTierLabel, runInProgress, taskStatusLabel, taskUsageText } from "@/lib/generatePageView";
 
 const STAY_HINT = "请勿离开页面(离开不会停止运行,但本次结果会丢失)";
 const LOST_NOTE = "连接中断,以下是中断前的进度";
@@ -57,6 +57,7 @@ function TaskRow({ task, expanded, live, onToggle }: { task: TaskView; expanded:
           {task.index}. {task.title}
         </span>
         {task.skill && <span className="shrink-0 font-mono text-xs text-neutral-500">{task.skill}</span>}
+        {task.modelTier && <span className="shrink-0 text-xs text-neutral-500">{modelTierLabel(task.modelTier)}</span>}
         {task.generated && (
           <span className="shrink-0 rounded bg-amber-100 px-1 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-200">新生成</span>
         )}
@@ -78,8 +79,8 @@ function TaskRow({ task, expanded, live, onToggle }: { task: TaskView; expanded:
   );
 }
 
-/** The progress panel of /generate. `connectionLost`: the stream broke off before RUN_FINISHED. */
-export function RunProgress({ view, connectionLost = false }: { view: RunView; connectionLost?: boolean }) {
+/** The progress panel of /generate and /experience. `connectionLost`: the stream broke off before RUN_FINISHED. */
+export function RunProgress({ view, connectionLost = false }: { view: RunView<RunOutcome>; connectionLost?: boolean }) {
   // Only the tasks the user expanded or collapsed by hand; the page remounts this per run.
   const [userChoice, setUserChoice] = useState<Record<number, boolean>>({});
   if (view.phase === "idle") return null;

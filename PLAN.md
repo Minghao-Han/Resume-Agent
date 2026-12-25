@@ -14,7 +14,7 @@
 |---|---|---|---|
 | 2 | 框架核心 | 模型调用、工具、skill 加载、ReAct、规划、skill 解析、调度器、结果表、事件流与日志(已完成) | `docs/design/backend/agent-framework.md` |
 | 3 | 简历生成迁移 | `/api/resume/generate` 走新框架,生成页用 SSE 实时显示进度并支持对话修改;设置页面;内置 skill 放在 `skills/`;删除模板分析功能及其数据;删除旧的生成实现(已完成) | 同上(第 5.5、9、10 节);`docs/design/frontend.md` |
-| 4 | 经历提炼迁移 | 每轮对话是一次单任务运行 | 待写 |
+| 4 | 经历提炼迁移 | `/api/experience/distill` 走新框架:每轮对话是 step skill `extract-highlights` 的一次单任务运行(HTTP 调用设置页配置的模型),经历页用 SSE 实时显示进度;提取类 knowledge 放进 `skills/`;删除 `starq.ts` 和清空会话接口(已完成) | `docs/design/backend/agent-framework.md`(第 7.8、7.9、10 节);`docs/design/frontend.md` 第 8 节 |
 | 5 | 工具暴露为 MCP server | 同一批工具可被外部 MCP 客户端调用 | 待写 |
 | 6 | 助手抽屉迁移并移除 Agent SDK | 抽屉用新框架和文件工具;删除 `@anthropic-ai/claude-agent-sdk` | 待写 |
 | 7 | 端到端测试 | 用真实模型跑核心路径(生成一份简历、继续修改一次),核对能编译、无编造 | 待写 |

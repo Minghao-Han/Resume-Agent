@@ -1,6 +1,6 @@
 # Agent 框架与简历生成工作流
 
-状态:阶段 2(框架核心)和阶段 3(简历生成迁移)已实现。覆盖 `PLAN.md` 的这两个阶段;实现中与原设计不一致之处已改进正文,并在 Decisions 里逐条记下。阶段 3 的实现计划是 `docs/superpowers/plans/2026-12-24-resume-generation-migration.md`,页面细节见 `docs/design/frontend.md`。
+状态:阶段 2(框架核心)、阶段 3(简历生成迁移)和阶段 4(经历提炼迁移,见 7.8、7.9 和第 10 节)已实现。覆盖 `PLAN.md` 的这三个阶段;实现中与原设计不一致之处已改进正文,并在 Decisions 里逐条记下。阶段 3 的实现计划是 `docs/superpowers/plans/2026-12-24-resume-generation-migration.md`,页面细节见 `docs/design/frontend.md`。
 
 标注为 **[我的判断]** 的条目是 Claude 补充的,不是用户明确说过的,审阅时请重点看。
 
@@ -28,7 +28,7 @@
 
 - 跨简历的记忆;对话存库;历史压缩。
 - 网络搜索;Word 等其他输出格式。
-- 把工具暴露为 MCP server(阶段 5);经历提炼、助手抽屉的迁移(阶段 4、6)。
+- 把工具暴露为 MCP server(阶段 5);助手抽屉的迁移(阶段 6)。经历提炼已在阶段 4 迁移(7.9)。
 - 模板分析:功能删除,不迁移(见 9.1)。
 - 多 agent 协作;执行中向用户提问。
 
@@ -47,7 +47,7 @@
 - 新增依赖只有 `openai`,开发依赖只有 `vitest`(均已获同意)。YAML 解析、JSON Schema 校验等都不得引入新依赖。
 - 新增 `npm run check` 脚本:类型检查 + lint + 测试。
 - 应用是本地单用户、通过 npm 分发。不引入需要常驻的外部服务。
-- 不保留新旧两套并存(用户指定):某条流程迁到新框架时,它的旧实现和与新版冲突的界面在同一步删除,不设切换开关。尚未迁移的流程(经历提取、助手抽屉)在各自的阶段之前继续用 Agent SDK。
+- 不保留新旧两套并存(用户指定):某条流程迁到新框架时,它的旧实现和与新版冲突的界面在同一步删除,不设切换开关。尚未迁移的流程(助手抽屉)在它的阶段之前继续用 Agent SDK;经历提取已在阶段 4 迁移,旧实现同一步删除。
 - 质量把关的方式(用户指定):开发全程用单元测试,外部依赖全部 mock;全部做完后再跑消耗真实 token 的端到端测试,只跑核心路径(生成一份简历、继续修改一次)。不做新旧对比的评测集。"不编造"这条反目标由端到端测试里的事实核对把守,运行时只有 `review-resume` 报告,不拦截。
 
 ## 4. 考虑过的做法
@@ -209,15 +209,17 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 
 所有 skill 都不再放在 `.claude/` 下(用户指定)。knowledge 也在 `skills/` 里:把现有 `.claude/skills/` 下的写作指导复制过来作为内置 knowledge。
 
-过渡期的后果 **[我的判断]**:阶段 6 之前,助手抽屉仍读写 `.claude/skills/` 里的旧副本,经历提取(阶段 4 之前)也仍读它。也就是说,这期间通过抽屉做的修改不影响新框架;要改新框架的行为,直接编辑 `skills/` 下的文件。复制时不是照搬:提取其中仍然有用的内容,与新流程冲突的部分(如把"必须一页"当硬性规则的表述)改写或去掉。只被已删除流程使用的旧 skill 随该流程一起删除。
+过渡期的后果 **[我的判断]**:阶段 6 之前,助手抽屉仍读写 `.claude/skills/` 里的旧副本(经历提取在阶段 4 之前也读它,阶段 4 起改用 `skills/` 下的副本)。也就是说,这期间通过抽屉做的修改不影响新框架;要改新框架的行为,直接编辑 `skills/` 下的文件。复制时不是照搬:提取其中仍然有用的内容,与新流程冲突的部分(如把"必须一页"当硬性规则的表述)改写或去掉。只被已删除流程使用的旧 skill 随该流程一起删除。
 
 阶段 3 实际的内置 knowledge:`resume-jd-reading`(读 JD、内容取舍、按标签选亮点、工作经历优先于项目)、`resume-bullet-writing`(bullet 写法)、`resume-typst-writing`(数据隔离、尊重模板、时间倒序、技能区、加粗、Typst 转义;原 `resumeGen.ts`(已删除)system prompt 的规则在这里)、`resume-one-page-fitting`(一页且填充率不低于 0.9 的压缩与填充做法)。
+
+阶段 4 新增的内置 knowledge:`star-q-extraction`(把原文拆成 STAR-Q 亮点、标签、按行业标准名称记录技能)和 `resume-highlight-extraction`(五个视角、绝不编造数字、核实纪律、待确认清单与优先顺序),分别取自 `.claude/skills/` 的同名旧 skill。规则照搬,只改了交叉引用和与新流程不符的工具与输出格式说明:提交方式从 `submit_highlights` 工具改为任务的结果;待确认的事项写进回复,不在亮点内容里加 `[TO CONFIRM]` 标记(亮点内容会原样保存);"逐条起草、确认后再下一条"改为每轮提交完整列表、在回复里追问、下一轮再改。
 
 `.claude/skills/` 本阶段一个也没删,因为这个目录还有人用:
 
 | 旧 skill | 仍在用它的 |
 |---|---|
-| `resume-highlight-extraction`、`star-q-extraction`、`resume-bullet-writing` | 经历提取(`starq.ts`,阶段 4 迁移) |
+| `resume-highlight-extraction`、`star-q-extraction`、`resume-bullet-writing` | 已没有代码加载它们(经历提取在阶段 4 改用 `skills/` 下的副本,`starq.ts` 已删除);留在助手抽屉读写的目录里 |
 | `resume-content-and-jd-reading`、`resume-generation`、`resume-one-page-fitting` | 已没有代码加载它们(旧的生成代码已删除);它们留在助手抽屉读写的目录里,随阶段 6 一起清理 |
 | 全部 | 助手抽屉读写这个目录(阶段 6 迁移);npm 包的 `files` 仍包含它 |
 
@@ -570,20 +572,57 @@ sequenceDiagram
 | 入口 | 过程 | 用在哪 |
 |---|---|---|
 | 按 plan 运行 | 规划(或读缓存)→ 任务 0 → 调度执行 | 简历生成 |
-| 单任务运行 | 直接用指定的 step skill 跑一次 ReAct,不经过规划、任务 0 和调度 | 生成后的修改;经历提取(阶段 4) |
+| 单任务运行 | 直接用指定的 step skill 跑一次 ReAct,不经过规划、任务 0 和调度 | 生成后的修改(`refine-resume`);经历提取(`extract-highlights`,阶段 4) |
 
 单任务运行除了运行输入,还接受一段"之前的对话"(由前端带上),放在本次用户消息之前。结果同样写入只有一项的结果表,事件流和日志与按 plan 运行相同。
 
-经历提取的详细设计属于阶段 4,这里只确认框架能承载它,不需要再改框架:
+经历提取在阶段 4 按下表迁移到框架上(详细设计见 7.9,接口见第 10 节),框架本身没有改动:
 
-| 经历提取的特点 | 现在怎么做 | 在新框架里 |
+| 经历提取的特点 | 阶段 4 之前(Agent SDK) | 在新框架里(已实现) |
 |---|---|---|
 | 多轮对话,模型会追问(如缺少量化数字时) | 靠 Agent SDK 的会话续接 | 每一轮是一次单任务运行。追问写在本轮结果的回复文字里,发生在两次运行之间,不是执行中途提问,所以与"执行中不询问用户"不冲突 |
 | 每轮都返回完整的亮点列表和一段回复 | 模型调用 `submit_highlights` 工具 | step skill 的结果格式为"亮点列表 + 回复文字",用 `submit_result` 提交 |
-| 用户在页面上手动改过亮点,或 @ 指定某一条 | 页面把当前亮点列表拼进消息 | 作为运行输入传入,不变 |
+| 用户在页面上手动改过亮点,或 @ 指定某一条 | 页面把当前亮点列表拼进消息 | 作为运行输入 `currentHighlights`、`mentionedIndexes` 传入 |
 | 对话在刷新后还能继续 | 对话已随经历存在数据库里,另存了 SDK 的会话 id | 页面把已保存的对话随请求带上即可,不再需要会话 id |
 | 保存到数据库 | 用户在页面上点保存,模型不直接写库 | 不变,所以不需要写工具 |
 | 引用提取类的写作知识 | 靠 SDK 加载 skills | step skill 的 `references` |
+
+### 7.9 经历提取工作流(阶段 4)
+
+`/experience` 页面点"提取 Highlights"或在对话里发消息,都是一次单任务运行:`POST /api/experience/distill` 用固定的内置 step skill `extract-highlights` 调用 `runtime.runSingleTask`,模型是 `/settings` 里配置的强档模型,过程通过 SSE 实时显示在与生成页相同的进度面板里。应用只用这个写在代码里的名字走单任务入口,名字从不取自请求或模型(与 `refine-resume` 相同)。
+
+| skill | 档次 | 步数上限 | 工具 | 结果 | 引用的 knowledge |
+|---|---|---|---|---|---|
+| `extract-highlights` | strong | 3 | 无 | `reply`(给用户的中文回复)、`highlights[]`(每条 `title`、`situation`、`task`、`action`、`result`、`quantify`、`resumeBullet` 为字符串,`tags`、`skills` 为字符串数组,九项都必填) | `resume-highlight-extraction`、`star-q-extraction`、`resume-bullet-writing` |
+
+- 档次取 strong:提取的质量决定了经历库里所有亮点和 bullet 的质量,阶段 4 之前用的也是 Claude Code 的默认(强)模型;每轮只有一次模型调用,代价可接受。
+- 步数上限 3:没有工具,第一次提交合格时一步就结束;不合格的提交会被框架退回并说明原因,3 步留出两次重试,之后还有框架的最后一次强制提交。结果格式只有字符串和字符串数组,让第一次就合格成为常态。
+- 运行输入是 `{ experience: { type, title, org, rawInput }, message, currentHighlights, mentionedIndexes }`。`message` 为空表示全新提取;不为空表示按用户这一轮的要求修改,此时以 `currentHighlights`(带 `index`,反映页面上的手动修改)为准,点名的亮点只改那几条,其余原样带回。每一轮都带上原文,清空过对话也不会丢掉材料。
+- 多轮对话:页面把保存的对话(最近 20 条)作为 `history` 随请求发来,服务端用 zod 校验条数和长度;服务端不保存任何对话状态,也不再需要 SDK 的会话 id。
+- 运行结果先用 zod 校验成 `{ reply, highlights }` 才交给页面;不合格时这一轮算失败,页面上的亮点不变。
+- 保存仍由用户在页面上点"保存",走原来的 `/api/experiences` 接口,亮点的数据形状不变;模型不写库,所以不需要写工具。
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant P as /experience 页面
+    participant A as POST /api/experience/distill
+    participant R as AgentRuntime
+    participant M as 强档模型
+    U->>P: 点"提取 Highlights",或在对话里发消息(可 @ 亮点)
+    P->>A: experience、message、当前亮点、点名序号、最近 20 条对话
+    A->>A: 本机检查、JSON、zod 校验、模型配置
+    A-->>P: SSE 开始
+    A->>R: runSingleTask("extract-highlights", 输入, 对话)
+    R-->>P: RUN_STARTED、TASK_STARTED(含模型档次)
+    R->>M: system prompt(skill 正文 + 三份 knowledge)+ 对话 + 运行输入
+    M-->>R: submit_result { reply, highlights }
+    R-->>P: TASK_COMPLETED
+    A->>A: zod 校验结果
+    A-->>P: RUN_FINISHED { status, reply, highlights, usage, tasks }
+    P->>P: 亮点填进左侧列表,回复追加到对话
+    U->>P: 点"保存"(原有接口,不变)
+```
 
 ## 8. 事件系统与钩子
 
@@ -790,6 +829,31 @@ flowchart LR
 - 不再有"多轮中选最佳一轮"的展示:新流程只有一个最终结果,中间的尝试体现在事件流里。
 - 用量显示 token 和耗时,不显示费用。
 
+`POST /api/experience/distill`(阶段 4)
+
+处理函数在 `src/lib/agent/distillHandler.ts`,工作流在 `distillWorkflow.ts`,真实依赖的接线与生成接口共用 `generateDeps.ts`,路由文件只做转发。两个接口共用 `streamedRun.ts` 里的请求检查(`checkRunRequest`)和 SSE 流(`streamRunResponse`)。
+
+请求体(zod,`distillBodySchema`):
+
+| 字段 | 说明 |
+|---|---|
+| `experience` | `{ type: "intern" \| "project", title, org, rawInput }`;标题和公司名最多 500 字符,原文最多 50000 字符 |
+| `message` | 去掉首尾空白,缺省为空字符串,最多 20000 字符;为空表示全新提取,此时 `rawInput` 不能为空 |
+| `highlights` | 页面上当前的亮点,缺省为空,最多 50 条;缺的内容按空值补齐,`id` 不交给模型 |
+| `mentionedIndexes` | 点名的亮点序号(非负整数),缺省为空;每个都必须小于 `highlights` 的条数 |
+| `history` | `{ role, content }` 的数组,缺省为空,最多 200 条,每条最多 60000 字符(装得下一次提取时带原文的消息) |
+
+检查顺序与错误同生成接口的前四步:403、415、400(`issues` 只列字段名;原文和消息都为空时 `error` 是"经历原文为空,请先粘贴经历描述。",其余是"请求内容不合法。")、400 `{ error, missing }`(模型配置不完整);读配置出错时 500。
+
+响应:与生成接口相同的 SSE 帧和事件类型。最后一个事件 `RUN_FINISHED` 的 `data` 是 `DistillResult`(`src/lib/distillResult.ts`,前后端共用):
+
+| 字段 | 说明 |
+|---|---|
+| `status` | `succeeded` / `failed` |
+| `error` | 失败原因(仅失败时);结果格式不合格时为"提取结果的格式不正确,没有更新亮点。" |
+| `reply`、`highlights` | 仅成功时;亮点字段名与保存的 `Highlight` 相同 |
+| `usage`、`tasks` | 同生成接口 |
+
 ## 11. 类型
 
 ```mermaid
@@ -889,9 +953,11 @@ skills/                   内置 skill(随 npm 包发布,generated/ 除外)
   planning/               planning skill
   resume-generation/      plan skill(outputSkill: generate-resume)
   read-jd/ analyze-jd/ survey-experiences/ select-highlights/
-  generate-resume/ review-resume/ refine-resume/          step skill
+  generate-resume/ review-resume/ refine-resume/
+  extract-highlights/                                     step skill
   resume-jd-reading/ resume-bullet-writing/
-  resume-typst-writing/ resume-one-page-fitting/          knowledge skill
+  resume-typst-writing/ resume-one-page-fitting/
+  star-q-extraction/ resume-highlight-extraction/         knowledge skill
 src/lib/settings/
   envFile.ts              .env 文本的解析与按键更新(纯函数)
   llmSettings.ts          LlmSettingsStore、保存校验、测试连接
@@ -902,28 +968,35 @@ src/lib/agent/            框架之外的简历业务
   typstCheck.ts           编译并量出页数、填充率、字数
   resumeWorkflow.ts       发起生成 / 修改,以及运行后的后处理
   sse.ts                  框架事件转 SSE、预览截断、密钥脱敏
+  streamedRun.ts          两个运行接口共用的请求检查和 SSE 流
   generateHandler.ts      POST /api/resume/generate 的处理函数
-  generateDeps.ts         上面的真实依赖接线(不含逻辑)
+  distillWorkflow.ts      经历提取的一轮:单任务运行 extract-highlights 并校验结果
+  distillHandler.ts       POST /api/experience/distill 的处理函数
+  generateDeps.ts         两个处理函数的真实依赖接线(不含逻辑)
   tools/policy.ts         标记常量与隔离策略 RESUME_SKILL_POLICY
   tools/resumeData.ts     数据读取接口与 Prisma 实现
   tools/dataTools.ts      list_experiences、get_highlights、get_profile、get_template
   tools/fetchUrl.ts       fetch_url
   tools/compileDocument.ts  compile_document
   tools/index.ts          buildResumeTools:把全部工具注册进一个 ToolRegistry
-  (starq.ts、assistant.ts、core.ts 仍是 Agent SDK 实现;旧的生成和模板分析代码已删除,见 9.1)
+  (assistant.ts、core.ts 仍是 Agent SDK 实现;旧的生成和模板分析代码已删除,见 9.1;starq.ts 已在阶段 4 删除)
 src/lib/
   localOnly.ts            只接受本机请求的检查(设置接口和生成接口共用)
   generationEvents.ts     前后端共用:最终结果与 SSE 事件的类型和 zod schema
   sseClient.ts            SSE 文本解析
-  generateClient.ts       发生成请求并逐条回调事件
-  runView.ts              把事件折叠成页面状态的 reducer
+  generateClient.ts       发运行请求(streamRun;生成页用 streamGeneration)并逐条回调事件
+  runView.ts              把事件折叠成页面状态的 reducer(按页面的最终结果格式生成)
   generatePageView.ts     生成页和进度面板用的纯显示函数
+  distillResult.ts        前后端共用:经历提取的最终结果类型和 zod schema
+  experienceDistill.ts    经历页发请求、拼请求体、处理结果的纯函数
 src/components/RunProgress.tsx         进度面板(纯展示)
 src/app/settings/page.tsx              设置页面
 src/app/api/settings/llm/route.ts      GET、PUT
 src/app/api/settings/llm/test/route.ts POST
 src/app/api/resume/generate/route.ts   只调用 generateHandler
+src/app/api/experience/distill/route.ts  只调用 distillHandler
 src/app/generate/page.tsx              生成页
+src/app/experience/page.tsx            经历页
 <数据目录>/.env                         模型配置(权限 0600)
 <数据目录>/skills/                      用户修改的和 generated/
 <数据目录>/storage/agent/               plan-cache/<plan 名>.json、runs/<runId>.jsonl
@@ -932,7 +1005,7 @@ src/app/generate/page.tsx              生成页
 ## 13. 依赖
 
 - 依赖:`openai`(新增)、`zod`、Prisma、现有的 `typstServerCompile.ts`、`typstOutput.ts`、`templateSanitize.ts`、`keywordCoverage.ts`、`dotenv`(已有依赖,用于读写配置文件)。
-- 被依赖:`/api/resume/generate`;之后的阶段 4、5、6。
+- 被依赖:`/api/resume/generate`、`/api/experience/distill`;之后的阶段 5、6。
 - 数据库结构只有一处变化:删除 `ResumeTemplate.calibration` 列(9.1);其余不变。
 
 ## 14. 留给实现者
@@ -1042,7 +1115,16 @@ src/app/generate/page.tsx              生成页
 - 已知限制:模型不能用已存在的生成 skill 的名字重新生成一个 skill,保持现状:"生成的 skill 只能用新名字写入 `generated/`"是保护人写 skill 不被遮蔽或覆盖的规则,本阶段不削弱。
 - 每次运行新建一个 `ToolRegistry` 和一个 `EventBus`,全部工具注册在同一个注册表里:运行之间不共享状态;skill 校验每次都检查所有 step skill 引用的工具。
 - 模板分析功能及 `calibration` 列整体删除(owner 决定):删除的是 `/api/templates/[id]/analyze` 路由、`templateCalibration.ts`、`autoConverge.ts`、`charRange.ts`、`resumeGen.ts`,`core.ts` 里只给旧生成代码用的 `extractFencedBlock`、`AgentTurnUsage`、`ZERO_USAGE` 和 `AgentTurnResult.usage`/`structuredOutput`,`typstServerCompile.ts` 的 `measureRealPageHeight`,模板接口对 `calibration` 的置空写入,以及数据库的 `ResumeTemplate.calibration` 列(迁移 `20261224120000_drop_template_calibration`);此前阶段 3 还删除了旧的生成路由实现、生成页的多轮结果与两个篇幅按钮、模板页的分析 UI、`TypstCompileInfo.fillRatio` 及其测量、`core.ts` 里没人用的 `extractAllFencedBlocks`(见 9.1)。原计划是保留模板分析代码并标 deprecated;owner 改为删除,因为一页不再是系统要求,这套代码和数据不会再用上。
-- 经历提取和助手抽屉仍用 Agent SDK,`.claude/skills/` 一个也没删:它们分别在阶段 4、6 迁移;经历提取仍加载其中三份,助手抽屉读写整个目录(见 6.1)。
+- 助手抽屉仍用 Agent SDK,`.claude/skills/` 一个也没删:抽屉在阶段 6 迁移,它读写整个目录(见 6.1)。阶段 3 时经历提取也还用 Agent SDK,阶段 4 已迁移(见下)。
+- 经历提取改走框架,HTTP 调用设置页配置的模型(阶段 4,owner 要求"我要 http call",并抱怨原来"用的什么模型,过程中没有一点提示"):每轮是 `extract-highlights` 的单任务运行,进度通过与生成页相同的 SSE 事件和进度面板显示,任务行标出所用的模型档次。同一步删除了 `starq.ts`(及其测试)和 `POST /api/experience/distill/new-session`:没有 CLI 会话要删了,"清空对话"只清页面上的对话。
+- 经历提取不再写 `Experience.sessionId`(列保留,数据库结构不动):页面不再发送它,已保存的旧值留在库里,没有代码读它。
+- 经历提取每轮都把原文 `rawInput` 放进运行输入,而不只在第一轮:旧流程靠 CLI 会话记住原文,现在服务端不存对话,清空过对话或只发最近 20 条时模型仍要能核对原文,"不编造"才有依据。
+- 经历提取的 `history` 每条最多 60000 字符,而不是与消息相同的 20000:提取那一轮存进对话的用户消息带着整段原文(最多 50000 字符),否则下一轮会被 400 拒绝;页面只发最近 20 条(框架也只用这么多),不会撞上 200 条的上限。
+- 点名的亮点序号超出当前列表时 400,而不是悄悄忽略:页面已经去掉了无效的序号,服务端收到就说明请求有误。
+- 结果里的亮点不保留 `id`,保存时按新行写入(与阶段 4 之前相同):模型提交的是完整列表,无法可靠对应到原来的行。
+- 生成和提取两个接口的请求检查和 SSE 流抽成 `streamedRun.ts`,进度面板的 reducer 改为按结果格式生成(`createRunViewReducer`),浏览器端的流读取抽成 `streamRun`:两条流程的事件和检查完全相同,只有最终结果的格式不同。
+- 进度面板的任务行加上模型档次("强档模型"等,取自 `TASK_STARTED` 的 `modelTier`),生成页也一样:owner 要看到用的是哪个模型;具体模型名在设置页里,事件里只有档次。
+- 新增的 step skill 会出现在 plan 运行时任务 0 的候选列表里,并改变 plan 缓存的键:生成流程会重新规划一次;`extract-highlights` 的说明只针对经历原文,不会被绑定到生成流程的任务上。
 - `core.ts` 仍被 `typstServerCompile.ts` 引用(取 `PROJECT_ROOT`),所以 `compile_document` 间接加载了 Agent SDK,留到阶段 6 移除 SDK 时处理:本阶段不得改动 `core.ts` 的 Agent SDK 部分。
 
 ## Open questions
@@ -1058,4 +1140,5 @@ src/app/generate/page.tsx              生成页
 7. `src/lib/settings/llmSettings.ts` 的 `LLM_ENV_KEYS` 是没人用的导出。
 8. 生成接口拒绝超过 200 条的 `history`(400);对话非常长时页面会收到这个错误,而不是只发最近的若干条。
 9. 设置页、生成页、模板页的新界面除 owner 外还没有人在浏览器里核对过。
-10. `.claude/skills/` 里已没有代码加载的 `resume-content-and-jd-reading`、`resume-generation`、`resume-one-page-fitting` 是现在删,还是等阶段 6。
+10. `.claude/skills/` 里已没有代码加载的旧 skill(阶段 4 起还包括 `resume-highlight-extraction`、`star-q-extraction`,`resume-bullet-writing` 也已没有代码加载)是现在删,还是等阶段 6。
+11. 经历页的新界面(流式进度、缺配置提示)除 owner 外还没有人在浏览器里核对过。

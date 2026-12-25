@@ -1,4 +1,4 @@
-// Turns framework events into the server-sent events the generation page reads.
+// Turns framework events into the server-sent events the /generate and /experience pages read.
 import type { AgentEvent, EventSubscriber } from "@/lib/framework";
 import { UI_PREVIEW_CHARS, type GenerationResult, type WireEvent } from "@/lib/generationEvents";
 
@@ -36,11 +36,12 @@ export function encodeSse(event: WireEvent): string {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
 
-export type SseChannel = {
+/** `R` is the RUN_FINISHED data of the endpoint (GenerationResult for /api/resume/generate). */
+export type SseChannel<R extends WireEvent["data"] = GenerationResult> = {
   response: Response;
   subscriber: EventSubscriber;
   /** Sends RUN_FINISHED, then closes; safe to call after a disconnect, and only the first call counts. */
-  finish(result: GenerationResult): void;
+  finish(result: R): void;
 };
 
 /** Removes every occurrence of `secret`, raw or JSON-escaped, from a frame. */
@@ -51,7 +52,9 @@ function redactor(secret: string | undefined): (frame: string) => string {
 }
 
 /** `secret` (the API key) is scrubbed from every frame as a last line of defence. */
-export function createSseChannel(options: { secret?: string } = {}): SseChannel {
+export function createSseChannel<R extends WireEvent["data"] = GenerationResult>(
+  options: { secret?: string } = {},
+): SseChannel<R> {
   const encoder = new TextEncoder();
   const redact = redactor(options.secret);
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;

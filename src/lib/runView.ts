@@ -1,21 +1,25 @@
-// Pure reducer from generation wire events to the progress view of the /generate page.
+// Pure reducer from run wire events to the progress view shared by /generate and /experience.
 import { z } from "zod";
 import { generationResultSchema, type GenerationResult, type WireEvent } from "./generationEvents";
+
+export type ModelTier = "fast" | "standard" | "strong";
+/** What the progress panel needs from a run's final result; each page has its own full result shape. */
+export type RunOutcome = { status: "succeeded" | "failed" };
 
 export type StepEntry = { seq: number; kind: "thinking" | "tool" | "observation"; text: string; tool?: string; isError?: boolean };
 
 export type TaskView = {
-  index: number; title: string; skill: string; generated: boolean;
+  index: number; title: string; skill: string; generated: boolean; modelTier?: ModelTier;
   status: "pending" | "running" | "succeeded" | "failed" | "skipped";
   error?: string; entries: StepEntry[]; durationMs?: number; inputTokens?: number; outputTokens?: number;
 };
 
-export type RunView = {
+export type RunView<R extends RunOutcome = GenerationResult> = {
   phase: "idle" | "planning" | "resolving" | "running" | "done";
-  fromCache: boolean | null; tasks: TaskView[]; result: GenerationResult | null; lastSeq: number;
+  fromCache: boolean | null; tasks: TaskView[]; result: R | null; lastSeq: number;
 };
 
-export const initialRunView: RunView = { phase: "idle", fromCache: null, tasks: [], result: null, lastSeq: 0 };
+export const initialRunView: RunView<never> = { phase: "idle", fromCache: null, tasks: [], result: null, lastSeq: 0 };
 
 const runStartedSchema = z.union([z.object({ plan: z.string() }), z.object({ skill: z.string() })]);
 const planReadySchema = z.object({
@@ -23,7 +27,9 @@ const planReadySchema = z.object({
   fromCache: z.boolean(),
 });
 const skillsResolvedSchema = z.object({ bindings: z.record(z.string(), z.string()), generated: z.array(z.string()) });
-const taskStartedSchema = z.object({ title: z.string(), skill: z.string() });
+const taskStartedSchema = z.object({
+  title: z.string(), skill: z.string(), modelTier: z.enum(["fast", "standard", "strong"]).optional(),
+});
 const thinkingSchema = z.object({ text: z.string() });
 const toolInvokedSchema = z.object({ tool: z.string(), args: z.string().optional() });
 const toolObservationSchema = z.object({ tool: z.string(), isError: z.boolean(), result: z.string().optional() });
@@ -40,20 +46,20 @@ function newTask(index: number, title: string, skill = ""): TaskView {
 }
 
 /** Replaces task `index` with `change(task)`; returns null when the run has no such task. */
-function updateTask(view: RunView, index: number | undefined, change: (task: TaskView) => TaskView): TaskView[] | null {
+function updateTask(view: RunView<RunOutcome>, index: number | undefined, change: (task: TaskView) => TaskView): TaskView[] | null {
   const at = view.tasks.findIndex((t) => t.index === index);
   if (at === -1) return null;
   return view.tasks.map((task, i) => (i === at ? change(task) : task));
 }
 
-function addEntry(view: RunView, event: WireEvent, entry: Omit<StepEntry, "seq">): TaskView[] | null {
+function addEntry(view: RunView<RunOutcome>, event: WireEvent, entry: Omit<StepEntry, "seq">): TaskView[] | null {
   return updateTask(view, event.taskIndex, (task) => ({ ...task, entries: [...task.entries, { seq: event.seq, ...entry }] }));
 }
 
 /** The next view, or null when the event does not apply (wrong data shape, unknown task). */
-function apply(view: RunView, event: WireEvent): RunView | null {
-  const next = (fields: Partial<RunView>): RunView => ({ ...view, ...fields, lastSeq: event.seq });
-  const withTasks = (tasks: TaskView[] | null, fields: Partial<RunView> = {}) => (tasks ? next({ ...fields, tasks }) : null);
+function apply<R extends RunOutcome>(view: RunView<R>, event: WireEvent, resultSchema: z.ZodType<R>): RunView<R> | null {
+  const next = (fields: Partial<RunView<R>>): RunView<R> => ({ ...view, ...fields, lastSeq: event.seq });
+  const withTasks = (tasks: TaskView[] | null, fields: Partial<RunView<R>> = {}) => (tasks ? next({ ...fields, tasks }) : null);
 
   switch (event.type) {
     case "RUN_STARTED": {
@@ -82,10 +88,11 @@ function apply(view: RunView, event: WireEvent): RunView | null {
     case "TASK_STARTED": {
       const data = taskStartedSchema.safeParse(event.data);
       if (!data.success || event.taskIndex === undefined) return null;
-      const { skill, title } = data.data;
-      const known = updateTask(view, event.taskIndex, (task) => ({ ...task, skill: skill || task.skill, status: "running" }));
+      const { skill, title, modelTier } = data.data;
+      const tier = modelTier === undefined ? {} : { modelTier };
+      const known = updateTask(view, event.taskIndex, (task) => ({ ...task, skill: skill || task.skill, ...tier, status: "running" }));
       // A single-task run has no plan: its task first appears here.
-      const tasks = known ?? [...view.tasks, { ...newTask(event.taskIndex, title, skill), status: "running" as const }]
+      const tasks = known ?? [...view.tasks, { ...newTask(event.taskIndex, title, skill), ...tier, status: "running" as const }]
         .sort((a, b) => a.index - b.index);
       return next({ phase: "running", tasks });
     }
@@ -115,21 +122,29 @@ function apply(view: RunView, event: WireEvent): RunView | null {
       }));
     }
     case "RUN_FINISHED": {
-      const data = generationResultSchema.safeParse(event.data);
+      const data = resultSchema.safeParse(event.data);
       return data.success ? next({ phase: "done", result: data.data }) : null;
     }
   }
 }
 
-/** Pure; returns `view` itself for events it ignores (stale seq, wrong data shape, unknown task).
- *  RUN_STARTED skips the seq check: seq restarts at 1 for every run. */
-export function reduceRunView(view: RunView, event: WireEvent): RunView {
-  if (event.type !== "RUN_STARTED" && event.seq <= view.lastSeq) return view;
-  return apply(view, event) ?? view;
+/** A pure reducer whose RUN_FINISHED result must match `resultSchema`. It returns `view` itself for events
+ *  it ignores (stale seq, wrong data shape, unknown task). RUN_STARTED skips the seq check: seq restarts at
+ *  1 for every run. */
+export function createRunViewReducer<R extends RunOutcome>(
+  resultSchema: z.ZodType<R>,
+): (view: RunView<R>, event: WireEvent) => RunView<R> {
+  return (view, event) => {
+    if (event.type !== "RUN_STARTED" && event.seq <= view.lastSeq) return view;
+    return apply(view, event, resultSchema) ?? view;
+  };
 }
 
+/** The reducer of the /generate page. */
+export const reduceRunView = createRunViewReducer(generationResultSchema);
+
 /** The status line text of the progress panel (docs/design/frontend.md §3.3). */
-export function phaseLabel(view: RunView): string {
+export function phaseLabel(view: RunView<RunOutcome>): string {
   switch (view.phase) {
     case "idle": return "";
     case "planning": return "正在规划…";

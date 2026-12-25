@@ -97,17 +97,30 @@ function makeRuntime(llm: LlmClient): AgentRuntime {
   });
 }
 
+const extraction = {
+  reply: "第 1 条缺少数字:迁移后每天少丢多少条消息?",
+  highlights: [{
+    title: "迁移消息队列", situation: "旧队列丢消息", task: "负责迁移", action: "迁到 Kafka", result: "不再丢消息",
+    quantify: "", resumeBullet: "Migrated the message queue to Kafka", tags: ["backend"], skills: ["Kafka"],
+  }],
+};
+const extractionInput = {
+  experience: { type: "intern", title: "后端实习", org: "Acme", rawInput: "把队列迁到了 Kafka" },
+  message: "", currentHighlights: [], mentionedIndexes: [],
+};
+
 const resume = { typstSource: "= Resume", company: "Acme", role: "Backend Engineer", explanation: "说明" };
 
 // ---------- tests ----------
 
 describe("built-in skills", () => {
-  it("loads the planning skill, the resume-generation plan and the four knowledge skills", async () => {
+  it("loads the planning skill, the resume-generation plan and the six knowledge skills", async () => {
     const set = await load();
     expect(set.planning?.name).toBe("planning");
     expect(set.plans.get("resume-generation")?.outputSkill).toBe("generate-resume");
     expect([...set.knowledge.keys()].sort()).toEqual(
-      ["resume-bullet-writing", "resume-jd-reading", "resume-one-page-fitting", "resume-typst-writing"],
+      ["resume-bullet-writing", "resume-highlight-extraction", "resume-jd-reading", "resume-one-page-fitting",
+        "resume-typst-writing", "star-q-extraction"],
     );
   });
 
@@ -121,6 +134,7 @@ describe("built-in skills", () => {
     ["review-resume", "fast", 6, ["get_highlights", "get_profile"], ["resume-jd-reading"]],
     ["refine-resume", "strong", 12, ["get_template", "get_highlights", "get_profile", "compile_document"],
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
+    ["extract-highlights", "strong", 3, [], ["resume-highlight-extraction", "star-q-extraction", "resume-bullet-writing"]],
   ])("configures %s as designed", async (name, modelTier, maxSteps, tools, references) => {
     expect((await load()).steps.get(name)).toMatchObject({ modelTier, maxSteps, tools, references, generated: false });
   });
@@ -206,5 +220,26 @@ describe("built-in skills", () => {
     const result = await makeRuntime(llm).runSingleTask("refine-resume",
       { templateId: "t1", jdText: "x", jdIsUrl: false, currentTypstSource: "= Old", message: "更短一些" }, []);
     expect(result).toMatchObject({ status: "succeeded", output: resume });
+  });
+
+  it("runs extract-highlights as a single task that is offered only submit_result", async () => {
+    const llm = scriptedLlm([], { "extract-highlights": submit(extraction) }, await load());
+    const result = await makeRuntime(llm).runSingleTask("extract-highlights", extractionInput, []);
+    expect(result).toMatchObject({ status: "succeeded", output: extraction });
+    expect(llm.toolsOfferedTo("extract-highlights")).toEqual(["submit_result"]);
+  });
+
+  it("gives extract-highlights a retry after an invalid submission", async () => {
+    const replies = [submit({ reply: "好", highlights: [{ ...extraction.highlights[0], skills: "Kafka" }] }), submit(extraction)];
+    const llm: LlmClient = { complete: async () => replies.shift() ?? submit(extraction) };
+    const result = await makeRuntime(llm).runSingleTask("extract-highlights", extractionInput, []);
+    expect(result).toMatchObject({ status: "succeeded", output: extraction });
+  });
+
+  it("keeps the tool of the old extraction flow out of every prompt", async () => {
+    const set = await load();
+    for (const skill of [...set.steps.values(), ...set.knowledge.values()]) {
+      expect(skill.prompt, skill.name).not.toMatch(/submit_highlights|Skill tool|`Skill`/);
+    }
   });
 });

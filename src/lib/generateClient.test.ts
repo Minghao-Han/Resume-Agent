@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { GenerateError, streamGeneration } from "./generateClient";
+import { GenerateError, streamGeneration, streamRun } from "./generateClient";
 import type { GenerationResult } from "./generationEvents";
 
 const failedResult: GenerationResult = {
@@ -106,5 +106,13 @@ describe("streamGeneration", () => {
     const abortError = new DOMException("aborted", "AbortError");
     const fetch = vi.fn().mockRejectedValue(abortError);
     await expect(streamGeneration(request, () => {}, { fetch, signal: controller.signal })).rejects.toBe(abortError);
+  });
+});
+
+describe("streamRun", () => {
+  it("posts the body as JSON to the given endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue(sse([finished]));
+    await streamRun("/api/experience/distill", { message: "hi" }, () => {}, { fetch });
+    expect(fetch).toHaveBeenCalledWith("/api/experience/distill", expect.objectContaining({ method: "POST", body: '{"message":"hi"}' }));
   });
 });

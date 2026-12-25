@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { GenerateError } from "./generateClient";
 import type { GenerationResult } from "./generationEvents";
 import {
-  generateErrorOutcome, isTaskExpanded, resultMessage, runInProgress, taskStatusLabel, taskUsageText, usageLine,
+  generateErrorOutcome, isTaskExpanded, modelTierLabel, resultMessage, runInProgress, taskStatusLabel, taskUsageText,
+  usageLine,
 } from "./generatePageView";
 import { initialRunView, type TaskView } from "./runView";
 
@@ -105,5 +106,11 @@ describe("runInProgress", () => {
   it("is true while planning or running", () => {
     expect([runInProgress({ ...initialRunView, phase: "planning" }), runInProgress({ ...initialRunView, phase: "running" })])
       .toEqual([true, true]);
+  });
+});
+
+describe("modelTierLabel", () => {
+  it("names each tier the way the settings page does", () => {
+    expect([modelTierLabel("fast"), modelTierLabel("standard"), modelTierLabel("strong")]).toEqual(["快档模型", "中档模型", "强档模型"]);
   });
 });

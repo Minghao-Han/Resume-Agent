@@ -1,7 +1,7 @@
 // Pure display helpers of the /generate page and its progress panel (docs/design/frontend.md §3).
 import { GenerateError } from "./generateClient";
 import type { GenerationResult } from "./generationEvents";
-import type { RunView, TaskView } from "./runView";
+import type { ModelTier, RunOutcome, RunView, TaskView } from "./runView";
 
 const UNEXPECTED_ERROR = "出错了,请重试。";
 
@@ -37,6 +37,13 @@ export function generateErrorOutcome(err: unknown, runStarted: boolean): Generat
   return { message: err.message, connectionLost: err.status === 0 && runStarted };
 }
 
+const TIER_LABELS: Record<ModelTier, string> = { fast: "快档模型", standard: "中档模型", strong: "强档模型" };
+
+/** Which of the three models configured in /settings a task runs on, named as on the settings page. */
+export function modelTierLabel(tier: ModelTier): string {
+  return TIER_LABELS[tier];
+}
+
 const STATUS_LABELS: Record<TaskView["status"], string> = {
   pending: "等待", running: "进行中", succeeded: "完成", failed: "失败", skipped: "已跳过",
 };
@@ -57,6 +64,6 @@ export function isTaskExpanded(task: TaskView, userChoice: Readonly<Record<numbe
 }
 
 /** True between RUN_STARTED and RUN_FINISHED. */
-export function runInProgress(view: RunView): boolean {
+export function runInProgress(view: RunView<RunOutcome>): boolean {
   return view.phase === "planning" || view.phase === "resolving" || view.phase === "running";
 }

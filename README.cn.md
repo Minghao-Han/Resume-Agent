@@ -59,15 +59,16 @@ Next.js（App Router）+ Prisma/SQLite。简历生成跑在项目自己实现的
 
 ```
 浏览器（客户端组件）
-   │  src/lib/apiClient.ts;生成页用 src/lib/generateClient.ts 读 SSE
+   │  src/lib/apiClient.ts;生成页和经历页用 src/lib/generateClient.ts 读 SSE
    ▼
 src/app/api/*                 路由处理器（Zod 校验入参）
    │                              │
    │                              ├─► src/lib/agent/generateHandler.ts → resumeWorkflow.ts
+   │                              ├─► src/lib/agent/distillHandler.ts → distillWorkflow.ts
    │                              │     └─► src/lib/framework/  规划 → 解析 skill → 调度 → 每个任务 ReAct
-   │                              │           工具:src/lib/agent/tools/   skill:skills/
+   │                              │           (经历蒸馏是单任务运行)  工具:src/lib/agent/tools/   skill:skills/
    │                              │
-   │                              └─► src/lib/agent/starq.ts / assistant.ts → core.ts(Claude Agent SDK)
+   │                              └─► src/lib/agent/assistant.ts → core.ts(Claude Agent SDK)
    ▼
 Prisma（better-sqlite3 adapter）──► dev.db（SQLite）
                                        + 磁盘上的 storage/resumes/*.pdf
@@ -75,7 +76,8 @@ Prisma（better-sqlite3 adapter）──► dev.db（SQLite）
 
 - **页面**（`src/app/{experience,generate,resumes,templates,profile,settings}`）：设置 → 模板编辑 → 个人信息 → 经历蒸馏 → 生成简历 → 历史简历，另外还有一个全局挂载的悬浮"助手"聊天窗，它改的是这个仓库自己的 `.claude/CLAUDE.md`/`.claude/skills/`，而不是应用数据,也不影响生成简历。
 - **简历生成**:自然语言写的流程(`skills/resume-generation/SKILL.md`)由模型拆成带依赖的任务,确定性的调度器并发执行,每个任务按自己 step skill 的工具白名单以 ReAct 方式运行;过程以 SSE 实时推给生成页。篇幅、bullet 的产生方式都写在 `skills/` 的文件里,定制方法见 `skills/README.md`。设计见 [`docs/design/backend/agent-framework.md`](./docs/design/backend/agent-framework.md)。
-- **经历蒸馏 / 悬浮助手**(`starq.ts`、`assistant.ts`):对 `core.ts` 的 `runAgentTurn` 的一层很薄的封装,各自维护 `canUseTool` 工具白名单。
+- **经历蒸馏**:每轮提取或对话是 step skill `skills/extract-highlights` 的一次单任务运行,用「设置」页配置的模型,过程以 SSE 实时推给经历页。
+- **悬浮助手**(`assistant.ts`):对 `core.ts` 的 `runAgentTurn` 的一层很薄的封装,维护自己的 `canUseTool` 工具白名单。
 - **Typst 编译**故意分了两套：客户端一套（`src/lib/typstClient.ts`，浏览器里跑 WASM）负责编辑器的实时预览；服务端一套（`src/lib/agent/typstServerCompile.ts`）给生成任务的编译工具 `compile_document` 用,程序化地量出页数和填充率。
 - **数据**：6 个 Prisma 模型（`PersonalInfo`、`Education`、`Experience`、`Highlight`、`ResumeTemplate`、`GeneratedResume`）存在 SQLite 里；数组/对象类型的字段都以 JSON 字符串形式存储。
 

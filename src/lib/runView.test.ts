@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { z } from "zod";
 import type { GenerationResult, WireEvent } from "./generationEvents";
-import { initialRunView, phaseLabel, reduceRunView, type RunView } from "./runView";
+import { createRunViewReducer, initialRunView, phaseLabel, reduceRunView, type RunView } from "./runView";
 
 let nextSeq = 0;
 function ev(type: WireEvent["type"], data: object, taskIndex?: number, seq?: number): WireEvent {
@@ -74,6 +75,12 @@ describe("reduceRunView", () => {
     expect(view.tasks).toMatchObject([{ index: 1, skill: "refine-resume", status: "running" }]);
   });
 
+  it("records the model tier a task runs on", () => {
+    const view = fold([ev("RUN_STARTED", { skill: "extract-highlights" }),
+      ev("TASK_STARTED", { title: "extract-highlights", skill: "extract-highlights", modelTier: "strong" }, 1)]);
+    expect(view.tasks[0].modelTier).toBe("strong");
+  });
+
   it("stores the final result", () => {
     expect(fold([ev("RUN_FINISHED", failedResult)])).toMatchObject({ phase: "done", result: { status: "failed" } });
   });
@@ -102,6 +109,20 @@ describe("reduceRunView", () => {
     const snapshot = structuredClone(before);
     reduceRunView(before, ev("TASK_STARTED", { title: "读取 JD", skill: "read-jd", modelTier: "fast" }, 1));
     expect(before).toEqual(snapshot);
+  });
+});
+
+describe("createRunViewReducer", () => {
+  const reduce = createRunViewReducer(z.object({ status: z.enum(["succeeded", "failed"]), reply: z.string() }));
+
+  it("stores a final result of the shape it was given", () => {
+    const view = [ev("RUN_FINISHED", { status: "succeeded", reply: "好" })].reduce(reduce, initialRunView);
+    expect(view).toMatchObject({ phase: "done", result: { reply: "好" } });
+  });
+
+  it("ignores a final result of another shape", () => {
+    const view = [ev("RUN_FINISHED", failedResult)].reduce(reduce, initialRunView);
+    expect(view.result).toBeNull();
   });
 });
 

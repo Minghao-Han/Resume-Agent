@@ -9,7 +9,7 @@ import { TypstPreview } from "@/components/TypstPreview";
 import { streamGeneration, type GenerateRequest } from "@/lib/generateClient";
 import { generateErrorOutcome, resultMessage, usageLine } from "@/lib/generatePageView";
 import type { GenerationResult, WireEvent } from "@/lib/generationEvents";
-import { initialRunView, reduceRunView } from "@/lib/runView";
+import { initialRunView, reduceRunView, type RunView } from "@/lib/runView";
 import { missingLabels } from "@/lib/settings/settingsView";
 import { compileTypstPdf, downloadPdfBytes } from "@/lib/typstClient";
 import { sanitizeFilename } from "@/lib/sanitizeFilename";
@@ -95,7 +95,7 @@ export default function GeneratePage() {
     setRunKey((k) => k + 1);
     setGenerating(true);
     // The same pure reducer as the panel, folded locally so the final result is at hand when the stream ends.
-    let view = initialRunView;
+    let view: RunView = initialRunView;
     let runStarted = false;
     const onEvent = (event: WireEvent) => {
       if (event.type === "RUN_STARTED") runStarted = true;

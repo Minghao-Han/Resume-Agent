@@ -1,0 +1,40 @@
+{
+  "kind": "step",
+  "name": "extract-highlights",
+  "description": "按运行输入从经历原文中提取 STAR-Q 亮点,或按用户这一轮的要求修改当前亮点,提交完整的亮点列表和给用户的回复。",
+  "tools": [],
+  "modelTier": "strong",
+  "maxSteps": 3,
+  "references": ["resume-highlight-extraction", "star-q-extraction", "resume-bullet-writing"],
+  "output": {
+    "type": "object",
+    "properties": {
+      "reply": {
+        "type": "string",
+        "description": "给用户的中文回复:逐条追问缺少数字的亮点和其余待确认的事实,修改轮次说明改了哪几条"
+      },
+      "highlights": {
+        "type": "array",
+        "description": "这一轮之后完整的亮点列表,包括没有改动的亮点",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string", "description": "这条亮点的简短名称" },
+            "situation": { "type": "string", "description": "背景或问题,1 到 2 句;原文没有时为空字符串" },
+            "task": { "type": "string", "description": "用户本人负责的事;原文没有时为空字符串" },
+            "action": { "type": "string", "description": "用户具体做了什么;原文没有时为空字符串" },
+            "result": { "type": "string", "description": "结果;原文没有时为空字符串" },
+            "quantify": { "type": "string", "description": "用数字重述的结果,只用原文或对话里给出的数字;没有时为空字符串" },
+            "resumeBullet": { "type": "string", "description": "一句可直接放进简历的 bullet" },
+            "tags": { "type": "array", "items": { "type": "string" }, "description": "2 到 5 个岗位方向标签" },
+            "skills": { "type": "array", "items": { "type": "string" }, "description": "原文提到的具体工具、技术、语言的标准名称;没有时为空数组" }
+          },
+          "required": ["title", "situation", "task", "action", "result", "quantify", "resumeBullet", "tags", "skills"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["reply", "highlights"],
+    "additionalProperties": false
+  }
+}

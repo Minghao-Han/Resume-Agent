@@ -1,0 +1,119 @@
+import { describe, it, expect, vi } from "vitest";
+import type { DistillResult } from "./distillResult";
+import {
+  applyDistillOutcome, chatRequest, distillOutcome, extractMessage, extractRequest, mentionedIndexes,
+  reduceDistillRunView, streamDistill, withChatMessage, type DistillDraft,
+} from "./experienceDistill";
+import { initialRunView } from "./runView";
+
+const highlight = {
+  title: "迁移消息队列", situation: "", task: "", action: "迁到 Kafka", result: "", quantify: "",
+  resumeBullet: "Migrated the queue to Kafka", tags: ["backend"], skills: ["Kafka"],
+};
+const draft: DistillDraft = {
+  type: "intern", title: "后端实习", org: "Acme", rawInput: "把队列迁到了 Kafka",
+  highlights: [{ id: "h1", ...highlight }, { ...highlight, title: "第二条" }],
+  chatHistory: [{ role: "user", content: "上一轮" }, { role: "assistant", content: "上一轮的回复" }],
+};
+const usage = { durationMs: 1, inputTokens: 1, outputTokens: 1 };
+const succeeded: DistillResult = { status: "succeeded", reply: "第 1 条缺少数字。", highlights: [highlight], usage, tasks: [] };
+const failed: DistillResult = { status: "failed", error: "模型调用失败:401", usage, tasks: [] };
+
+describe("extractMessage", () => {
+  it("shows the experience header and the raw text", () => {
+    expect(extractMessage(draft)).toBe("Type: intern\nTitle: 后端实习\nOrganization: Acme\n\nRaw description:\n把队列迁到了 Kafka");
+  });
+});
+
+describe("extractRequest", () => {
+  it("asks for a fresh extraction from the raw text with the conversation so far", () => {
+    expect(extractRequest(draft)).toEqual({
+      experience: { type: "intern", title: "后端实习", org: "Acme", rawInput: "把队列迁到了 Kafka" },
+      message: "", highlights: [], mentionedIndexes: [], history: draft.chatHistory,
+    });
+  });
+});
+
+describe("chatRequest", () => {
+  it("sends the message with the current highlights, without their ids", () => {
+    const request = chatRequest(draft, "改短", []);
+    expect(request).toMatchObject({ message: "改短", history: draft.chatHistory });
+    expect(request.highlights).toEqual([highlight, { ...highlight, title: "第二条" }]);
+  });
+
+  it("turns the mentioned highlight ids into list indexes", () => {
+    expect(chatRequest(draft, "改短", ["1"]).mentionedIndexes).toEqual([1]);
+  });
+});
+
+describe("history", () => {
+  it("sends only the last 20 messages of a long conversation", () => {
+    const chatHistory = Array.from({ length: 25 }, (_, i) => ({ role: "user" as const, content: String(i) }));
+    const history = chatRequest({ ...draft, chatHistory }, "改短", []).history;
+    expect(history.map((m) => m.content)).toEqual(chatHistory.slice(5).map((m) => m.content));
+  });
+});
+
+describe("mentionedIndexes", () => {
+  it("keeps valid indexes once, in order", () => {
+    expect(mentionedIndexes(["2", "0", "2"], 3)).toEqual([0, 2]);
+  });
+
+  it("drops ids that are not an index of the current list", () => {
+    expect(mentionedIndexes(["x", "-1", "1.5", "3"], 3)).toEqual([]);
+  });
+});
+
+describe("distillOutcome", () => {
+  it("takes the highlights and the reply of a succeeded turn", () => {
+    expect(distillOutcome(succeeded)).toEqual({ highlights: [highlight], message: "第 1 条缺少数字。", toast: null });
+  });
+
+  it("falls back to a fixed reply when the model wrote none", () => {
+    expect(distillOutcome({ ...succeeded, reply: "" }).message).toBe("已更新亮点。");
+  });
+
+  it("keeps the highlights and reports the reason of a failed turn", () => {
+    expect(distillOutcome(failed)).toEqual({
+      highlights: null, message: "⚠️ 运行失败:模型调用失败:401", toast: "运行失败:模型调用失败:401",
+    });
+  });
+
+  it("reports a final event without a usable result as a failure", () => {
+    expect(distillOutcome(null)).toMatchObject({ highlights: null, toast: expect.stringContaining("运行失败") });
+  });
+});
+
+describe("withChatMessage", () => {
+  it("appends one message to the conversation", () => {
+    expect(withChatMessage(draft, "assistant", "⚠️ 出错了").chatHistory.at(-1)).toEqual({ role: "assistant", content: "⚠️ 出错了" });
+  });
+});
+
+describe("applyDistillOutcome", () => {
+  it("replaces the highlights and appends the reply", () => {
+    const next = applyDistillOutcome(draft, distillOutcome(succeeded));
+    expect(next.highlights).toEqual([highlight]);
+    expect(next.chatHistory.at(-1)).toEqual({ role: "assistant", content: "第 1 条缺少数字。" });
+  });
+
+  it("leaves the highlights alone after a failed turn", () => {
+    expect(applyDistillOutcome(draft, distillOutcome(failed)).highlights).toBe(draft.highlights);
+  });
+});
+
+describe("reduceDistillRunView", () => {
+  it("stores a distill result as the final result", () => {
+    const event = { type: "RUN_FINISHED" as const, seq: 2, ts: "t", data: succeeded };
+    expect(reduceDistillRunView(initialRunView, event).result).toEqual(succeeded);
+  });
+});
+
+describe("streamDistill", () => {
+  it("posts to the distill endpoint", async () => {
+    const frame = `event: RUN_FINISHED\ndata: ${JSON.stringify({ type: "RUN_FINISHED", seq: 1, ts: "t", data: succeeded })}\n\n`;
+    const fetch = vi.fn().mockResolvedValue(new Response(frame, { headers: { "Content-Type": "text/event-stream" } }));
+    await streamDistill(extractRequest(draft), () => {}, { fetch });
+    expect(fetch).toHaveBeenCalledWith("/api/experience/distill", expect.objectContaining({ method: "POST" }));
+  });
+});
