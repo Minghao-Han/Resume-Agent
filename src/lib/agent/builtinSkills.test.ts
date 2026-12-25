@@ -7,6 +7,7 @@ import {
 } from "@/lib/framework";
 import { createSkillFs } from "./runtime";
 import { buildResumeTools, type ResumeToolDeps } from "./tools";
+import { failureMessage, NOT_A_JD_ERROR } from "./resumeWorkflow";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import type { TypstEngine } from "./typstCheck";
 
@@ -18,6 +19,8 @@ const SAVED_BULLET_SENTENCE =
   "For each bullet, use the highlight's resumeBullet exactly as get_highlights returns it: the only change allowed is light rewording toward the JD's terms, and never add content that is not in resumeBullet.";
 
 const WRITING_TOOLS = ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"];
+
+const NOT_A_JD_SUBMISSION = '`{"company": "", "role": "", "keywords": [], "requirements": []}`';
 
 const SUPPLEMENTARY_RULE =
   "Call `list_supplementary_highlights` only when a compile result shows the document is under-filled according to the length requirements given in this system prompt; never call it in any other situation.";
@@ -120,6 +123,14 @@ const extractionInput = {
 
 const resume = { typstSource: "= Resume", company: "Acme", role: "Backend Engineer", explanation: "说明" };
 
+const fourSteps: PlanTask[] = [
+  { index: 1, title: "分析 JD", instruction: "分析 JD", dependsOn: [] },
+  { index: 2, title: "选定亮点", instruction: "选定亮点", dependsOn: [1] },
+  { index: 3, title: "生成简历", instruction: "生成简历", dependsOn: [1, 2] },
+  { index: 4, title: "检查", instruction: "检查", dependsOn: [3] },
+];
+const fourBindings = { 1: "analyze-jd", 2: "select-highlights", 3: "generate-resume", 4: "review-resume" };
+
 // ---------- tests ----------
 
 describe("built-in skills", () => {
@@ -134,8 +145,7 @@ describe("built-in skills", () => {
   });
 
   it.each([
-    ["read-jd", "fast", 4, ["fetch_url"], []],
-    ["analyze-jd", "fast", 3, [], ["resume-jd-reading"]],
+    ["analyze-jd", "fast", 3, ["fetch_url"], ["resume-jd-reading"]],
     ["select-highlights", "standard", 4, ["list_experiences"], ["resume-jd-reading"]],
     ["generate-resume", "strong", 12, WRITING_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
@@ -163,6 +173,30 @@ describe("built-in skills", () => {
 
   it("no longer ships the survey-experiences step", async () => {
     expect((await load()).steps.has("survey-experiences")).toBe(false);
+  });
+
+  it("no longer ships the read-jd step", async () => {
+    expect((await load()).steps.has("read-jd")).toBe(false);
+  });
+
+  it("lists four steps in the resume-generation plan", async () => {
+    const prompt = (await load()).plans.get("resume-generation")!.prompt;
+    expect(prompt.match(/^\d+\. /gm)).toEqual(["1. ", "2. ", "3. ", "4. "]);
+  });
+
+  it("tells analyze-jd to fetch a link exactly once and to call no tool for pasted text", async () => {
+    const prompt = (await load()).steps.get("analyze-jd")!.prompt;
+    expect(prompt).toContain("call `fetch_url` exactly once");
+    expect(prompt).toMatch(/When `jdIsUrl` is false.*do not call any tool/);
+  });
+
+  it("makes analyze-jd's role a required non-empty string, so an empty role fails the output schema", async () => {
+    const output = (await load()).steps.get("analyze-jd")!.output as { properties: { role: { minLength?: number } } };
+    expect(output.properties.role.minLength).toBe(1);
+  });
+
+  it("tells analyze-jd to repeat the failing submission on every re-prompt", async () => {
+    expect((await load()).steps.get("analyze-jd")!.prompt).toContain(`every time only submit ${NOT_A_JD_SUBMISSION} again`);
   });
 
   it.each(["generate-resume", "refine-resume"])("lets %s fetch supplementary highlights only when under-filled", async (name) => {
@@ -238,16 +272,9 @@ describe("built-in skills", () => {
   it("runs the whole built-in plan with a scripted model", async () => {
     const set = await load();
     const llm = scriptedLlm([
-      planCall([
-        { index: 1, title: "读取 JD", instruction: "读取 JD", dependsOn: [] },
-        { index: 2, title: "分析 JD", instruction: "分析 JD", dependsOn: [1] },
-        { index: 3, title: "选定亮点", instruction: "选定亮点", dependsOn: [2] },
-        { index: 4, title: "生成简历", instruction: "生成简历", dependsOn: [2, 3] },
-        { index: 5, title: "检查", instruction: "检查", dependsOn: [4] },
-      ]),
-      resolutionCall({ 1: "read-jd", 2: "analyze-jd", 3: "select-highlights", 4: "generate-resume", 5: "review-resume" }),
+      planCall(fourSteps),
+      resolutionCall(fourBindings),
     ], {
-      "read-jd": submit({ jdText: "Backend Engineer at Acme" }),
       "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: ["3 年经验"] }),
       "select-highlights": submit({ selections: [{ experienceId: "e1", highlightId: "h1", reason: "匹配" }] }),
       "generate-resume": submit(resume),
@@ -256,6 +283,31 @@ describe("built-in skills", () => {
     const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
     expect(result).toMatchObject({ status: "succeeded", output: resume });
     expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
+  });
+
+  it("offers analyze-jd fetch_url in the built-in plan", async () => {
+    const set = await load();
+    const llm = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+      "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: [] }),
+      "select-highlights": submit({ selections: [] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, set);
+    await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
+    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["fetch_url", "submit_result"]);
+  });
+
+  it("fails the run with the not-a-JD message when analyze-jd keeps submitting the failing result", async () => {
+    const set = await load();
+    const llm = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+      "analyze-jd": submit({ company: "", role: "", keywords: [], requirements: [] }),
+      "select-highlights": submit({ selections: [] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, set);
+    const input = { jdText: "Log in to continue", jdIsUrl: false, templateId: "t1" };
+    const run = await makeRuntime(llm).runPlan("resume-generation", input);
+    expect(failureMessage(run.error, run.resultMap, input)).toBe(NOT_A_JD_ERROR);
   });
 
   it.each([

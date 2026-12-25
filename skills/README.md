@@ -10,7 +10,7 @@
 |---|---|---|
 | planning | `planning` | 告诉模型怎样把一段自然语言流程拆成任务(plan)。 |
 | plan | `resume-generation` | 用自然语言写的"按 JD 生成简历"流程。`outputSkill` 指定由哪个 step skill 给出最终结果(`generate-resume`)。 |
-| step | `read-jd`、`analyze-jd`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume`、`extract-highlights` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill。 |
+| step | `analyze-jd`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume`、`extract-highlights` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill。 |
 | knowledge | `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`、`star-q-extraction`、`resume-highlight-extraction` | 写作知识。step skill 在 `references` 里列出它们,正文会附在该 step skill 的 system prompt 后面。后两份(STAR-Q 拆分、找亮点与核实)只给 `extract-highlights` 用。 |
 
 **怎样改**:安装版不要直接改这里的文件(升级时会被覆盖)。把要改的 skill 目录整个复制到数据目录(`RESUME_AGENT_DATA_DIR`)的 `skills/` 下再改;数据目录里的 skill 与内置 skill 同名时,数据目录里的那份生效。从源码运行且没有设置数据目录时,数据目录就是仓库根目录,直接改这里即可。
@@ -19,12 +19,15 @@
 
 改完不用重启,下次运行时生效。
 
-## 生成流程的五步
+## 生成流程的四步
 
-`resume-generation` 的流程是:读取 JD(`read-jd`)→ 分析 JD(`analyze-jd`)→ 选定亮点(`select-highlights`)→ 生成简历(`generate-resume`)→ 检查(`review-resume`)。
+`resume-generation` 的流程是:分析 JD(`analyze-jd`,JD 是链接时先抓取网页)→ 选定亮点(`select-highlights`)→ 生成简历(`generate-resume`)→ 检查(`review-resume`)。
+
+- **分析 JD**自己取 JD:输入是链接时调一次 `fetch_url`,是文本时不调工具。它先判断拿到的是不是一份真正的职位描述(不是登录或验证码页、"职位已关闭"页、职位列表、只有导航或 cookie 说明的页面);不是、抓取出错或 JD 为空时,它提交一个通不过结果格式的结果(`role` 为空),任务失败,后面的步骤都被跳过,页面显示一句固定的提示(链接:"无法读取该链接的内容,请改为直接粘贴 JD 文本。";空文本:"没有提供 JD 正文,请粘贴 JD 文本或链接。";其他文本:"无法从这段文字里识别出职位描述,请确认粘贴的是完整的 JD。")。模型调用本身出错时显示的是那条错误。以前单独有一步 `read-jd` 让模型把抓到的网页原样抄一遍再交给分析,实测一次就花了 7115 个输出 token、21 秒,已删除。
 
 - **选定亮点**自己调一次 `list_experiences`,拿到全部经历和亮点简介后按 JD 挑选。以前单独有一步 `survey-experiences` 把经历库原样抄一遍再交给下一步,白白花 token,已删除。
 - **生成简历**不再拿到整份经历库概要。只有编译后按篇幅要求页面填不满时,它才调用 `list_supplementary_highlights`(传入已经用在简历上的亮点 id,返回其余亮点的简介),再用 `get_highlights` 取回要补的亮点;其他情况不调用。`refine-resume` 也有这个工具,规则相同。
+- 以前生成后还有一项"关键词覆盖检查"(对照 JD 和亮点标签找简历没覆盖的关键词),已按 owner 的决定删除。
 - **检查**只看生成的 Typst 源码是否符合模板:导入和开头的设置是否保留、条目是否用模板自己的函数写、有没有模板里没有的样式、有没有残留模板里的示例内容、各节顺序是否与模板一致。它只取模板(`get_template`),不再取亮点和个人信息,也不核对事实。发现的问题附在对话里的说明后面。
 - `compile_document` 只在自动修正(比如把 `**粗体**` 改成 Typst 写法、给 `$` 加转义)真的改动了源码时才返回修正后的源码 `sanitizedSource`,否则不回传整份源码。
 

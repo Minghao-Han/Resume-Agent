@@ -27,7 +27,6 @@ function workflow(run: () => Promise<RunResult> = async () => succeededRun): Wor
       measureAutoHeight: async () => 700,
       countBodyChars: (s) => s.length,
     },
-    data: { listExperiences: async () => [] },
   };
 }
 

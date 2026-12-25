@@ -3,9 +3,9 @@ import type { RunResult, TaskResult, TaskStatus } from "@/lib/framework";
 import { generationResultSchema } from "@/lib/generationEvents";
 import type { TypstEngine } from "./typstCheck";
 import { sanitizeGeneratedTypst } from "./typstOutput";
-import type { ExperienceBrief } from "./tools/resumeData";
 import {
-  failureMessage, NO_JD_TEXT_ERROR, runGeneration, runRefine, summarizeTasks, URL_UNREADABLE_ERROR, type WorkflowDeps,
+  failureMessage, NO_JD_TEXT_ERROR, NOT_A_JD_ERROR, runGeneration, runRefine, summarizeTasks, URL_UNREADABLE_ERROR,
+  type WorkflowDeps,
 } from "./resumeWorkflow";
 
 function taskResult(skill: string, output?: unknown, status: TaskStatus = "succeeded", error?: string): TaskResult {
@@ -32,35 +32,34 @@ const engine = (over: Partial<TypstEngine> = {}): TypstEngine => ({
   ...over,
 });
 
-const experiences: ExperienceBrief[] = [{
-  id: "e1", title: "后端实习", org: "Acme", type: "work", startDate: "2025-01", endDate: "2025-06",
-  highlights: [{ id: "h1", title: "消息队列迁移", summary: "", tags: ["Kafka"], skills: [] }],
-}];
-
 function deps(run: RunResult): WorkflowDeps {
   return {
     runtime: { runPlan: async () => run, runSingleTask: async () => run },
     engine: engine(),
-    data: { listExperiences: async () => experiences },
   };
 }
 
 const resume = { typstSource: "= Resume\n- Built APIs in Go", company: "Acme", role: "Backend Engineer", explanation: "选了两段后端经历。" };
 const fullMap: Array<[number, TaskResult]> = [
   [0, taskResult("resolver", { bindings: {} })],
-  [1, taskResult("read-jd", { jdText: "We use Go and Kafka." })],
-  [4, taskResult("generate-resume", resume)],
-  [5, taskResult("review-resume", { issues: ["工作经历一节没有使用模板的 work 函数"] })],
+  [1, taskResult("analyze-jd", { company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: [] })],
+  [3, taskResult("generate-resume", resume)],
+  [4, taskResult("review-resume", { issues: ["工作经历一节没有使用模板的 work 函数"] })],
 ];
+/** The framework's error for a task that ran out of steps without an accepted submission. */
+const REJECTED = "步数用尽且未提交合格的结果。";
 const input = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1" };
 
 describe("runGeneration", () => {
-  it("returns the resume with page info, review issues and the keyword note", async () => {
+  it("returns the resume with page info and the review issues", async () => {
     const result = await runGeneration(input, deps(runResult(fullMap)));
     expect(result).toMatchObject({ status: "succeeded", company: "Acme", role: "Backend Engineer", pageCount: 1, fillRatio: 0.91 });
-    expect(result.explanation).toContain("选了两段后端经历。");
-    expect(result.explanation).toContain("工作经历一节没有使用模板的 work 函数");
-    expect(result.explanation).toContain("Kafka");
+    expect(result.explanation).toBe("选了两段后端经历。\n\n检查发现的问题:\n- 工作经历一节没有使用模板的 work 函数");
+  });
+
+  it("adds no keyword coverage note", async () => {
+    const result = await runGeneration(input, deps(runResult(fullMap)));
+    expect(result.explanation).not.toContain("关键词");
   });
 
   it("returns the submitted source unchanged when the automatic fixes change nothing", async () => {
@@ -79,11 +78,10 @@ describe("runGeneration", () => {
     expect(generationResultSchema.safeParse(result).success).toBe(true);
   });
 
-  it("notes skipped checks when the flow has no review or read-jd task", async () => {
+  it("notes the skipped review when the flow has no review task", async () => {
     const result = await runGeneration(input, deps(runResult([[1, taskResult("generate-resume", resume)]])));
     expect(result.status).toBe("succeeded");
-    expect(result.explanation).toMatch(/已跳过.*关键词/);
-    expect(result.explanation).toMatch(/已跳过.*检查/);
+    expect(result.explanation).toContain("已跳过检查结果");
   });
 
   it("treats a review task with a malformed output as not succeeded", async () => {
@@ -99,10 +97,10 @@ describe("runGeneration", () => {
     });
   });
 
-  it("tells the user to paste the JD text when reading the link failed generically", async () => {
+  it("tells the user to paste the JD text when the analysis of a link was rejected", async () => {
     const map: Array<[number, TaskResult]> = [
-      [1, taskResult("read-jd", undefined, "failed", "步数用尽且未提交合格的结果。")],
-      [5, taskResult("generate-resume", undefined, "skipped", "因任务 1 失败而跳过。")],
+      [1, taskResult("analyze-jd", undefined, "failed", REJECTED)],
+      [3, taskResult("generate-resume", undefined, "skipped", "因任务 1 失败而跳过。")],
     ];
     const failed = runResult(map, { status: "failed", output: undefined, error: "因任务 1 失败而跳过。" });
     expect((await runGeneration(input, deps(failed))).error).toBe(URL_UNREADABLE_ERROR);
@@ -125,46 +123,45 @@ describe("runGeneration", () => {
     const long = { ...deps(runResult(fullMap)), engine: engine({ compileToSvg: async () => ({ svg: page(792), pageCount: 2 }) }) };
     expect(await runGeneration(input, long)).toMatchObject({ status: "succeeded", pageCount: 2 });
   });
-
-  it("still returns the resume and names the step when a post-processing step throws", async () => {
-    const failing = { ...deps(runResult(fullMap)), data: { listExperiences: async () => { throw new Error("db closed"); } } };
-    const result = await runGeneration(input, failing);
-    expect(result).toMatchObject({ status: "succeeded", typstSource: resume.typstSource });
-    expect(result.explanation).toMatch(/关键词覆盖检查出错.*db closed/);
-  });
 });
 
 describe("summarizeTasks", () => {
   it("summarizes tasks as a plain array without their outputs", () => {
     const tasks = summarizeTasks(new Map(fullMap));
-    expect(tasks.map((t) => t.index)).toEqual([0, 1, 4, 5]);
+    expect(tasks.map((t) => t.index)).toEqual([0, 1, 3, 4]);
     expect(JSON.stringify(tasks)).not.toContain("Built APIs in Go");
   });
 
   it("orders tasks by index even when the map is not", () => {
-    const tasks = summarizeTasks(new Map([[5, taskResult("review-resume")], [1, taskResult("read-jd")]]));
+    const tasks = summarizeTasks(new Map([[5, taskResult("review-resume")], [1, taskResult("analyze-jd")]]));
     expect(tasks.map((t) => t.index)).toEqual([1, 5]);
   });
 });
 
 describe("failureMessage", () => {
-  const readJdFailed = (error?: string) => new Map([[1, taskResult("read-jd", undefined, "failed", error)]]);
+  const analysisFailed = (error?: string) => new Map([[1, taskResult("analyze-jd", undefined, "failed", error)]]);
+  const link = { jdText: "https://jobs.example.com/1", jdIsUrl: true };
 
-  it("replaces a read-jd failure on a link with the paste-the-text message", () => {
-    expect(failureMessage("任务失败", readJdFailed("任务超时。"), true)).toBe(URL_UNREADABLE_ERROR);
+  it("tells the user to paste the text when the analysis of a link was rejected", () => {
+    expect(failureMessage("因任务 1 失败而跳过。", analysisFailed(REJECTED), link)).toBe(URL_UNREADABLE_ERROR);
   });
 
-  it("maps a read-jd failure on a link to the paste-the-text message whatever the framework said", () => {
-    expect(failureMessage("任务失败", readJdFailed("提交的结果不符合 schema:jdText 不能为空"), true)).toBe(URL_UNREADABLE_ERROR);
+  it("tells the user the JD text is missing when the pasted text was empty", () => {
+    expect(failureMessage("x", analysisFailed(REJECTED), { jdText: "  ", jdIsUrl: false })).toBe(NO_JD_TEXT_ERROR);
   });
 
-  it("tells the user the JD text is missing when read-jd failed on pasted text", () => {
-    expect(failureMessage("任务失败", readJdFailed("提交的结果不符合 schema"), false)).toBe(NO_JD_TEXT_ERROR);
+  it("tells the user the pasted text is not a JD when its analysis was rejected", () => {
+    expect(failureMessage("x", analysisFailed(REJECTED), { jdText: "请登录后继续", jdIsUrl: false })).toBe(NOT_A_JD_ERROR);
   });
 
-  it("keeps the run error when read-jd did not fail", () => {
-    const map = new Map([[1, taskResult("read-jd", { jdText: "Go" })], [5, taskResult("generate-resume", undefined, "failed", "x")]]);
-    expect(failureMessage("任务失败", map, true)).toBe("任务失败");
+  it("keeps the model error of a failed analysis instead of a JD message", () => {
+    expect(failureMessage("因任务 1 失败而跳过。", analysisFailed("模型调用失败:connect ECONNREFUSED"), link))
+      .toBe("模型调用失败:connect ECONNREFUSED");
+  });
+
+  it("keeps the run error when the analysis did not fail", () => {
+    const map = new Map([[1, taskResult("analyze-jd", { role: "x" })], [3, taskResult("generate-resume", undefined, "failed", "x")]]);
+    expect(failureMessage("任务失败", map, link)).toBe("任务失败");
   });
 });
 

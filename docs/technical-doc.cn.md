@@ -76,7 +76,6 @@ src/lib/agent/               框架之外的业务逻辑
                              list_supplementary_highlights、get_highlights、
                              get_profile、get_template、compile_document)
   typstCheck.ts              编译并量出页数、填充率
-  keywordCoverage.ts         关键词覆盖检查
   core.ts                    Claude Agent SDK 最底层：runAgentTurn，封装 SDK 的 query()
   assistant.ts                悬浮助手(Agent SDK)
   templateSanitize.ts             模板脱敏替换(get_template 工具在用)
@@ -108,11 +107,11 @@ storage/resumes/             已保存简历的 PDF 文件，按 <id>.pdf 平铺
 
 `/generate` 页面从头到尾跑在 `src/lib/framework/` 上,详细设计见 [`design/backend/agent-framework.md`](./design/backend/agent-framework.md),页面细节见 [`design/frontend.md`](./design/frontend.md)。要点:
 
-- **流程**:`skills/resume-generation/SKILL.md` 用自然语言写了五步(读取 JD → 分析 JD → 选定亮点 → 生成 → 检查;检查只看是否符合模板);模型据此产出带依赖的 plan,固定的任务 0 为每个任务绑定 step skill(必要时生成一个新的,存到数据目录的 `skills/generated/`),plan 和绑定按内容哈希缓存;确定性的调度器按入度并发执行,每个任务以 ReAct 方式调用自己 skill 白名单里的工具,最后用 `submit_result` 按 skill 声明的结果格式提交。
+- **流程**:`skills/resume-generation/SKILL.md` 用自然语言写了四步(分析 JD,JD 是链接时先抓取网页 → 选定亮点 → 生成 → 检查;检查只看是否符合模板);模型据此产出带依赖的 plan,固定的任务 0 为每个任务绑定 step skill(必要时生成一个新的,存到数据目录的 `skills/generated/`),plan 和绑定按内容哈希缓存;确定性的调度器按入度并发执行,每个任务以 ReAct 方式调用自己 skill 白名单里的工具,最后用 `submit_result` 按 skill 声明的结果格式提交。
 - **工具**全部只读,带标记 `network` 或 `personal-data`;模型生成的 skill 不能同时用两类工具,也不能在依赖了个人数据的任务里联网。
 - **bullet 的产生方式**由 skill 文件固定:`skill.json` 的 `toolArgs` 把 `get_highlights` 的列固定为已保存的 bullet 等,模型看不到也改不了;定制方法只写在 `skills/README.md`。
 - **篇幅**只写在 knowledge `resume-one-page-fitting` 里;代码只如实报告页数和填充率,不判断成败。
-- **接口**:`POST /api/resume/generate` 返回 SSE,最后一个事件 `RUN_FINISHED` 带后处理(终稿编译、检查结果、关键词覆盖)之后的最终结果;生成后的修改是只跑 `refine-resume` 一个任务的单任务运行。
+- **接口**:`POST /api/resume/generate` 返回 SSE,最后一个事件 `RUN_FINISHED` 带后处理(终稿编译、检查结果)之后的最终结果;生成后的修改是只跑 `refine-resume` 一个任务的单任务运行。
 - **模型配置**:设置页写入数据目录的 `.env`(权限 0600),每次运行时读取,不用重启。设置接口和生成接口只接受本机请求。
 
 ## 5A. Claude Agent SDK 会话机制(悬浮助手)

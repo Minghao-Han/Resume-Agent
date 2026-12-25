@@ -10,7 +10,7 @@ While planning you cannot see this run's actual input (for example the actual JD
 - Create no more than 12 tasks in total.
 - Each task contains:
   - `index`: consecutive numbers starting at 1 (1, 2, 3, ...), with no gaps and no repeats.
-  - `title`: a short title shown to the user, for example "Read the JD" or "Generate the resume". Write `title` in Chinese: the user sees it in the app's Chinese interface, and planning has no user message to match.
+  - `title`: a short title shown to the user, for example "Analyse the JD" or "Generate the resume". Write `title` in Chinese: the user sees it in the app's Chinese interface, and planning has no user message to match.
   - `instruction`: a self-contained English instruction stating what this step does, which keys of the run input it uses, which upstream tasks' results it uses, and what it produces. The model that executes this step sees only this instruction, the run input and the results of the tasks it depends on, never the whole workflow, so spell out all the context it needs in the instruction.
   - `dependsOn`: the list of `index` values of the tasks this step depends on.
 - Add a dependency only when the task really needs that upstream task's result. Do not chain steps that do not depend on each other: tasks without a dependency between them run concurrently, and chaining them only makes the whole run slower.

@@ -462,13 +462,16 @@ sequenceDiagram
     end
     B-->>P: plan 已就绪
     P-->>U: 显示任务列表
-    B->>M: 任务 1、2: 读取并分析 JD
+    B->>M: 任务 1: 分析 JD
+    opt JD 是链接
+        M->>D: 抓取网页(只调一次 fetch_url)
+    end
     M-->>B: JD 要点
     B-->>P: 各任务的思考、工具调用、完成状态
-    B->>M: 任务 3: 选定亮点
+    B->>M: 任务 2: 选定亮点
     M->>D: 列出经历和亮点简介(只调一次)
     M-->>B: 选中的亮点 id 和理由
-    B->>M: 任务 4: 生成简历
+    B->>M: 任务 3: 生成简历
     M->>D: 取模板、个人信息,按 id 取选中的亮点(只取 skill 固定的列)
     loop 直到能编译且符合 skill 里的篇幅要求
         M->>D: 编译
@@ -478,10 +481,10 @@ sequenceDiagram
         end
     end
     M-->>B: 简历源码、公司、职位、说明
-    B->>M: 任务 5: 检查
+    B->>M: 任务 4: 检查
     M->>D: 取模板,对照是否符合模板
     M-->>B: 发现的问题
-    B->>B: 终稿编译、附上检查结果、关键词覆盖检查
+    B->>B: 终稿编译、附上检查结果
     B-->>P: 最终结果(RUN_FINISHED)
     P-->>U: 预览、说明、用量
 ```
@@ -553,10 +556,10 @@ sequenceDiagram
 
     U->>P: 点生成
     P->>B: 发起生成
-    B->>M: 任务 1: 读取 JD(链接打不开)
-    M-->>B: 步数用尽仍无结果
+    B->>M: 任务 1: 分析 JD(链接打不开)
+    M-->>B: 说明原因,提交通不过结果格式的结果,步数用尽
     B->>B: 任务 1 记为失败
-    B->>B: 任务 2 到 5 都直接或间接依赖它,记为被跳过
+    B->>B: 任务 2 到 4 都直接或间接依赖它,记为被跳过
     B-->>P: 运行失败: "无法读取该链接的内容,请改为直接粘贴 JD 文本。"
     P-->>U: 显示各任务状态和这句固定的提示
     U->>P: 改为直接粘贴 JD 文本,重新生成
@@ -670,7 +673,7 @@ flowchart LR
 订阅者:
 
 - 前端:生成接口以 SSE 流式返回(见第 10 节,`src/lib/agent/sse.ts`)。属于阶段 3。转发时:
-  - `RUN_COMPLETED` **不转发**。浏览器收到的最后一个事件是应用层事件 `RUN_FINISHED`:它在后处理(终稿编译、附上检查结果、关键词覆盖检查)完成之后由生成接口发出,`seq` 为这次运行已见到的最大 `seq` 加 1,`data` 是后处理后的最终结果(第 10 节)。
+  - `RUN_COMPLETED` **不转发**。浏览器收到的最后一个事件是应用层事件 `RUN_FINISHED`:它在后处理(终稿编译、附上检查结果)完成之后由生成接口发出,`seq` 为这次运行已见到的最大 `seq` 加 1,`data` 是后处理后的最终结果(第 10 节)。
   - 三种可能很大的字段只发字符串预览,最多 500 字符,超出以"…"结尾:`TOOL_INVOKED` 的参数 `args`、`TOOL_OBSERVATION` 的结果 `result`、`TASK_COMPLETED` 的任务结果 `output`。
   - 去掉 `runId`;每一帧里出现的密钥(原样或 JSON 转义后的形式)都替换成 `***`,作为最后一道防线。
   - 浏览器断开后,之后的发送都变成空操作;运行本身照常跑完,结果被丢弃。
@@ -699,14 +702,13 @@ flowchart LR
 
 运行输入:`jdText`、`jdIsUrl`、`templateId`。
 
-随应用提供的 plan skill(`resume-generation`,`outputSkill` 为 `generate-resume`)正文的五步:读取 JD;分析 JD,提炼公司、职位、关键词和要求;列出经历和亮点简介,对照 JD 分析选定亮点;根据 JD 分析和选中的亮点按模板生成 Typst 简历;对照模板检查生成的源码是否符合模板。正文里**不提页数**:篇幅只由 knowledge `resume-one-page-fitting` 提出。
+随应用提供的 plan skill(`resume-generation`,`outputSkill` 为 `generate-resume`)正文的四步:分析 JD(JD 是链接时先抓取网页),提炼公司、职位、关键词和要求;列出经历和亮点简介,对照 JD 分析选定亮点;根据 JD 分析和选中的亮点按模板生成 Typst 简历;对照模板检查生成的源码是否符合模板。正文里**不提页数**:篇幅只由 knowledge `resume-one-page-fitting` 提出。
 
 所有内置 skill 在仓库根目录的 `skills/` 下(随 npm 包发布,`skills/generated` 除外)。planning skill 名为 `planning`。随应用提供的 step skill:
 
 | skill | 档次 | maxSteps | 工具 | 固定的工具参数(`toolArgs`) | 结果 | 引用的 knowledge |
 |---|---|---|---|---|---|---|
-| `read-jd` | fast | 4 | `fetch_url` | 无 | `jdText`(不能为空) | 无 |
-| `analyze-jd` | fast | 3 | 无 | 无 | `company`、`role`、`keywords[]`、`requirements[]` | `resume-jd-reading` |
+| `analyze-jd` | fast | 3 | `fetch_url`(JD 是链接时恰好调一次,是文本时不调) | 无 | `company`、`role`(不能为空)、`keywords[]`、`requirements[]` | `resume-jd-reading` |
 | `select-highlights` | standard | 4 | `list_experiences`(开头恰好调一次,只凭其中的亮点简介选) | 无 | `selections[]`(`experienceId`、`highlightId`、`reason`) | `resume-jd-reading` |
 | `generate-resume` | strong | 12 | `get_template`、`get_highlights`、`get_profile`、`compile_document`、`list_supplementary_highlights` | `get_highlights.fields` = `title`、`resumeBullet`、`tags`、`skills` | `typstSource`、`company`、`role`、`explanation` | `resume-typst-writing`、`resume-bullet-writing`、`resume-one-page-fitting` |
 | `review-resume` | fast | 3 | `get_template` | 无 | `issues[]`(不符合模板之处;符合时为空) | `resume-typst-writing` |
@@ -718,11 +720,10 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    T1[1 读取 JD] --> T2[2 分析 JD]
-    T2 --> T3[3 选定亮点]
-    T2 --> T4[4 生成简历]
-    T3 --> T4
-    T4 --> T5[5 检查]
+    T1[1 分析 JD<br/>链接时先抓取] --> T2[2 选定亮点]
+    T1 --> T3[3 生成简历]
+    T2 --> T3
+    T3 --> T4[4 检查]
 ```
 
 各任务第一条消息的内容(框架 `buildMessages`:任务说明、运行输入、所依赖任务的结果):选定亮点只带 JD 分析,经历和亮点简介由它自己调 `list_experiences` 取一次;生成只带 JD 分析和选择结果,不再带整份经历概要,页面填不满时才调 `list_supplementary_highlights`(排除已用的 id)取未用的亮点,再按 id 用 `get_highlights`(固定的列)取回、按同一条 bullet 规则写入;检查只带生成结果(其中有 `typstSource`),自己调 `get_template` 取模板对照。
@@ -735,14 +736,28 @@ flowchart LR
 
 它取代旧的 `autoConverge.ts` 重试循环。旧的生成实现(`resumeGen.ts`、`autoConverge.ts`)已随模板分析一起删除(见 9.1)。
 
-`read-jd` 的失败方式是确定的:JD 为空、`fetch_url` 返回错误时,正文要求模型先写一句原因,再提交 `{"jdText": ""}`;`fetch_url` 整个任务最多调用一次。空的 `jdText` 通不过结果格式,任务在用尽步数后失败,下游任务全部被跳过,所以简历永远不会按一段错误信息去写。应用把任何 `read-jd` 失败都换成一句固定的提示:JD 是链接时"无法读取该链接的内容,请改为直接粘贴 JD 文本。",否则"没有提供 JD 正文,请粘贴 JD 文本或链接。"。
+`analyze-jd` 自己取 JD,并且失败方式是确定的。`jdIsUrl` 为真时恰好调一次 `fetch_url`,之后不再调;为假时不调任何工具。它先判断拿到的是不是一份真正的职位描述(不是登录或验证码页、"职位已关闭"页、职位列表、只有导航或 cookie 说明的页面)。`fetch_url` 返回错误、内容不是职位描述、或 `jdText` 为空时,正文要求模型先用一句话说明原因(有工具报错时原样复述),再提交 `{"company": "", "role": "", "keywords": [], "requirements": []}`,之后每次被要求重新提交都只提交同样的内容。`role` 在结果格式里是 `minLength: 1`,空的 `role` 通不过,任务在用尽步数(3 步加一次强制提交)后以框架的"步数用尽且未提交合格的结果。"失败,下游任务全部被跳过,所以简历永远不会按一段错误信息去写。成功时的结果格式与以前相同(只是 `role` 不再允许为空),下游不用改。
+
+应用(`failureMessage`,纯函数)只在 `analyze-jd` 以"步数用尽且未提交合格的结果。"失败时换成固定的提示:JD 是链接时"无法读取该链接的内容,请改为直接粘贴 JD 文本。";粘贴的文本为空时"没有提供 JD 正文,请粘贴 JD 文本或链接。";粘贴了非空文本时"无法从这段文字里识别出职位描述,请确认粘贴的是完整的 JD。"。`analyze-jd` 的其他失败(模型调用失败"模型调用失败:……"、任务超时、任务执行出错)照原样显示那个任务的错误,不换成 JD 提示。
+
+```mermaid
+flowchart TD
+    F[运行失败] --> A{analyze-jd 失败了吗}
+    A -- 否 --> R[显示运行的错误]
+    A -- 是 --> E{错误是 步数用尽且未提交合格的结果}
+    E -- 否 --> T[显示该任务自己的错误<br/>如 模型调用失败:……]
+    E -- 是 --> L{JD 是链接}
+    L -- 是 --> U[无法读取该链接的内容……]
+    L -- 否 --> X{文本为空}
+    X -- 是 --> N[没有提供 JD 正文……]
+    X -- 否 --> J[无法从这段文字里识别出职位描述……]
+```
 
 运行结束后仍由代码做的事(不属于任何任务,`src/lib/agent/resumeWorkflow.ts`):
 
 - 编译最终的 `typstSource`,得到页数和填充率,随结果返回给前端,仅作为信息显示(如"2 页")。不据此判定成败,也不提示用户去缩短或填充。编译不通过时说明后面加"最终源码未能编译:<错误>",运行仍算成功并返回源码。
 - 附上 `review-resume` 的 `issues`(说明后面加"检查发现的问题:"和逐条列表)。`review-resume` 只检查源码是否符合模板(导入和开头的设置、用模板自己的函数写条目、没有额外的样式、没有残留的模板示例内容、各节顺序与模板一致),不再核对事实。
-- 关键词覆盖检查(`keywordCoverage.ts`),结果附在说明后面。JD 文本取自 `read-jd` 的结果,所以链接形式的 JD 现在也能检查。
-- 后两项只在按 plan 生成时做,修改(`refine-resume`)时不做。它们都是按 skill 名字在结果表里找对应任务。用户改了流程导致某个任务不存在、失败或结果格式不对时,跳过对应的后处理,并在说明里注明跳过了什么,不报错。每一项后处理出错都只在说明里注明,不影响返回简历。
+- 附上检查结果只在按 plan 生成时做,修改(`refine-resume`)时不做。它们都是按 skill 名字在结果表里找对应任务。用户改了流程导致某个任务不存在、失败或结果格式不对时,跳过对应的后处理,并在说明里注明跳过了什么,不报错。每一项后处理出错都只在说明里注明,不影响返回简历。
 
 `review-resume` 的 `issues` 只附在说明后面给用户看,不触发自动修改 **[我的判断]**:图不能有环,自动返工属于以后的事。
 
@@ -943,7 +958,7 @@ skills/                   内置 skill(随 npm 包发布,generated/ 除外)
   README.md               只给人看的定制说明(加载器忽略,模型看不到)
   planning/               planning skill
   resume-generation/      plan skill(outputSkill: generate-resume)
-  read-jd/ analyze-jd/ select-highlights/
+  analyze-jd/ select-highlights/
   generate-resume/ review-resume/ refine-resume/
   extract-highlights/                                     step skill
   resume-jd-reading/ resume-bullet-writing/
@@ -995,7 +1010,7 @@ src/app/experience/page.tsx            经历页
 
 ## 13. 依赖
 
-- 依赖:`openai`(新增)、`zod`、Prisma、现有的 `typstServerCompile.ts`、`typstOutput.ts`、`templateSanitize.ts`、`keywordCoverage.ts`、`dotenv`(已有依赖,用于读写配置文件)。
+- 依赖:`openai`(新增)、`zod`、Prisma、现有的 `typstServerCompile.ts`、`typstOutput.ts`、`templateSanitize.ts`、`dotenv`(已有依赖,用于读写配置文件)。
 - 被依赖:`/api/resume/generate`、`/api/experience/distill`;之后的阶段 5、6。
 - 数据库结构只有一处变化:删除 `ResumeTemplate.calibration` 列(9.1);其余不变。
 
@@ -1089,13 +1104,16 @@ src/app/experience/page.tsx            经历页
 - ~~plan 第 5 步(生成)也接收第 3 步的经历概要,第 6 步(检查)接收第 4 步的选择~~(已由下面三条取代)。
 - 生成任务不再带整份经历概要,改为按需调用的工具 `list_supplementary_highlights`(传入已用的亮点 id,返回其余亮点的简介):owner 实测最近一次生成约 237k 输入 tokens,其中 `generate-resume` 4 次调用占 143k(约 60%),每次调用都重复带着整份概要,而它只在页面填不满时才用得上(owner:"经历库概要:做成一个按需调用的工具……只有页面填不满时模型才去取")。`generate-resume` 和 `refine-resume` 正文固定一句:只有编译结果按篇幅要求填不满时才调用它,其他情况一律不调用;`resume-one-page-fitting` 的第 2、3 档填充改为用它取未用的亮点(第 1 档不调用)。`refine-resume` 也拿到这个工具:它同样按篇幅要求检查并填充,原先却拿不到任何未用的亮点;它通常不知道简历上已有哪些 id,所以排除列表只写运行输入或对话里点名的 id,并且不加入内容已在当前源码里的亮点。
 - `compile_document` 只在自动修正真的改动了源码时才返回 `sanitizedSource`:原先每次编译都把整份源码原样回传,在多轮编译里反复计入输入。`DocumentCheck.sanitizedSource` 改为可选,`resumeWorkflow.ts` 用 `compiledSource` 取"修正后的源码,没改动时用原文"。
-- 删除 step skill `survey-experiences`,`select-highlights` 拿到 `list_experiences` 并固定为开头恰好调一次:那一步只是让模型把工具结果原样抄一遍(实测输入 12k、输出 8.4k tokens),抄写还可能抄错 id;个人信息选择步骤用不到,生成步骤自己会取。plan 从六步变成五步:读取 JD → 分析 JD → 选定亮点 → 生成 → 检查。
+- 删除 step skill `survey-experiences`,`select-highlights` 拿到 `list_experiences` 并固定为开头恰好调一次:那一步只是让模型把工具结果原样抄一遍(实测输入 12k、输出 8.4k tokens),抄写还可能抄错 id;个人信息选择步骤用不到,生成步骤自己会取。plan 从六步变成五步:读取 JD → 分析 JD → 选定亮点 → 生成 → 检查(后来又变成四步,见下面合并读取与分析一条)。
 - `review-resume` 只检查是否符合模板,唯一的工具是 `get_template`,去掉固定参数,引用改为 `resume-typst-writing`(模板规则在那里),只依赖生成步骤:owner 实测它 2 次调用占 50k 输入(约 21%),而事实核对在生成时已由数据隔离规则和固定的 bullet 句子把守(owner:"只检查是否符合template。信息就不差了")。结果格式 `issues: string[]` 不变,`resumeWorkflow.ts` 照旧把它附在说明后面。
-- `read-jd` 遇到空 JD 或 `fetch_url` 出错时确定地失败(提交空 `jdText`,`fetch_url` 最多调一次),应用把任何 `read-jd` 失败换成固定的中文提示:否则模型可能把错误信息当作 JD 交给下游,用户也只会看到框架的通用错误。
-- SSE 不转发 `RUN_COMPLETED`,后处理完成后由生成接口发应用层事件 `RUN_FINISHED`,带后处理后的最终结果(计划 Open decision 2;原文第 10 节叫 `run_finished`):后处理(终稿编译、关键词检查)发生在 `RUN_COMPLETED` 之后。
+- ~~`read-jd` 遇到空 JD 或 `fetch_url` 出错时确定地失败(提交空 `jdText`,`fetch_url` 最多调一次),应用把任何 `read-jd` 失败换成固定的中文提示~~(已由下面合并读取与分析一条取代)。
+- 删除 step skill `read-jd`,读取并入 `analyze-jd`:`analyze-jd` 拿到 `fetch_url`(链接时恰好调一次,文本时不调),先判断是不是职位描述,不是、抓取出错或 JD 为空时提交空的 `role`(结果格式里 `minLength: 1`)确定地失败,每次重新提示都提交同样的内容;`maxSteps` 3(抓取、提交、一次重试)。plan 从五步变成四步:分析 JD → 选定亮点 → 生成 → 检查。原因:最近一次真实运行里 `read-jd` 只是让模型把抓到的网页原样再输出一遍,花了 7115 个输出 tokens、21 秒。失败机制沿用 `read-jd` 的"空的必填字符串 + `minLength: 1`",放在 `role` 上:真正的职位描述总会写明招的是什么职位,`company` 读不出来时仍允许为空。
+- 失败提示改为看 `analyze-jd`:只在它以框架的"步数用尽且未提交合格的结果。"失败(也就是提交被拒)时按输入换成三句固定提示之一(链接、空文本、非空文本各一句,最后一句是新加的"无法从这段文字里识别出职位描述,请确认粘贴的是完整的 JD。");其余错误(模型调用失败、超时、执行出错)照原样显示该任务的错误:以前任何 `read-jd` 失败都显示"无法读取该链接……",模型调用出错时会误导用户。这句框架错误没有从框架导出,`resumeWorkflow.ts` 里另写一份常量,`builtinSkills.test.ts` 用真实框架跑一次被拒的 `analyze-jd` 来保证两边一致。
+- 删除生成后的关键词覆盖检查(`keywordCoverage.ts` 及其在 `resumeWorkflow.ts` 里的调用、"已跳过关键词覆盖检查……"说明和 `WorkflowDeps.data`),owner 决定("去掉这个检查吧。老一套的东西不用兼容"):不保留、不做兼容。
+- SSE 不转发 `RUN_COMPLETED`,后处理完成后由生成接口发应用层事件 `RUN_FINISHED`,带后处理后的最终结果(计划 Open decision 2;原文第 10 节叫 `run_finished`):后处理(终稿编译、附上检查结果)发生在 `RUN_COMPLETED` 之后。
 - 浏览器收到的工具参数、工具结果、任务结果都截成 500 字符的预览(原文 8.2 只写了工具结果):避免整份源码和个人数据塞进页面;完整内容只在 JSONL 日志里。
 - SSE 的每一帧都把密钥替换成 `***`:框架的模型客户端已脱敏,这是对工具报错和异常文字的最后一道防线。
-- 后处理的检查结果和关键词覆盖只在按 plan 生成时做,修改时不做;终稿编译不通过时运行仍算成功,说明里写明编译错误:修改流程没有 `read-jd`/`review-resume` 任务;用户不应因编译错误丢掉整份稿子。
+- 后处理的检查结果只在按 plan 生成时做,修改时不做;终稿编译不通过时运行仍算成功,说明里写明编译错误:修改流程没有 `review-resume` 任务;用户不应因编译错误丢掉整份稿子。
 - "测试连接"只测已保存的配置,表单有改动时禁用(计划 Open decision 3):密钥不在浏览器里,无法测未保存的值。
 - "从历史记录打开一份已保存的简历继续修改"本阶段不做,5.6 节那句标为未实现(计划 Open decision 1,owner 确认):历史页没有入口,`PLAN.md` 阶段 3 也没列。
 - 浏览器中途关闭页面不取消运行,服务端跑完后丢弃结果,页面提示"请勿离开页面"(计划 Open decision 7):框架没有取消机制。
@@ -1128,10 +1146,10 @@ src/app/experience/page.tsx            经历页
 等 owner 或最终审查决定:
 
 1. `generate-resume`/`refine-resume` 的"轻微措辞调整"是否允许把亮点自己 `skills` 列表里的技术名词补进 bullet(`resume-bullet-writing` 的关键词例外与固定句子"不得加入 resumeBullet 里没有的内容"看起来冲突)。
-2. 失败的 `read-jd` 要先用完自己的步数上限(4 步)才失败;框架可以考虑在连续几次不合格的提交后直接结束任务。
-3. 任何 `read-jd` 失败都显示"无法读取该链接的内容……"(或"没有提供 JD 正文……"),即使真正的原因是模型调用出错。
+2. 失败的 `analyze-jd` 要先用完自己的步数上限(3 步加一次强制提交)才失败;框架可以考虑在连续几次不合格的提交后直接结束任务。
+3. ~~任何 `read-jd` 失败都显示"无法读取该链接的内容……",即使真正的原因是模型调用出错~~(已解决:只有提交被拒才换成 JD 提示)。
 4. `review-resume` 的发现只作为一段文字附在说明后面("检查发现的问题:"),界面上没有单独展示,也不触发修改;是否足够。(实现前的审查记录说"不展示给用户",实际代码已附在说明里。)
-5. 关键词覆盖检查附在说明后面的那段是英文(带警告符号),而其余说明是中文。
+5. ~~关键词覆盖检查附在说明后面的那段是英文~~(检查已删除)。
 6. `get_highlights` 的工具说明仍列出"可选的列",而在固定了 `fields` 的 skill 里模型看不到这个参数。
 7. `src/lib/settings/llmSettings.ts` 的 `LLM_ENV_KEYS` 是没人用的导出。
 8. 生成接口拒绝超过 200 条的 `history`(400);对话非常长时页面会收到这个错误,而不是只发最近的若干条。

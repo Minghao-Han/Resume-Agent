@@ -29,7 +29,7 @@ function startRun({ config, flags, subscribers }: StartArgs): WorkflowDeps {
   const { runtime } = createRun({
     config, flags, paths: defaultAppPaths(), tools, policy: RESUME_SKILL_POLICY, subscribers,
   });
-  return { runtime, engine, data };
+  return { runtime, engine };
 }
 
 export function defaultGenerateDeps(): GenerateDeps {
