@@ -1,6 +1,6 @@
 # Agent 框架与简历生成工作流
 
-状态:待审阅。覆盖 `PLAN.md` 的阶段 2(框架核心)和阶段 3(简历生成迁移)。
+状态:阶段 2(框架核心)和阶段 3(简历生成迁移)已实现。覆盖 `PLAN.md` 的这两个阶段;实现中与原设计不一致之处已改进正文,并在 Decisions 里逐条记下。阶段 3 的实现计划是 `docs/superpowers/plans/2026-12-24-resume-generation-migration.md`,页面细节见 `docs/design/frontend.md`。
 
 标注为 **[我的判断]** 的条目是 Claude 补充的,不是用户明确说过的,审阅时请重点看。
 
@@ -29,7 +29,7 @@
 - 跨简历的记忆;对话存库;历史压缩。
 - 网络搜索;Word 等其他输出格式。
 - 把工具暴露为 MCP server(阶段 5);经历提炼、助手抽屉的迁移(阶段 4、6)。
-- 模板分析:功能停用,不迁移(见 9.1)。
+- 模板分析:功能删除,不迁移(见 9.1)。
 - 多 agent 协作;执行中向用户提问。
 
 **反目标**(即使能跑也算失败)
@@ -88,7 +88,7 @@ B 的波动用 plan 缓存抵消:skill 不变时复用上次校验通过的 plan
 | `AGENT_FORCE_REPLAN` | `1` 时忽略 plan 缓存 | 关 |
 | `AGENT_LOG_RESULT_MAP` | 执行结束后把结果表打到日志 | `NODE_ENV=development` 时开,否则关 |
 
-前五项(地址、密钥、三个模型名)由用户在设置页面填写,存在本地的 `.env` 文件里,见 5.5。其余以 `AGENT_` 开头的是开发用开关,只通过环境变量设置,不出现在设置页面。
+前五项(地址、密钥、三个模型名)由用户在设置页面填写,存在本地的 `.env` 文件里,见 5.5。其余以 `AGENT_` 开头的是开发用开关,不出现在设置页面。所有项都从同一个键值表读取:整个进程环境变量,再叠加数据目录 `.env` 文件里的值(文件里出现的键优先,即使值为空)。所以 `AGENT_` 开关也可以写在那个文件里;开发时那个文件就是仓库根目录的 `.env`,Next.js 本来就会把它载入进程环境,效果相同。
 
 skill 只写档次(`fast` / `standard` / `strong`),不写模型名。三档共用一个地址和密钥 **[我的判断]**:够用且简单;要混用多家时再扩展。
 
@@ -98,28 +98,31 @@ HTTP 层的重试用 `openai` 包自带的(最多 2 次)。框架不做任务级
 
 ### 5.2 手脚(Tools)
 
-一个工具 = 名字 + 给模型看的说明 + 参数的 zod schema + 权限(`read` 或 `write`)+ 执行函数。执行函数拿到校验过的参数和运行上下文(runId、任务序号、本次运行的输入),返回可序列化为 JSON 的结果。
+一个工具 = 名字 + 给模型看的说明 + 参数的 zod schema + 权限(`read` 或 `write`)+ 可选的标记(`tags`)+ 执行函数。执行函数拿到校验过的参数和运行上下文(runId、任务序号、本次运行的输入),返回可序列化为 JSON 的结果。
 
-工具在进程内调用。接口形状有意贴近 MCP 的工具定义,阶段 5 再加一层把它们暴露出去。
+标记是框架之外的应用给工具贴的字符串,框架本身不认识任何具体标记,只按应用传入的隔离策略检查生成的 skill(见 5.4)。简历应用用两个标记:`network`(会联网)、`personal-data`(读用户的个人数据),定义在 `src/lib/agent/tools/policy.ts`。
 
-阶段 2、3 的工具:
+工具在进程内调用。接口形状有意贴近 MCP 的工具定义,阶段 5 再加一层把它们暴露出去。全部工具注册在同一个 `ToolRegistry` 里(`src/lib/agent/tools/index.ts` 的 `buildResumeTools`),每次运行新建一个。
 
-| 工具 | 权限 | 参数 | 返回 |
+阶段 3 的工具(全部是 `read`):
+
+| 工具 | 标记 | 参数 | 返回 |
 |---|---|---|---|
-| `fetch_url` | read | `url` | 网页正文纯文本,截断到 20000 字符 |
-| `list_experiences` | read | 无 | 每条经历的 id、标题、机构、类型、起止时间,及其各亮点的标题、标签、技术栈。不含 STAR 细节 |
-| `get_experience` | read | `id` | 该经历的全部字段和全部亮点的全部字段 |
-| `get_profile` | read | 无 | 个人信息、教育经历、技能清单 |
-| `get_template` | read | 无(用本次运行的模板) | 清洗过的模板源码 |
-| `compile_document` | read | `format`(目前只接受 `"typst"`)、`source` | `ok`、`errors[]`、`pageCount`、`fillRatio`、`charCount`、`sanitizedSource` |
-| `submit_result` | read | 该任务 skill 的结果格式 | 见 6.4 |
+| `fetch_url` | `network` | `url` | `{ url, text, truncated }`:`url` 是最后一跳的地址,`text` 是去掉 HTML 的正文,截到 20000 字符;出错时 `{ error }` |
+| `list_experiences` | `personal-data` | 无 | `{ experiences }`:全部经历按创建时间从新到旧,每条 `id`、`title`、`org`、`type`、`startDate`、`endDate` 和 `highlights`;每个亮点 `id`、`title`、`summary`(即已保存的 `resumeBullet`,没有时为空字符串)、`tags`、`skills`。不含 STAR 细节 |
+| `get_highlights` | `personal-data` | `ids`(1 到 20 个亮点 id)、`fields`(必填:亮点九个内容列 `title`、`situation`、`task`、`action`、`result`、`quantify`、`resumeBullet`、`tags`、`skills` 的非空、不重复子集) | `{ highlights, missing }`:按请求顺序、去重,每条只有 `id`、所属经历的抬头 `experience`(`id`、`title`、`org`、`type`、`startDate`、`endDate`、`location`)和 `fields` 点名的列;不存在的 id 列在 `missing`;一个都找不到时 `{ error }`。不含经历的 `rawInput`、`chatHistory`、`sessionId` |
+| `get_profile` | `personal-data` | 无 | `{ profile }`:姓名、电话、邮箱、地区、GitHub、LinkedIn、教育经历列表、技能清单(`name`、`category`);没有保存时为空字符串和空列表 |
+| `get_template` | `personal-data` | 无(用运行输入的 `templateId`) | `{ source }`:模板源码,其中的个人字段按已保存的个人信息改写;运行输入缺 `templateId` 或模板不存在时 `{ error }` |
+| `compile_document` | `network` | `format`(只接受 `"typst"`)、`source` | `ok`、`errors[]`、`pageCount`、`fillRatio`(内容高度除以页高,可大于 1)、`charCount`、`sanitizedSource`;编译失败时 `ok` 为假、三个数字为 null,不抛异常 |
+| `submit_result` | 无 | 该任务 skill 的结果格式 | 见 6.4(框架自动加入,不在注册表里) |
 
 说明:
 
-- `fetch_url` 只接受 http/https,拒绝 localhost 和内网地址。失败时返回错误信息给模型,不抛异常。
-- `compile_document` 复用现有的 `typstServerCompile.ts` 和 `sanitizeGeneratedTypst`。它先对源码做现有的自动修正,再编译;编译报错原样返回给模型。它不生成 PDF 文件,PDF 导出仍走现有的保存流程。
+- `fetch_url` 只接受 http/https。每一跳(包括每次重定向)连接前都检查地址:主机名是 `localhost` 或以 `.localhost` 结尾(去掉末尾所有的点之后)的直接拒绝;IP 字面量(IPv6 先去掉方括号)和域名解析出的**每一个**地址都必须是公网地址,回环、私网、链路本地(含云元数据地址)、CGNAT、组播、保留段,以及 IPv6 的唯一本地、链路本地、站点本地、IPv4 映射/转换、NAT64、6to4、Teredo、文档段都拒绝。最多 5 次重定向;整次调用(所有跳、解析和读正文)共用一个 15 秒超时;正文最多读 2000000 字节;只接受 `text/html`、`application/xhtml+xml`、`text/plain`。去 HTML 的正则都是线性时间的(恶意页面不能让它卡住事件循环)。页面没有可读正文时返回"页面没有可读的正文(可能需要登录,或内容由脚本渲染)。请改为直接粘贴 JD 文本。"。所有失败都作为 `{ error }` 返回给模型,不抛异常。
+- 已知限制:域名检查与实际连接之间有 DNS 重绑定窗口(fetch 连接时会再解析一次);不引入新依赖无法固定 IP。
+- `compile_document` 标 `network`:Typst 编译器会按源码里的 `@preview` 包名联网下载。它先用 `sanitizeGeneratedTypst` 做现有的自动修正,再编译;编译报错原样返回给模型。编译函数由调用方注入(`src/lib/agent/typstCheck.ts` 的 `TypstEngine`),真实实现来自 `typstServerCompile.ts`。它不生成 PDF 文件,PDF 导出仍走现有的保存流程。
 - `get_template` 复用现有的 `sanitizeTemplateSource`。
-- 写数据库的工具本阶段不实现,但权限标记现在就要有。经历提取(阶段 4)按现状也不需要写工具,见 7.8。
+- 写数据库的工具本阶段不实现,但权限标记现在就有。模型可用的工具都不能写、改、删 skill 文件;经历提取(阶段 4)按现状也不需要写工具,见 7.8。
 
 工具结果放回模型上下文时,超过 20000 字符的截断并注明已截断。
 
@@ -135,33 +138,49 @@ MVP 只有"当前窗口":
 
 模型自己决定的:plan 的内容(拆成哪些任务、谁依赖谁)、给没有现成 skill 的任务写一个 skill、任务内用哪个工具、何时提交结果。
 
-代码把守的:plan 的合法性、执行顺序和并发、每个任务能用哪些工具、步数上限、结果格式、生成的 skill 不得含写工具。
+代码把守的:plan 的合法性、执行顺序和并发、每个任务能用哪些工具、步数上限、结果格式、skill 文件固定的工具参数(6.2 的 `toolArgs`,模型看不到也改不了)、生成的 skill 的工具限制。
+
+生成的 skill 的工具限制(人写的 skill 不受限):
+
+| 限制 | 在哪检查 |
+|---|---|
+| 只能使用 `read` 工具 | 任务 0 校验;每次加载 skill 时复查 |
+| 不能同时含 `network` 类和 `personal-data` 类工具 | 同上 |
+| 含 `network` 类工具的生成 skill 所绑定的任务,不能直接或间接依赖使用了 `personal-data` 类工具的任务(不论那个任务的 skill 是人写的还是生成的) | 任务 0 校验;读到 plan 缓存时复查 |
+| 不能带 `toolArgs` | 任务 0 的提交格式里没有这个字段;每次加载时复查 |
+
+后两类工具的配对是应用传给框架的策略(`GeneratedSkillPolicy`,简历应用的是 `RESUME_SKILL_POLICY`:`{ isolate: [{ sink: "network", source: "personal-data" }] }`),框架代码里没有具体标记名。目的:模型生成的 skill 不能把用户的个人数据发到网上。
+
+每次加载 skill 时,对 `generated/` 下的每个 skill 都重新做一遍前两条和第四条检查:那里的文件可能在生成之后被人改过。不通过时这次运行在调用模型之前就失败,并列出问题。
 
 ### 5.5 模型配置与设置页面
 
 新增设置页面 `/settings`(用户指定),填写接口地址、密钥、快中强三档的模型名。
 
-- 存放:`<数据目录>/.env`(用户指定存在本地 `.env` 文件)。安装版即 `~/.resume-agent/.env`;开发时是仓库根目录的 `.env`,该文件里已有的其他变量(如 `DATABASE_URL`)写入时必须原样保留。文件权限设为仅本人可读写。
-- 生效:每次运行开始时从该文件读取配置,所以在设置页面保存后不需要重启。文件里没有的项,回退到进程环境变量 **[我的判断]**:方便开发时用环境变量临时覆盖。
-- 密钥不回传给浏览器:读取接口只返回"是否已设置"和末四位;保存时密钥留空表示不修改 **[我的判断]**。
-- 设置页面带一个"测试连接"按钮 **[我的判断]**:对三个模型各发一次极短的请求,逐个显示成功或报错。模型名填错是最常见的配置错误,这样不用跑一次完整生成才发现。
+- 存放:`<数据目录>/.env`(用户指定存在本地 `.env` 文件)。数据目录是环境变量 `RESUME_AGENT_DATA_DIR`(由 `bin/resume-agent.js` 设置),没设置时是当前工作目录。安装版即 `~/.resume-agent/.env`;开发时是仓库根目录的 `.env`,该文件里已有的其他变量(如 `DATABASE_URL`)和注释写入时原样保留。
+- 写入格式:只改这五个键所在的行,文件里没有的键追加在末尾;值写成单引号形式 `KEY='value'`(dotenv 里单引号内是字面量,不需要转义),空值写成 `KEY=`;同一个键的后续重复行被删掉。值里有单引号、换行或其他控制字符时保存被拒绝(会破坏文件或注入新行);密钥里不能有空白。
+- 写入方式:先在同目录用排他方式(`wx`)新建一个名字唯一、权限 0600 的临时文件,写完再改名覆盖目标文件,最后把目标文件权限再设一次 0600。这样密钥只会落进一个新建的、仅本人可读写的文件。
+- 生效:每次运行开始时从该文件读取配置,所以在设置页面保存后不需要重启。读取结果是整个进程环境变量再叠加文件里的值:文件里出现的键优先,即使值为空;文件里没有的键回退到进程环境变量 **[我的判断]**:方便开发时用环境变量临时覆盖。
+- 密钥不回传给浏览器:读取接口只返回"是否已设置"和末四位(密钥短于 12 个字符时不给末四位);保存时密钥留空表示不修改 **[我的判断]**。已保存过密钥时,改了接口地址就必须重新填密钥,否则保存被拒绝:防止已保存的密钥被指向别的服务器。
+- 设置页面带一个"测试连接"按钮 **[我的判断]**:对三个模型各发一次极短的请求(每档 20 秒超时),逐个显示成功或报错,错误信息里的密钥替换成 `***`。它只测**已保存**的配置:密钥不在浏览器里,无法测表单里还没保存的值。模型名填错是最常见的配置错误,这样不用跑一次完整生成才发现。
 - 未配置完整时:导航栏的设置入口显示提醒;在生成页点生成会得到明确提示并附设置页面的链接。
 
-接口:
+接口(全部只接受本机请求,见下):
 
-| 方法与路径 | 作用 | 响应 |
-|---|---|---|
-| `GET /api/settings/llm` | 读取当前配置 | 地址、三个模型名、密钥是否已设置及末四位、缺少哪几项 |
-| `PUT /api/settings/llm` | 保存(请求体 zod 校验) | 同上 |
-| `POST /api/settings/llm/test` | 测试连接 | 三个档次各自的成功或错误信息 |
+| 方法与路径 | 请求体 | 成功响应 | 错误 |
+|---|---|---|---|
+| `GET /api/settings/llm` | 无 | `{ baseUrl, modelFast, modelStandard, modelStrong, apiKeySet, apiKeyLast4, missing }` | 403;读取出错 500 |
+| `PUT /api/settings/llm` | `{ baseUrl, apiKey, modelFast, modelStandard, modelStrong }`(zod 校验;`apiKey` 为空表示不修改;`baseUrl` 为空或 http/https 地址) | 同 GET | 403;415(不是 JSON);400 `{ error: "请求内容不合法。", issues }`(含改了地址却没带新密钥,`issues: ["apiKey"]`);写入出错 500(密钥替换成 `***`) |
+| `POST /api/settings/llm/test` | 严格的空对象 `{}` | `{ fast, standard, strong }`,每档 `{ ok: true }` 或 `{ ok: false, error }` | 403;415;400 `{ error: "请求内容不合法。", issues }`;配置不完整 400 `{ error: "模型配置不完整,请先保存。", missing }` |
 
-应用只在本机运行,这些接口和其他接口一样没有登录保护。
+- 本机请求:`Host` 必须是 `localhost`、`127.0.0.1` 或 `[::1]`(端口不限),带 `Origin` 时它的主机必须与 `Host` 相同,否则 403 `{ error: "只允许从本机访问。" }`(`src/lib/localOnly.ts`)。原因:`next dev` 默认监听所有网卡,局域网里的机器或 DNS 重绑定的网页可以改接口地址把密钥发走。生成接口用同一个检查(第 10 节)。
+- 400 的 `issues` 只列字段名,从不回显提交的值(里面可能有密钥)。
 
-设置页面的样式在阶段 3 开始时写入前端设计文档。
+设置页面的样式见 `docs/design/frontend.md` 第 4 节。
 
 ### 5.6 对话数据的存放
 
-沿用现有的 Prisma 字段,不改数据库结构:
+沿用现有的 Prisma 字段,对话不需要新的表或列:
 
 | 对话 | 存在哪 | 何时写入 |
 |---|---|---|
@@ -170,8 +189,8 @@ MVP 只有"当前窗口":
 
 - 存的只是用户看得见的对话:用户的话,以及每轮结果里的说明文字。任务内部的思考、工具调用和工具结果不存进数据库,它们只在事件流里,开发时另写入日志文件(见第 8 节)。
 - 还没保存时,对话只在页面状态里,刷新即丢失。这与现在的行为一致。
-- 从历史记录打开一份已保存的简历继续修改:页面读出保存的对话和源码,随 `refine` 请求带上,和"生成后继续修改"是同一条路。
-- 发给模型的"之前的对话"最多取最近 20 条 **[我的判断]**:MVP 不做历史压缩,用条数上限防止上下文过长。
+- 从历史记录打开一份已保存的简历继续修改:**本阶段未实现**(owner 确认)。设想是页面读出保存的对话和源码,随 `refine` 请求带上,和"生成后继续修改"是同一条路;历史页目前没有这个入口。
+- 发给模型的"之前的对话"最多取最近 20 条(框架的 `HISTORY_LIMIT`)**[我的判断]**:MVP 不做历史压缩,用条数上限防止上下文过长。生成接口另外拒绝超过 200 条的 `history`(400)。
 - 读取时用 zod 校验 JSON 的形状;格式不对就当作空对话,不报错。
 - 两张表里的 `sessionId` 字段新路径不读不写,保留到阶段 6 清理。
 
@@ -191,6 +210,16 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 所有 skill 都不再放在 `.claude/` 下(用户指定)。knowledge 也在 `skills/` 里:把现有 `.claude/skills/` 下的写作指导复制过来作为内置 knowledge。
 
 过渡期的后果 **[我的判断]**:阶段 6 之前,助手抽屉仍读写 `.claude/skills/` 里的旧副本,经历提取(阶段 4 之前)也仍读它。也就是说,这期间通过抽屉做的修改不影响新框架;要改新框架的行为,直接编辑 `skills/` 下的文件。复制时不是照搬:提取其中仍然有用的内容,与新流程冲突的部分(如把"必须一页"当硬性规则的表述)改写或去掉。只被已删除流程使用的旧 skill 随该流程一起删除。
+
+阶段 3 实际的内置 knowledge:`resume-jd-reading`(读 JD、内容取舍、按标签选亮点、工作经历优先于项目)、`resume-bullet-writing`(bullet 写法)、`resume-typst-writing`(数据隔离、尊重模板、时间倒序、技能区、加粗、Typst 转义;原 `resumeGen.ts`(已删除)system prompt 的规则在这里)、`resume-one-page-fitting`(一页且填充率不低于 0.9 的压缩与填充做法)。
+
+`.claude/skills/` 本阶段一个也没删,因为这个目录还有人用:
+
+| 旧 skill | 仍在用它的 |
+|---|---|
+| `resume-highlight-extraction`、`star-q-extraction`、`resume-bullet-writing` | 经历提取(`starq.ts`,阶段 4 迁移) |
+| `resume-content-and-jd-reading`、`resume-generation`、`resume-one-page-fitting` | 已没有代码加载它们(旧的生成代码已删除);它们留在助手抽屉读写的目录里,随阶段 6 一起清理 |
+| 全部 | 助手抽屉读写这个目录(阶段 6 迁移);npm 包的 `files` 仍包含它 |
 
 每个 skill 是一个目录:`SKILL.md`(给模型看的正文)加 `skill.json`(配置,用 zod 校验)。用 JSON 而不是 YAML 头部,是为了不引入 YAML 解析依赖 **[我的判断]**。
 
@@ -212,9 +241,25 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 | `maxSteps` | ReAct 循环的步数上限 |
 | `output` | 结果格式(JSON Schema) |
 | `references` | 要拼进 system prompt 的 knowledge skill 名字列表 |
-| `generated` | 是否由模型生成 |
+| `generated` | 是否由模型生成(`generated/` 下的 skill 不论文件里怎么写都算生成的) |
+| `toolArgs` | 可选。固定工具的顶层参数:`{ 工具名: { 参数名: 值 } }`,见下 |
 
 system prompt = `SKILL.md` 正文 + 引用的 knowledge 正文 + 框架统一追加的一段(如何提交结果、先简述理由再调工具)。
+
+`SKILL.md` 正文会原样成为 system prompt,所以正文只写固定的祈使句:不写"可选""你可以决定"之类关于"怎么做"的余地,也不写给用户看的"如何修改"说明。给用户的定制说明(怎样覆盖内置 skill、怎样把 bullet 改成从 STAR-Q 重写、怎样关掉一页要求、怎样改流程)只放在 `skills/README.md`:加载器只把含 `skill.json` 的子目录当作 skill,根目录的普通文件被忽略,模型看不到它。
+
+**`toolArgs`(固定的工具参数)**
+
+| 方面 | 行为 |
+|---|---|
+| 模型看到的工具 | 固定的参数从该工具的参数说明里去掉(`properties` 和 `required` 都去掉),模型不知道它们存在 |
+| 调用时 | 固定值覆盖模型给的同名参数;模型的参数不是对象时整体换成固定值。`submit_result` 和参数无法解析的调用不合并 |
+| 合并的时机 | 在钩子、参数校验和执行之前(8.3),所以 `TOOL_INVOKED` 事件、钩子、校验和工具拿到的都是合并后的参数;对话历史里保留模型原本的调用 |
+| 加载时检查 | 工具必须在该 skill 的 `tools` 里;参数名必须是该工具参数里的顶层属性;值必须通过该工具自己的 zod schema。任何一条不满足,这次运行在调用模型之前失败,报出 skill 名 |
+| 生成的 skill | 不能带:任务 0 的提交格式里没有这个字段(模型给了也会被丢掉),`generated/` 下的文件带了就在加载时报错 |
+| plan 缓存 | 缓存键包含整个 step skill,改 `toolArgs` 会让缓存失效 |
+
+作用:bullet 怎么产生由 skill 文件决定,不由模型在运行时选择。例如 `generate-resume` 固定 `get_highlights` 的 `fields` 为 `["title", "resumeBullet", "tags", "skills"]`,模型拿不到 STAR 细节,只能沿用已保存的 bullet(第 9 节)。
 
 ### 6.3 plan skill 的配置
 
@@ -287,17 +332,27 @@ flowchart TD
 生成的 skill 落盘并在之后自动复用(用户确认)。对它的限制 **[我的判断]**,由代码强制:
 
 - 只能使用权限为 `read` 的工具。含 `write` 工具即校验失败。
+- 不能同时含 `network` 类和 `personal-data` 类工具;含 `network` 类工具时,它绑定的任务不能直接或间接依赖使用了 `personal-data` 类工具的任务(5.4;具体标记由应用的策略给出)。
+- 不能带 `toolArgs`(6.2)。
 - `maxSteps` 不超过 8;`modelTier` 缺省为 `standard`。
 - 名字不得与已有 skill 重复;不覆盖任何人工写的 skill。
 - 写入 `<数据目录>/skills/generated/<name>/`,`generated` 为 true。用户之后可以查看、修改,或挪出该目录转为正式 skill。
 
-代码校验:每个任务都有绑定;绑定的 skill 存在;生成的 skill 符合上述限制;恰好一个任务绑定到 `outputSkill`。不通过时反馈重试,最多 2 次。
+解析 skill 的 system prompt 把隔离策略逐条告诉模型;给模型看的工具列表带上每个工具的权限和标记。
+
+代码校验:每个任务都有绑定;绑定的 skill 存在;生成的 skill 符合上述限制;恰好一个任务绑定到 `outputSkill`。不通过时反馈重试,最多 2 次。依赖规则也适用于之前的运行生成、这次被绑定的 skill。
+
+之后每次加载 skill(不论是否命中缓存),`generated/` 下的每个 skill 都重新按前三条检查一遍,见 5.4。
+
+已知限制:模型不能用已存在的生成 skill 的名字重新生成一个 skill(重名即校验失败);要换掉一个生成的 skill,用户需先手动删除或改名它的目录。
 
 ### 7.3 plan 缓存
 
 缓存内容:校验通过的 plan 和任务到 skill 的绑定。
 
-缓存键:planning skill、该 plan skill、全部 step skill(含配置)、全部 knowledge skill 的名字和简介、全部工具的名字和权限,合起来的内容哈希。任何一项变了就失效。
+缓存键:planning skill、该 plan skill、全部 step skill(含配置,包括 `toolArgs`)、全部 knowledge skill 的名字和简介、全部工具的名字、权限和标记,合起来的内容哈希。任何一项变了就失效:给工具改了标记,按旧标记校验过的绑定就不再复用。
+
+缓存键不含应用的隔离策略,所以命中缓存时,框架用当前策略对缓存的 plan 和绑定重新检查一遍依赖规则(5.4);不通过就记一条警告,当作未命中重新规划。
 
 存放:`<数据目录>/storage/agent/plan-cache/<plan 名>.json` **[我的判断]**。该目录不进 git。缓存键基于合并后的 skill 集合。
 
@@ -413,19 +468,20 @@ sequenceDiagram
         M-->>B: 经历概要
     end
     B-->>P: 各任务的思考、工具调用、完成状态
-    B->>M: 任务 4: 选定亮点
-    M->>D: 取选中经历的全部细节
-    M-->>B: 选中的亮点
+    B->>M: 任务 4: 选定亮点(无工具,只凭亮点简介)
+    M-->>B: 选中的亮点 id 和理由
     B->>M: 任务 5: 生成简历
+    M->>D: 取模板、个人信息,按 id 取选中的亮点(只取 skill 固定的列)
     loop 直到能编译且符合 skill 里的篇幅要求
         M->>D: 编译
         D-->>M: 报错、页数、填充率
     end
     M-->>B: 简历源码、公司、职位、说明
     B->>M: 任务 6: 检查
+    M->>D: 取个人信息和选中的亮点,核对事实
     M-->>B: 发现的问题
-    B->>B: 关键词覆盖检查
-    B-->>P: 最终结果
+    B->>B: 终稿编译、附上检查结果、关键词覆盖检查
+    B-->>P: 最终结果(RUN_FINISHED)
     P-->>U: 预览、说明、用量
 ```
 
@@ -502,8 +558,8 @@ sequenceDiagram
     B->>B: 任务 2、4、5、6 依赖它,记为被跳过
     B->>M: 任务 3 不依赖它,照常执行
     M-->>B: 经历概要
-    B-->>P: 运行失败: 产出简历的任务被跳过,原因是任务 1 失败
-    P-->>U: 显示各任务状态和任务 1 的报错
+    B-->>P: 运行失败: "无法读取该链接的内容,请改为直接粘贴 JD 文本。"
+    P-->>U: 显示各任务状态和这句固定的提示
     U->>P: 改为直接粘贴 JD 文本,重新生成
 ```
 
@@ -563,7 +619,7 @@ flowchart LR
 
 | 事件 | 何时 | 内容 |
 |---|---|---|
-| `RUN_STARTED` | 一次运行开始 | 工作流名或 skill 名 |
+| `RUN_STARTED` | 一次运行开始 | 按 plan 运行时 `{ plan }`,单任务运行时 `{ skill }` |
 | `PLAN_READY` | plan 校验通过或读到缓存 | plan、是否来自缓存 |
 | `SKILLS_RESOLVED` | 任务 0 完成 | 任务到 skill 的绑定、新生成的 skill 名 |
 | `TASK_STARTED` | 调度器启动一个任务 | 标题、skill、模型档次 |
@@ -577,11 +633,17 @@ flowchart LR
 
 订阅者:
 
-- 前端:生成接口以 SSE 流式返回(见第 10 节)。`TOOL_OBSERVATION` 的结果截成前 500 字符的预览。属于阶段 3。
+- 前端:生成接口以 SSE 流式返回(见第 10 节,`src/lib/agent/sse.ts`)。属于阶段 3。转发时:
+  - `RUN_COMPLETED` **不转发**。浏览器收到的最后一个事件是应用层事件 `RUN_FINISHED`:它在后处理(终稿编译、附上检查结果、关键词覆盖检查)完成之后由生成接口发出,`seq` 为这次运行已见到的最大 `seq` 加 1,`data` 是后处理后的最终结果(第 10 节)。
+  - 三种可能很大的字段只发字符串预览,最多 500 字符,超出以"…"结尾:`TOOL_INVOKED` 的参数 `args`、`TOOL_OBSERVATION` 的结果 `result`、`TASK_COMPLETED` 的任务结果 `output`。
+  - 去掉 `runId`;每一帧里出现的密钥(原样或 JSON 转义后的形式)都替换成 `***`,作为最后一道防线。
+  - 浏览器断开后,之后的发送都变成空操作;运行本身照常跑完,结果被丢弃。
 - 控制台:每个事件一行。
 - 文件:`<数据目录>/storage/agent/runs/<runId>.jsonl`,每个事件一行完整 JSON(工具结果不截断)。该目录不进 git。只在 `AGENT_LOG_RESULT_MAP` 开启时启用 **[我的判断]**,因为里面有个人信息。
 
 ### 8.3 工具钩子
+
+进入钩子之前,先把该任务 skill 的 `toolArgs` 里固定的参数合并到模型给的参数上(6.2)。`TOOL_INVOKED` 事件记录的、钩子和参数校验看到的、工具执行时拿到的,都是合并后的参数。
 
 每次工具调用依次经过一串钩子:
 
@@ -601,18 +663,21 @@ flowchart LR
 
 运行输入:`jdText`、`jdIsUrl`、`templateId`。
 
-随应用提供的 plan skill(`resume-generation`,`outputSkill` 为 `generate-resume`)正文大意:读取 JD;分析 JD,提炼职位、公司和关键要求;浏览经历库;对照 JD 选出要用的经历和亮点;生成一页简历;最后检查。
+随应用提供的 plan skill(`resume-generation`,`outputSkill` 为 `generate-resume`)正文的六步:读取 JD;分析 JD,提炼公司、职位、关键词和要求;浏览经历库和个人信息(与 JD 无关,可并行);对照 JD 分析和经历概要选定亮点;根据 JD 分析、经历概要和选中的亮点按模板生成 Typst 简历;对照 JD 分析和用户数据(选中的亮点和个人信息)检查生成的简历。正文里**不提页数**:篇幅只由 knowledge `resume-one-page-fitting` 提出。
 
-随应用提供的 step skill:
+所有内置 skill 在仓库根目录的 `skills/` 下(随 npm 包发布,`skills/generated` 除外)。planning skill 名为 `planning`。随应用提供的 step skill:
 
-| skill | 档次 | 工具 | 结果 | 引用的 knowledge |
-|---|---|---|---|---|
-| `read-jd` | fast | `fetch_url` | `jdText` | 无 |
-| `analyze-jd` | fast | 无 | `company`、`role`、`keywords[]`、`requirements[]` | 读 JD |
-| `survey-experiences` | fast | `list_experiences`、`get_profile` | 经历概要列表、个人信息 | 无 |
-| `select-highlights` | standard | `get_experience` | 选中的亮点(经历 id、亮点 id、理由) | 读 JD |
-| `generate-resume` | strong | `get_template`、`get_experience`、`get_profile`、`compile_document` | `typstSource`、`company`、`role`、`explanation` | 生成、bullet 写法、压一页 |
-| `review-resume` | fast | `get_experience`、`get_profile` | `issues[]` | 读 JD |
+| skill | 档次 | maxSteps | 工具 | 固定的工具参数(`toolArgs`) | 结果 | 引用的 knowledge |
+|---|---|---|---|---|---|---|
+| `read-jd` | fast | 4 | `fetch_url` | 无 | `jdText`(不能为空) | 无 |
+| `analyze-jd` | fast | 3 | 无 | 无 | `company`、`role`、`keywords[]`、`requirements[]` | `resume-jd-reading` |
+| `survey-experiences` | fast | 4 | `list_experiences`、`get_profile` | 无 | `experiences[]`(原样的经历与亮点概要)、`profile` | 无 |
+| `select-highlights` | standard | 3 | 无(只凭概要里的亮点简介选) | 无 | `selections[]`(`experienceId`、`highlightId`、`reason`) | `resume-jd-reading` |
+| `generate-resume` | strong | 12 | `get_template`、`get_highlights`、`get_profile`、`compile_document` | `get_highlights.fields` = `title`、`resumeBullet`、`tags`、`skills` | `typstSource`、`company`、`role`、`explanation` | `resume-typst-writing`、`resume-bullet-writing`、`resume-one-page-fitting` |
+| `review-resume` | fast | 6 | `get_highlights`、`get_profile` | `get_highlights.fields` = `title`、`result`、`quantify`、`resumeBullet`、`skills` | `issues[]` | `resume-jd-reading` |
+| `refine-resume` | strong | 12 | 同 `generate-resume` | 同 `generate-resume` | 同 `generate-resume` | 同 `generate-resume` |
+
+`refine-resume` 不在 plan 里,只用于生成后的修改(第 10 节)。
 
 预期模型规划出的图(实际以模型产出为准):
 
@@ -623,54 +688,101 @@ flowchart LR
     T2 --> T4[4 选定亮点]
     T3 --> T4
     T2 --> T5[5 生成简历]
+    T3 --> T5
     T4 --> T5
     T2 --> T6[6 检查]
+    T4 --> T6
     T5 --> T6
 ```
 
-`generate-resume` 是最重的一步,`maxSteps` 为 12。它的 skill 正文要求模型:按模板填充内容 → 调 `compile_document` → 看是否报错、是否符合篇幅要求 → 修改 → 再编译,直到能编译且符合篇幅要求,然后提交。
+生成任务拿到第 3 步的经历概要,是为了按篇幅要求填充空白时能用上未被选中的亮点(同样按 id 取回、按同一条 bullet 规则写入);检查任务拿到第 4 步的结果,是因为它需要选中的亮点 id 去取用户数据核对。
 
-篇幅要求不写在代码里。内置的默认做法是 `generate-resume` 引用 knowledge `resume-one-page-fitting`(一页,填充率达到 90%)。不需要一页的用户去掉这条引用或改写它即可;`compile_document` 只如实返回页数和填充率,怎么用由 skill 决定。提交的 `typstSource` 用最后一次编译返回的 `sanitizedSource`。现有 `resumeGen.ts` 里 system prompt 的各条规则(数据隔离、尊重模板、Typst 转义等)迁入这个 skill 的正文。
+**bullet 怎么产生**:由 skill 文件决定,默认**沿用已保存的 bullet**。`generate-resume` 和 `refine-resume` 用 `toolArgs` 把 `get_highlights` 的 `fields` 固定为 `title`、`resumeBullet`、`tags`、`skills`,正文里固定一句"每条 bullet 直接使用 get_highlights 返回的该亮点的 resumeBullet 原文,只允许为贴近 JD 的用词做轻微的措辞调整,不得加入 resumeBullet 里没有的内容"。模型看不到 `fields` 参数,也没有机会改选 STAR 细节。想改成从 STAR-Q 重写,用户同时改这两个 skill 的 `skill.json`(换一组 `fields`)和正文里的那一句;具体写法只在 `skills/README.md` 里。
 
-它取代 `autoConverge.ts` 的重试循环。旧的生成实现(`resumeGen.ts`、`autoConverge.ts`)在阶段 3 起不再被生成流程使用,仅因模板分析的代码依赖它们而保留(见 9.1)。
+`generate-resume` 是最重的一步。它的 skill 正文要求模型:第一轮同时取模板、个人信息和选中的亮点 → 按模板填充内容 → 调 `compile_document` → 看是否报错、是否符合篇幅要求 → 修改 → 再编译,直到能编译且符合篇幅要求,然后提交;没有篇幅要求时能编译通过即达标;快到步数上限时提交最后一次编译通过的版本并说明还差什么。
 
-运行结束后仍由代码做的事(不属于任何任务):
+篇幅要求不写在代码里。内置的默认做法是 `generate-resume` 和 `refine-resume` 引用 knowledge `resume-one-page-fitting`(`pageCount` 为 1 且 `fillRatio` 不低于 0.9)。不需要一页的用户去掉这条引用或改写它即可;`compile_document` 只如实返回页数和填充率,怎么用由 skill 决定。提交的 `typstSource` 用最后一次编译返回的 `sanitizedSource`。旧 `resumeGen.ts`(已删除)里 system prompt 的各条规则(数据隔离、尊重模板、Typst 转义等)迁入 knowledge `resume-typst-writing`,由 `generate-resume` 和 `refine-resume` 共同引用。
 
-- 编译最终的 `typstSource`,得到页数和填充率,随结果返回给前端,仅作为信息显示(如"2 页")。不据此判定成败,也不提示用户去缩短或填充。
+它取代旧的 `autoConverge.ts` 重试循环。旧的生成实现(`resumeGen.ts`、`autoConverge.ts`)已随模板分析一起删除(见 9.1)。
+
+`read-jd` 的失败方式是确定的:JD 为空、`fetch_url` 返回错误时,正文要求模型先写一句原因,再提交 `{"jdText": ""}`;`fetch_url` 整个任务最多调用一次。空的 `jdText` 通不过结果格式,任务在用尽步数后失败,下游任务全部被跳过,所以简历永远不会按一段错误信息去写。应用把任何 `read-jd` 失败都换成一句固定的提示:JD 是链接时"无法读取该链接的内容,请改为直接粘贴 JD 文本。",否则"没有提供 JD 正文,请粘贴 JD 文本或链接。"。
+
+运行结束后仍由代码做的事(不属于任何任务,`src/lib/agent/resumeWorkflow.ts`):
+
+- 编译最终的 `typstSource`,得到页数和填充率,随结果返回给前端,仅作为信息显示(如"2 页")。不据此判定成败,也不提示用户去缩短或填充。编译不通过时说明后面加"最终源码未能编译:<错误>",运行仍算成功并返回源码。
+- 附上 `review-resume` 的 `issues`(说明后面加"检查发现的问题:"和逐条列表)。
 - 关键词覆盖检查(`keywordCoverage.ts`),结果附在说明后面。JD 文本取自 `read-jd` 的结果,所以链接形式的 JD 现在也能检查。
-- 上面两项和 `review-resume` 的 `issues` 都是按 skill 名字在结果表里找对应任务。用户改了流程导致某个任务不存在或失败时,跳过对应的后处理,并在说明里注明跳过了什么,不报错。
+- 后两项只在按 plan 生成时做,修改(`refine-resume`)时不做。它们都是按 skill 名字在结果表里找对应任务。用户改了流程导致某个任务不存在、失败或结果格式不对时,跳过对应的后处理,并在说明里注明跳过了什么,不报错。每一项后处理出错都只在说明里注明,不影响返回简历。
 
 `review-resume` 的 `issues` 只附在说明后面给用户看,不触发自动修改 **[我的判断]**:图不能有环,自动返工属于以后的事。
 
-### 9.1 模板分析停用
+### 9.1 模板分析删除
 
-"分析模板"功能停用(用户指定):它测的是"这个模板多少字能填满一页",而一页不再是系统要求,生成任务也改为靠实际编译结果自行调整。
+"分析模板"功能及其数据整体删除(owner 决定;原计划是停用并保留代码):它测的是"这个模板多少字能填满一页",而一页不再是系统要求,生成任务也改为靠实际编译结果自行调整。
 
-- 模板页去掉"分析模板"按钮和字数范围的显示。
-- 代码不删,标记为 deprecated(用户指定,以后可能用上):`templateCalibration.ts`、`charRange.ts`、`/api/templates/[id]/analyze` 路由。数据库的 `ResumeTemplate.calibration` 字段保留。
-- 新路径不读取也不更新模板的校准数据。
-- 例外(用户指定):模板分析的代码依赖旧的生成实现(`resumeGen.ts`、`autoConverge.ts`),所以这两个文件连同 `charRange.ts` 也一并保留并标记 deprecated,不再被任何页面或路由使用。除此之外,不用的代码全部删除。
+- 模板页没有"分析模板"按钮和字数范围的显示;`/api/templates/[id]/analyze` 接口不存在了。
+- 数据库的 `ResumeTemplate.calibration` 列也删除(owner 决定):迁移 `prisma/migrations/20261224120000_drop_template_calibration` 执行 `ALTER TABLE "ResumeTemplate" DROP COLUMN "calibration"`。`ResumeTemplate` 现在只有 `id`、`name`、`typstSource`、`isDefault`、`createdAt`、`updatedAt`。
+
+阶段 3 实际删除或替换的:
+
+| 位置 | 删掉的 |
+|---|---|
+| `/api/resume/generate` 路由 | 旧实现整体替换为只调用 `handleGenerate` 的接线 |
+| 生成页 `/generate` | 多轮结果、"最佳一轮"、费用、"缩短到一页"与"填满空白"两个提示条和按钮、`sessionId` 续接 |
+| 模板页 `/templates` | "分析模板"按钮和分析中状态、"单页容量估计"一行、对 `calibration` 的读取 |
+| `/api/templates/[id]/analyze` 路由 | 整个文件 |
+| `src/lib/agent/` | `templateCalibration.ts`、`autoConverge.ts`、`charRange.ts`、`resumeGen.ts` 整个文件 |
+| `src/lib/agent/core.ts` | `extractAllFencedBlocks`、`extractFencedBlock`、`AgentTurnUsage`、`ZERO_USAGE`,以及 `AgentTurnResult` 的 `usage`、`structuredOutput` 字段(只有旧的生成代码用) |
+| `src/lib/agent/typstServerCompile.ts` | `measureRealPageHeight`(只有模板分析用) |
+| `src/lib/agent/templateSanitize.ts` | 对 `resumeGen.ts` 的类型 import,换成本文件的 `TemplatePersonalInfo` |
+| 模板接口(`/api/templates`、`/api/templates/[id]`) | 源码变化时把 `calibration` 置空的写入(响应里也就不再有这一项) |
+| `prisma/schema.prisma` | `ResumeTemplate.calibration` 列(新迁移删除) |
+| `src/components/TypstPreview.tsx` | `TypstCompileInfo.fillRatio` 及其在浏览器里的测量 |
 
 ## 10. 接口
 
 `POST /api/resume/generate`
 
-请求体(zod):
+处理函数在 `src/lib/agent/generateHandler.ts`,真实依赖的接线在 `generateDeps.ts`,路由文件只做转发。
+
+请求体(zod,`generateBodySchema`):
 
 | 字段 | 说明 |
 |---|---|
-| `jdText`、`jdIsUrl`、`templateId` | 发起一次新的生成 |
-| `refine` | 可选。`{ currentTypstSource, message, history[] }`,见下 |
+| `jdText` | 去掉首尾空白;发起新的生成时不能为空,带 `refine` 时可以为空 |
+| `jdIsUrl` | 布尔,缺省为假 |
+| `templateId` | 必填 |
+| `refine` | 可选。`{ currentTypstSource(非空), message(去空白后非空), history }`;`history` 是 `{ role: "user" \| "assistant", content }` 的数组,缺省为空,最多 200 条 |
 
-响应:SSE 流,逐条发送第 8 节的事件。`run_finished` 事件带最终结果:`typstSource`、`company`、`role`、`explanation`、总用量、结果表的摘要(每个任务的状态、标题、用量,不含 output)。
+检查顺序与错误(都是普通 JSON,流还没开始):
 
-错误情况:请求体不合法(400,普通 JSON);模板不存在(404,普通 JSON);模型配置不完整(400,普通 JSON,列出缺哪几项,页面据此引导用户去设置页面);流开始之后的任何失败都通过 `run_finished` 的失败状态传达。
+| 顺序 | 情况 | 响应 |
+|---|---|---|
+| 1 | 不是本机请求(与 5.5 相同的检查) | 403 `{ error: "只允许从本机访问。" }` |
+| 2 | 请求头不是 `application/json` | 415 `{ error: "请求内容必须是 JSON。" }` |
+| 3 | 请求体不合法 | 400 `{ error, issues }`:`issues` 只列字段名;`jdText` 为空时 `error` 是"JD 内容为空,请粘贴 JD 文本或链接。",其余是"请求内容不合法。" |
+| 4 | 模型配置不完整 | 400 `{ error: "模型配置不完整,请先到设置页面填写。", missing }`,页面据此引导用户去设置页面 |
+| 5 | 模板不存在 | 404 `{ error: "模板不存在。" }` |
+| — | 读配置或查模板时出错 | 500 `{ error }` |
 
-**后续修改(`refine`)**(用户确认):用户在生成后继续提修改意见时,不重跑整个 plan,而是跑一个只有单任务的运行,同样以 ReAct 执行,使用 step skill `refine-resume`(strong;工具同 `generate-resume`;结果格式同 `generate-resume`)。当前源码、用户的话、本窗口内之前的对话由前端随请求带上。服务端不保存任何对话状态,这符合"只有当前窗口"的记忆定义。单任务运行不经过规划和任务 0。
+响应:SSE 流(`Content-Type: text/event-stream`,`Cache-Control: no-cache, no-transform`,`X-Accel-Buffering: no`)。每帧 `event: <类型>`、`data: <JSON>`,JSON 为 `{ type, seq, ts, taskIndex?, data }`。发送的事件类型:`RUN_STARTED`、`PLAN_READY`、`SKILLS_RESOLVED`、`TASK_STARTED`、`AGENT_THINKING`、`TOOL_INVOKED`、`TOOL_OBSERVATION`、`TASK_COMPLETED`、`RUN_FINISHED`(转发规则见 8.2)。最后一个事件永远是 `RUN_FINISHED`,`data` 是最终结果 `GenerationResult`(`src/lib/generationEvents.ts`,前后端共用):
+
+| 字段 | 说明 |
+|---|---|
+| `status` | `succeeded` / `failed` |
+| `error` | 失败原因(仅失败时) |
+| `typstSource`、`company`、`role`、`explanation` | 仅成功时;`explanation` 已附上后处理的说明 |
+| `pageCount`、`fillRatio` | 终稿编译的结果;取不到或失败时为 null |
+| `usage` | `{ durationMs, inputTokens, outputTokens }` |
+| `tasks` | 结果表的摘要,按序号:`index`、`title`、`skill`、`status`、`error?`、`durationMs`、`inputTokens`、`outputTokens`、`steps`,不含 `output` |
+
+流开始之后的任何失败(包括运行本身抛出异常,此时 `error` 为"运行出错:<原因>")都通过 `RUN_FINISHED` 的失败状态传达。运行不等待浏览器:响应立即返回,运行在后台跑完。
+
+**后续修改(`refine`)**(用户确认):用户在生成后继续提修改意见时,不重跑整个 plan,而是跑一个只有单任务的运行,同样以 ReAct 执行,使用 step skill `refine-resume`(配置见第 9 节)。应用只用这个固定名字的内置 skill 走单任务入口,名字写在代码里,从不取自请求或模型;生成的 skill 永远不会经单任务入口运行。运行输入是 `{ jdText, jdIsUrl, templateId, currentTypstSource, message }`,`history` 作为之前的对话传给框架(框架只取最近 20 条)。服务端不保存任何对话状态,这符合"只有当前窗口"的记忆定义。单任务运行不经过规划和任务 0,它唯一的任务序号是 1,标题就是 skill 名。
 
 修改后要不要压回一页,由 `refine-resume` 的 skill 决定:它默认引用与 `generate-resume` 相同的篇幅 knowledge,用户改了那份 knowledge 或去掉引用,两处行为一起变。
 
-前端(`/generate` 页面)的改造属于阶段 3 的范围:读取事件流,展示 plan、各任务状态、每步思考和工具调用。旧的显示逻辑(多轮结果、最佳一轮)删除。页面的具体样式在阶段 3 开始时写入前端设计文档。
+前端(`/generate` 页面)的改造属于阶段 3 的范围:读取事件流,展示 plan、各任务状态、每步思考和工具调用。旧的显示逻辑(多轮结果、最佳一轮)删除。页面的具体样式和事件到界面的对应见 `docs/design/frontend.md` 第 3 节;浏览器端解析 SSE 的是 `src/lib/sseClient.ts` 和 `src/lib/generateClient.ts`,把事件折叠成页面状态的是 `src/lib/runView.ts`(每次运行的 `seq` 从 1 重新开始,所以 `RUN_STARTED` 总是重置页面状态)。
 
 相对现在的界面变化:
 
@@ -687,6 +799,7 @@ classDiagram
       description
       inputSchema
       access: read|write
+      tags[]
       execute(args, ctx)
     }
     class StepSkill {
@@ -698,6 +811,7 @@ classDiagram
       output
       references[]
       generated
+      toolArgs
       prompt
     }
     class PlanSkill {
@@ -766,19 +880,60 @@ src/lib/framework/        框架,不含简历知识;测试文件 <name>.test.ts 
   planner.ts              规划
   resolver.ts             任务 0:解析 skill
   planCache.ts            plan 缓存
+  generatedPolicy.ts      生成 skill 的工具隔离检查(按应用传入的标记策略)
+  toolArgs.ts             skill 固定工具参数:对模型隐藏、调用时合并、加载时检查
   run.ts                  AgentRuntime 门面,把以上串起来
   index.ts                对外导出:显式列出的公开名字,其余(含 structuredCall.ts)为内部
-src/lib/agent/tools/      简历相关的工具
-skills/                   内置的 planning、plan、step、knowledge
-<数据目录>/skills/         用户修改的和 generated/
-<数据目录>/storage/agent/  plan-cache/、runs/
+skills/                   内置 skill(随 npm 包发布,generated/ 除外)
+  README.md               只给人看的定制说明(加载器忽略,模型看不到)
+  planning/               planning skill
+  resume-generation/      plan skill(outputSkill: generate-resume)
+  read-jd/ analyze-jd/ survey-experiences/ select-highlights/
+  generate-resume/ review-resume/ refine-resume/          step skill
+  resume-jd-reading/ resume-bullet-writing/
+  resume-typst-writing/ resume-one-page-fitting/          knowledge skill
+src/lib/settings/
+  envFile.ts              .env 文本的解析与按键更新(纯函数)
+  llmSettings.ts          LlmSettingsStore、保存校验、测试连接
+  handlers.ts             三个设置接口的处理函数
+  settingsView.ts         设置页和导航栏用的纯函数
+src/lib/agent/            框架之外的简历业务
+  runtime.ts              路径、磁盘适配器(含 0600 的配置文件写入)、每次运行的运行时装配
+  typstCheck.ts           编译并量出页数、填充率、字数
+  resumeWorkflow.ts       发起生成 / 修改,以及运行后的后处理
+  sse.ts                  框架事件转 SSE、预览截断、密钥脱敏
+  generateHandler.ts      POST /api/resume/generate 的处理函数
+  generateDeps.ts         上面的真实依赖接线(不含逻辑)
+  tools/policy.ts         标记常量与隔离策略 RESUME_SKILL_POLICY
+  tools/resumeData.ts     数据读取接口与 Prisma 实现
+  tools/dataTools.ts      list_experiences、get_highlights、get_profile、get_template
+  tools/fetchUrl.ts       fetch_url
+  tools/compileDocument.ts  compile_document
+  tools/index.ts          buildResumeTools:把全部工具注册进一个 ToolRegistry
+  (starq.ts、assistant.ts、core.ts 仍是 Agent SDK 实现;旧的生成和模板分析代码已删除,见 9.1)
+src/lib/
+  localOnly.ts            只接受本机请求的检查(设置接口和生成接口共用)
+  generationEvents.ts     前后端共用:最终结果与 SSE 事件的类型和 zod schema
+  sseClient.ts            SSE 文本解析
+  generateClient.ts       发生成请求并逐条回调事件
+  runView.ts              把事件折叠成页面状态的 reducer
+  generatePageView.ts     生成页和进度面板用的纯显示函数
+src/components/RunProgress.tsx         进度面板(纯展示)
+src/app/settings/page.tsx              设置页面
+src/app/api/settings/llm/route.ts      GET、PUT
+src/app/api/settings/llm/test/route.ts POST
+src/app/api/resume/generate/route.ts   只调用 generateHandler
+src/app/generate/page.tsx              生成页
+<数据目录>/.env                         模型配置(权限 0600)
+<数据目录>/skills/                      用户修改的和 generated/
+<数据目录>/storage/agent/               plan-cache/<plan 名>.json、runs/<runId>.jsonl
 ```
 
 ## 13. 依赖
 
 - 依赖:`openai`(新增)、`zod`、Prisma、现有的 `typstServerCompile.ts`、`typstOutput.ts`、`templateSanitize.ts`、`keywordCoverage.ts`、`dotenv`(已有依赖,用于读写配置文件)。
 - 被依赖:`/api/resume/generate`;之后的阶段 4、5、6。
-- 不改数据库结构。
+- 数据库结构只有一处变化:删除 `ResumeTemplate.calibration` 列(9.1);其余不变。
 
 ## 14. 留给实现者
 
@@ -822,8 +977,8 @@ skills/                   内置的 planning、plan、step、knowledge
 - 模型配置通过设置页面填写,存在数据目录的 `.env` 文件:用户指定。
 - 每次运行时读取配置文件:保存后无需重启。
 - 密钥不回传浏览器;提供"测试连接":本地应用也不应把密钥明文送回页面;模型名填错最常见。
-- 模板分析功能停用,代码(含它依赖的 `resumeGen.ts`、`autoConverge.ts`、`charRange.ts`)保留并标记 deprecated;其他不用的代码全删:用户指定。
-- 对话沿用现有的 `chatHistory` 字段,只存用户可见的对话,保存时写入:不改数据库结构;内部过程属于日志而非对话。
+- 模板分析功能停用;其他不用的代码全删:用户指定(后来 owner 决定连同代码整体删除,见本节末尾)。
+- 对话沿用现有的 `chatHistory` 字段,只存用户可见的对话,保存时写入:对话不需要新的表或列;内部过程属于日志而非对话。
 - 发给模型的历史对话上限 20 条:MVP 不做压缩。
 - 后处理按 skill 名字找任务,找不到就跳过并注明:用户可以自由改流程而不致报错。
 - skill 的配置用 `skill.json`:不引入 YAML 依赖。
@@ -849,6 +1004,58 @@ skills/                   内置的 planning、plan、step、knowledge
 - `index.ts` 用显式的导出列表,不再 `export *`:内部函数(`runTask`、`createPlan`、`resolveSkills` 等)不成为公开接口,以后可以自由修改。
 - 保存生成的 skill 时先写 `SKILL.md` 再写 `skill.json`:加载器忽略没有 `skill.json` 的目录,两次写入之间失败也不会让之后的加载都出错。
 
+以下是阶段 3 的决定(计划的 Open decisions 1 到 8、owner 的要求、实现中与原文不一致之处):
+
+- 工具带标记(`network`、`personal-data`),框架按应用传入的 `GeneratedSkillPolicy` 限制生成的 skill:只读、不混用两类工具、含 `network` 工具的生成 skill 所绑定的任务不依赖用了 `personal-data` 工具的任务;人写的 skill 不受限(计划 Open decision 4):防止模型生成的 skill 把个人数据发到网上,同时框架不含业务标记名。
+- `compile_document` 也标 `network`:Typst 编译器按源码里的 `@preview` 包名联网下载,源码里可能带个人数据。
+- 生成的 skill 在每次加载时复查工具限制,命中 plan 缓存时复查依赖规则:`generated/` 下的文件可能被人改过;缓存键不含策略本身。
+- 工具标记计入 plan 缓存键(7.3 原文只写了名字和权限):改了标记,按旧标记校验过的绑定必须作废。
+- 新增 skill 配置 `toolArgs`,在 `skill.json` 里固定工具的顶层参数:模型看不到这些参数,调用时固定值覆盖模型给的值,加载时检查,生成的 skill 不能带(owner 要求):bullet 怎么产生要由用户改 skill 文件决定,不由模型在运行时决定,而且模型不得改动自己的指令。
+- 固定参数在钩子和校验之前合并,`TOOL_INVOKED` 记录合并后的参数:事件和日志反映工具真正收到的参数。
+- 内置默认沿用已保存的 bullet(`generate-resume`、`refine-resume` 固定 `fields` 为 `title`、`resumeBullet`、`tags`、`skills`),`select-highlights` 不带工具、只凭简介选(计划 Open decision 8,默认做法由 controller 选定并告知 owner):改做法只需改 skill 文件;选亮点用不到细节。
+- 给用户的定制说明只放在 `skills/README.md`,`SKILL.md` 正文只写固定的祈使句:正文会原样成为 system prompt,任何"你可以选择"或"如何修改"的文字都会邀请模型改动自己的指令。
+- 一页要求只写在可去掉的 knowledge `resume-one-page-fitting` 里(`pageCount` 1、`fillRatio` ≥ 0.9),plan 正文和其他 skill 不提页数,代码和界面不判断页数(owner 再次确认):不同用户对篇幅的需求不同。原第 9 节 plan 正文里的"生成一页简历"因此去掉。
+- `get_experience { id }` 换成按亮点取的 `get_highlights { ids, fields }`,`fields` 必填,是亮点九个内容列的子集;`list_experiences` 的亮点简介加 `summary`(owner 要求):选择和取材都以亮点为单位,取哪些列由 skill 决定。
+- `get_highlights` 不返回经历的 `rawInput`、`chatHistory`、`sessionId`(计划 Open decision 5):原始笔记未经核实,另两项是内部数据,旧流程也没给模型看。
+- `resumeGen.ts` 的 system prompt 规则(数据隔离、尊重模板、Typst 转义)放进 knowledge `resume-typst-writing`,由 `generate-resume` 和 `refine-resume` 共同引用(计划 Open decision 6,原文写的是放进 `generate-resume` 正文):放在正文里,修改时会丢规则。
+- 旧规则"工作经历优先于项目"放进 `resume-jd-reading`;"默认原样使用 `resumeBullet`"不放进任何 knowledge,只由固定参数和 `generate-resume`/`refine-resume` 正文里的固定句子表达(controller 裁定 C6):前者是选择规则,后者是 bullet 的产生方式,必须只由 skill 文件决定。
+- 内置 knowledge 实际叫 `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`(原文写的是"读 JD""生成""压一页"):按内容命名。
+- 新增 step skill `refine-resume`(strong,工具、固定参数、结果格式、引用都同 `generate-resume`):第 10 节要求修改走单任务运行。
+- 应用只用写死在代码里的 `refine-resume` 走单任务入口(controller 裁定 D3):依赖规则只检查 plan 运行,生成的 skill 不能绕过它。
+- plan 第 5 步(生成)也接收第 3 步的经历概要,第 6 步(检查)接收第 4 步的选择:生成任务按篇幅填充时需要未被选中的亮点 id;检查任务需要选中的亮点 id 才能取数据核对。
+- `read-jd` 遇到空 JD 或 `fetch_url` 出错时确定地失败(提交空 `jdText`,`fetch_url` 最多调一次),应用把任何 `read-jd` 失败换成固定的中文提示:否则模型可能把错误信息当作 JD 交给下游,用户也只会看到框架的通用错误。
+- SSE 不转发 `RUN_COMPLETED`,后处理完成后由生成接口发应用层事件 `RUN_FINISHED`,带后处理后的最终结果(计划 Open decision 2;原文第 10 节叫 `run_finished`):后处理(终稿编译、关键词检查)发生在 `RUN_COMPLETED` 之后。
+- 浏览器收到的工具参数、工具结果、任务结果都截成 500 字符的预览(原文 8.2 只写了工具结果):避免整份源码和个人数据塞进页面;完整内容只在 JSONL 日志里。
+- SSE 的每一帧都把密钥替换成 `***`:框架的模型客户端已脱敏,这是对工具报错和异常文字的最后一道防线。
+- 后处理的检查结果和关键词覆盖只在按 plan 生成时做,修改时不做;终稿编译不通过时运行仍算成功,说明里写明编译错误:修改流程没有 `read-jd`/`review-resume` 任务;用户不应因编译错误丢掉整份稿子。
+- "测试连接"只测已保存的配置,表单有改动时禁用(计划 Open decision 3):密钥不在浏览器里,无法测未保存的值。
+- "从历史记录打开一份已保存的简历继续修改"本阶段不做,5.6 节那句标为未实现(计划 Open decision 1,owner 确认):历史页没有入口,`PLAN.md` 阶段 3 也没列。
+- 浏览器中途关闭页面不取消运行,服务端跑完后丢弃结果,页面提示"请勿离开页面"(计划 Open decision 7):框架没有取消机制。
+- 设置接口和生成接口只接受本机请求(`Host` 为回环地址、`Origin` 与之一致,否则 403):`next dev` 默认监听所有网卡,局域网或 DNS 重绑定的网页可以改接口地址把密钥发走,或用用户的密钥跑生成。
+- 已保存密钥时更换接口地址必须重新输入密钥:即使请求绕过了本机检查,也不能把已保存的密钥指向别的服务器。
+- 设置接口和生成接口对非 JSON 请求返回 415,400 只列字段名不回显值:防止跨站表单绕过预检;提交的值里可能有密钥。
+- 配置文件经排他创建的 0600 临时文件写入再改名,最后再设一次 0600:文件里有密钥,不能复用残留或并发的临时文件,也不能沿用目标文件原来较宽的权限。
+- 配置值写成单引号形式,含单引号、换行或控制字符的值拒绝保存:dotenv 的单引号内是字面量,不需要转义;这些字符会破坏文件或注入新行。
+- 读取配置时返回整个进程环境再叠加文件值,文件里出现的键(即使为空)优先(controller 裁定 C4;原文 5.1 写 `AGENT_` 开关只从环境变量读):这样 `parseAgentFlags` 仍能看到 `AGENT_*` 和 `NODE_ENV`;开发时那个文件就是 Next.js 已载入的仓库 `.env`,效果相同。
+- `fetch_url`:按名字拒绝 `localhost`/`*.localhost`,IP 字面量去掉方括号后检查,域名解析出的每个地址都必须是公网地址,每一跳重新检查,最多 5 次重定向,整次调用 15 秒、正文 2000000 字节、只收网页和纯文本,去 HTML 的正则限定为线性时间:JD 链接可能重定向到内网或本机;恶意页面不能拖垮或卡住服务端。
+- 接受 `fetch_url` 的 DNS 重绑定窗口(检查与连接之间域名会再解析一次),只在代码和文档里注明:平台的 fetch 不能固定 IP,解决需要新依赖。
+- 已知限制:模型不能用已存在的生成 skill 的名字重新生成一个 skill,保持现状:"生成的 skill 只能用新名字写入 `generated/`"是保护人写 skill 不被遮蔽或覆盖的规则,本阶段不削弱。
+- 每次运行新建一个 `ToolRegistry` 和一个 `EventBus`,全部工具注册在同一个注册表里:运行之间不共享状态;skill 校验每次都检查所有 step skill 引用的工具。
+- 模板分析功能及 `calibration` 列整体删除(owner 决定):删除的是 `/api/templates/[id]/analyze` 路由、`templateCalibration.ts`、`autoConverge.ts`、`charRange.ts`、`resumeGen.ts`,`core.ts` 里只给旧生成代码用的 `extractFencedBlock`、`AgentTurnUsage`、`ZERO_USAGE` 和 `AgentTurnResult.usage`/`structuredOutput`,`typstServerCompile.ts` 的 `measureRealPageHeight`,模板接口对 `calibration` 的置空写入,以及数据库的 `ResumeTemplate.calibration` 列(迁移 `20261224120000_drop_template_calibration`);此前阶段 3 还删除了旧的生成路由实现、生成页的多轮结果与两个篇幅按钮、模板页的分析 UI、`TypstCompileInfo.fillRatio` 及其测量、`core.ts` 里没人用的 `extractAllFencedBlocks`(见 9.1)。原计划是保留模板分析代码并标 deprecated;owner 改为删除,因为一页不再是系统要求,这套代码和数据不会再用上。
+- 经历提取和助手抽屉仍用 Agent SDK,`.claude/skills/` 一个也没删:它们分别在阶段 4、6 迁移;经历提取仍加载其中三份,助手抽屉读写整个目录(见 6.1)。
+- `core.ts` 仍被 `typstServerCompile.ts` 引用(取 `PROJECT_ROOT`),所以 `compile_document` 间接加载了 Agent SDK,留到阶段 6 移除 SDK 时处理:本阶段不得改动 `core.ts` 的 Agent SDK 部分。
+
 ## Open questions
 
-无。
+等 owner 或最终审查决定:
+
+1. `generate-resume`/`refine-resume` 的"轻微措辞调整"是否允许把亮点自己 `skills` 列表里的技术名词补进 bullet(`resume-bullet-writing` 的关键词例外与固定句子"不得加入 resumeBullet 里没有的内容"看起来冲突)。
+2. 失败的 `read-jd` 要先用完自己的步数上限(4 步)才失败;框架可以考虑在连续几次不合格的提交后直接结束任务。
+3. 任何 `read-jd` 失败都显示"无法读取该链接的内容……"(或"没有提供 JD 正文……"),即使真正的原因是模型调用出错。
+4. `review-resume` 的发现只作为一段文字附在说明后面("检查发现的问题:"),界面上没有单独展示,也不触发修改;是否足够。(实现前的审查记录说"不展示给用户",实际代码已附在说明里。)
+5. 关键词覆盖检查附在说明后面的那段是英文(带警告符号),而其余说明是中文。
+6. `get_highlights` 的工具说明仍列出"可选的列",而在固定了 `fields` 的 skill 里模型看不到这个参数。
+7. `src/lib/settings/llmSettings.ts` 的 `LLM_ENV_KEYS` 是没人用的导出。
+8. 生成接口拒绝超过 200 条的 `history`(400);对话非常长时页面会收到这个错误,而不是只发最近的若干条。
+9. 设置页、生成页、模板页的新界面除 owner 外还没有人在浏览器里核对过。
+10. `.claude/skills/` 里已没有代码加载的 `resume-content-and-jd-reading`、`resume-generation`、`resume-one-page-fitting` 是现在删,还是等阶段 6。
