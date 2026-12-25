@@ -1,7 +1,7 @@
 {
   "kind": "step",
   "name": "generate-resume",
-  "description": "根据 JD 的分析和选中的亮点,按运行输入里的模板生成完整、可编译的 Typst 简历,编译检查通过后提交源码和简短说明。",
+  "description": "Generate a complete, compilable Typst resume with the template in the run input, from the JD analysis and the selected highlights, and submit the source and a short explanation once the compile check passes.",
   "tools": ["get_template", "get_highlights", "get_profile", "compile_document"],
   "modelTier": "strong",
   "maxSteps": 12,
@@ -12,10 +12,10 @@
   "output": {
     "type": "object",
     "properties": {
-      "typstSource": { "type": "string", "description": "完整的 Typst 源码:最后一次 compile_document 返回的 sanitizedSource" },
-      "company": { "type": "string", "description": "目标公司名;不知道时为空字符串" },
-      "role": { "type": "string", "description": "目标职位名;不知道时为空字符串" },
-      "explanation": { "type": "string", "description": "2 到 4 句中文,说明这份简历突出了什么、做了哪些取舍,以及需要用户补充的占位内容或未解决的编译错误" }
+      "typstSource": { "type": "string", "description": "The complete Typst source: the sanitizedSource returned by the last compile_document" },
+      "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
+      "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
+      "explanation": { "type": "string", "description": "2 to 4 sentences, in Chinese when there is no user message, on what this resume highlights, what trade-offs were made, and the placeholders the user needs to fill in or unresolved compile errors" }
     },
     "required": ["typstSource", "company", "role", "explanation"],
     "additionalProperties": false

@@ -1,7 +1,7 @@
 {
   "kind": "step",
   "name": "review-resume",
-  "description": "对照用户保存的数据核实生成的简历里的事实,对照 JD 的要求检查覆盖情况,列出发现的问题;只报告,不修改简历。",
+  "description": "Verify the facts in the generated resume against the user's saved data, check its coverage against the JD's requirements, and list the issues found; only report, never modify the resume.",
   "tools": ["get_highlights", "get_profile"],
   "modelTier": "fast",
   "maxSteps": 6,
@@ -12,7 +12,7 @@
   "output": {
     "type": "object",
     "properties": {
-      "issues": { "type": "array", "items": { "type": "string" }, "description": "发现的问题,每条一句中文;没有问题时为空列表" }
+      "issues": { "type": "array", "items": { "type": "string" }, "description": "The issues found, one sentence each, in Chinese when there is no user message; an empty list when there are none" }
     },
     "required": ["issues"],
     "additionalProperties": false

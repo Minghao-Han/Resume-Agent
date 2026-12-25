@@ -1,7 +1,7 @@
 {
   "kind": "step",
   "name": "analyze-jd",
-  "description": "分析 JD 正文,提炼目标公司、职位、关键词和要求。",
+  "description": "Analyse the JD text and extract the target company, role, keywords and requirements.",
   "tools": [],
   "modelTier": "fast",
   "maxSteps": 3,
@@ -9,10 +9,10 @@
   "output": {
     "type": "object",
     "properties": {
-      "company": { "type": "string", "description": "目标公司名;读不出来时为空字符串" },
-      "role": { "type": "string", "description": "目标职位名;读不出来时为空字符串" },
-      "keywords": { "type": "array", "items": { "type": "string" }, "description": "JD 中最重要的技能和领域关键词,按重要性排序,沿用 JD 原文的写法" },
-      "requirements": { "type": "array", "items": { "type": "string" }, "description": "JD 的要求,每条一句,必需的在前、加分的在后" }
+      "company": { "type": "string", "description": "The target company name; an empty string when it cannot be read" },
+      "role": { "type": "string", "description": "The target role name; an empty string when it cannot be read" },
+      "keywords": { "type": "array", "items": { "type": "string" }, "description": "The most important skill and domain keywords in the JD, ordered by importance, spelled as in the JD" },
+      "requirements": { "type": "array", "items": { "type": "string" }, "description": "The JD's requirements, one sentence each, required ones first and nice-to-have ones after" }
     },
     "required": ["company", "role", "keywords", "requirements"],
     "additionalProperties": false

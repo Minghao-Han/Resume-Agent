@@ -31,16 +31,16 @@
    ["title", "situation", "task", "action", "result", "quantify", "tags", "skills"]
    ```
 
-2. `SKILL.md`:把正文里这一句
+2. `SKILL.md`:把正文里这一句(两个 skill 里一字不差)
 
    ```
-   每条 bullet 直接使用 get_highlights 返回的该亮点的 resumeBullet 原文,只允许为贴近 JD 的用词做轻微的措辞调整,不得加入 resumeBullet 里没有的内容。
+   For each bullet, use the highlight's resumeBullet exactly as get_highlights returns it: the only change allowed is light rewording toward the JD's terms, and never add content that is not in resumeBullet.
    ```
 
    换成
 
    ```
-   每条 bullet 根据 get_highlights 返回的该亮点的 situation、task、action、result、quantify 重新撰写,突出与 JD 相关的结果和数字,不得加入这些字段里没有的内容。
+   For each bullet, rewrite the highlight from the situation, task, action, result and quantify that get_highlights returns for it, bringing out the results and numbers relevant to the JD, and never add content that is not in situation, task, action, result or quantify.
    ```
 
 两处要一起改:只改其中一处,模型会拿不到需要的内容,或拿到了却被要求不用。

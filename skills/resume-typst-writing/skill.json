@@ -1,5 +1,5 @@
 {
   "kind": "knowledge",
   "name": "resume-typst-writing",
-  "description": "如何用 Typst 写出完整可编译的简历:数据隔离(模板只是版式参考,不抄其中的事实,缺失字段留占位符)、严格沿用模板(保留 @preview import,不重定义模板函数)、经历按时间倒序、技能区只用已保存的技能清单并分组、加粗规则、Typst 转义与插值。"
+  "description": "How to write a complete, compilable resume in Typst: data isolation (the template is only a layout reference, never copy its facts, leave placeholders for missing fields), follow the template strictly (keep the @preview import, never redefine template functions), experiences in reverse chronological order, a skills section that uses only the saved skill list, grouped, bolding rules, and Typst escaping and interpolation."
 }

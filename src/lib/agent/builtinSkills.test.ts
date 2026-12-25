@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   AgentRuntime, EventBus, PlanCache, SkillStore,
@@ -14,7 +15,10 @@ const skillsDir = path.join(process.cwd(), "skills");
 const load = () => new SkillStore([skillsDir], createSkillFs()).load();
 
 const SAVED_BULLET_SENTENCE =
-  "每条 bullet 直接使用 get_highlights 返回的该亮点的 resumeBullet 原文,只允许为贴近 JD 的用词做轻微的措辞调整,不得加入 resumeBullet 里没有的内容。";
+  "For each bullet, use the highlight's resumeBullet exactly as get_highlights returns it: the only change allowed is light rewording toward the JD's terms, and never add content that is not in resumeBullet.";
+
+/** CJK strings in skill files that are deliberate literal examples (file -> reason). None today. */
+const CJK_EXCEPTIONS: Record<string, string> = {};
 
 // ---------- scripted model ----------
 
@@ -164,14 +168,26 @@ describe("built-in skills", () => {
 
   it("gives the model no say over which columns to fetch and no customisation notes", async () => {
     for (const skill of (await load()).steps.values()) {
-      expect(skill.prompt, skill.name).not.toMatch(/fields|可修改|如需改为|你可以改成|你可以决定/);
+      expect(skill.prompt, skill.name).not.toMatch(/fields|can be changed|to change this|you can decide|可修改|如需改为|你可以改成|你可以决定/i);
     }
   });
 
   it("offers the model no options in the planning, plan and step prompts", async () => {
     const set = await load();
     for (const skill of [set.planning!, ...set.plans.values(), ...set.steps.values()]) {
-      expect(skill.prompt, skill.name).not.toMatch(/可选|可以选择|如有需要|optionally|you may decide/i);
+      expect(skill.prompt, skill.name).not.toMatch(
+        /optionally|you may (decide|choose)|if you prefer|feel free to|you can change|可选|可以选择|如有需要/i,
+      );
+    }
+  });
+
+  it("writes every skill file in English", async () => {
+    const entries = await readdir(skillsDir, { withFileTypes: true });
+    const files = entries.filter((e) => e.isDirectory()).flatMap((d) => [`${d.name}/SKILL.md`, `${d.name}/skill.json`]);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      if (file in CJK_EXCEPTIONS) continue;
+      expect(await readFile(path.join(skillsDir, file), "utf8"), file).not.toMatch(/[一-鿿]/);
     }
   });
 

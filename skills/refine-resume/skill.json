@@ -1,7 +1,7 @@
 {
   "kind": "step",
   "name": "refine-resume",
-  "description": "按运行输入里的 message 修改 currentTypstSource 并提交完整的新源码。",
+  "description": "Revise currentTypstSource according to the message in the run input and submit the complete new source.",
   "tools": ["get_template", "get_highlights", "get_profile", "compile_document"],
   "modelTier": "strong",
   "maxSteps": 12,
@@ -12,10 +12,10 @@
   "output": {
     "type": "object",
     "properties": {
-      "typstSource": { "type": "string", "description": "修改后完整的 Typst 源码:最后一次 compile_document 返回的 sanitizedSource" },
-      "company": { "type": "string", "description": "目标公司名;不知道时为空字符串" },
-      "role": { "type": "string", "description": "目标职位名;不知道时为空字符串" },
-      "explanation": { "type": "string", "description": "2 到 4 句中文,说明改了什么、为什么这样改,以及没能满足的要求或未解决的编译错误" }
+      "typstSource": { "type": "string", "description": "The complete revised Typst source: the sanitizedSource returned by the last compile_document" },
+      "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
+      "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
+      "explanation": { "type": "string", "description": "2 to 4 sentences, in the language of the user's message, on what was changed and why, and any requests that could not be met or unresolved compile errors" }
     },
     "required": ["typstSource", "company", "role", "explanation"],
     "additionalProperties": false

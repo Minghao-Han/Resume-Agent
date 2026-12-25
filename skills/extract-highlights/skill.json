@@ -1,7 +1,7 @@
 {
   "kind": "step",
   "name": "extract-highlights",
-  "description": "按运行输入从经历原文中提取 STAR-Q 亮点,或按用户这一轮的要求修改当前亮点,提交完整的亮点列表和给用户的回复。",
+  "description": "Extract STAR-Q highlights from the experience's raw text according to the run input, or revise the current highlights according to the user's request for this turn, and submit the complete list of highlights and a reply to the user.",
   "tools": [],
   "modelTier": "strong",
   "maxSteps": 3,
@@ -11,23 +11,23 @@
     "properties": {
       "reply": {
         "type": "string",
-        "description": "给用户的中文回复:逐条追问缺少数字的亮点和其余待确认的事实,修改轮次说明改了哪几条"
+        "description": "The reply to the user, in the language of the user's message: asks one by one about highlights missing a number and the other facts awaiting confirmation, and in a revision turn says which highlights were changed"
       },
       "highlights": {
         "type": "array",
-        "description": "这一轮之后完整的亮点列表,包括没有改动的亮点",
+        "description": "The complete list of highlights after this turn, including the unchanged ones",
         "items": {
           "type": "object",
           "properties": {
-            "title": { "type": "string", "description": "这条亮点的简短名称" },
-            "situation": { "type": "string", "description": "背景或问题,1 到 2 句;原文没有时为空字符串" },
-            "task": { "type": "string", "description": "用户本人负责的事;原文没有时为空字符串" },
-            "action": { "type": "string", "description": "用户具体做了什么;原文没有时为空字符串" },
-            "result": { "type": "string", "description": "结果;原文没有时为空字符串" },
-            "quantify": { "type": "string", "description": "用数字重述的结果,只用原文或对话里给出的数字;没有时为空字符串" },
-            "resumeBullet": { "type": "string", "description": "一句可直接放进简历的 bullet" },
-            "tags": { "type": "array", "items": { "type": "string" }, "description": "2 到 5 个岗位方向标签" },
-            "skills": { "type": "array", "items": { "type": "string" }, "description": "原文提到的具体工具、技术、语言的标准名称;没有时为空数组" }
+            "title": { "type": "string", "description": "A short name for this highlight" },
+            "situation": { "type": "string", "description": "The background or problem, 1 to 2 sentences; an empty string when the raw text has none" },
+            "task": { "type": "string", "description": "What the user personally was responsible for; an empty string when the raw text has none" },
+            "action": { "type": "string", "description": "What the user concretely did; an empty string when the raw text has none" },
+            "result": { "type": "string", "description": "The result; an empty string when the raw text has none" },
+            "quantify": { "type": "string", "description": "The result restated with numbers, using only numbers given in the raw text or the conversation; an empty string when there are none" },
+            "resumeBullet": { "type": "string", "description": "One bullet that can go straight into a resume" },
+            "tags": { "type": "array", "items": { "type": "string" }, "description": "2 to 5 role-direction tags" },
+            "skills": { "type": "array", "items": { "type": "string" }, "description": "Standard names of the concrete tools, technologies and languages the raw text mentions; an empty array when there are none" }
           },
           "required": ["title", "situation", "task", "action", "result", "quantify", "resumeBullet", "tags", "skills"],
           "additionalProperties": false

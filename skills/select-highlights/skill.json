@@ -1,7 +1,7 @@
 {
   "kind": "step",
   "name": "select-highlights",
-  "description": "对照 JD 的分析和经历概要,选出这份简历要用的亮点,并为每条给出入选理由。",
+  "description": "Compare the JD analysis with the experience summaries, select the highlights this resume uses, and give a reason for each selection.",
   "tools": [],
   "modelTier": "standard",
   "maxSteps": 3,
@@ -11,13 +11,13 @@
     "properties": {
       "selections": {
         "type": "array",
-        "description": "入选的亮点,按简历中的分区与经历顺序排列",
+        "description": "The selected highlights, ordered by the resume's sections and experience order",
         "items": {
           "type": "object",
           "properties": {
-            "experienceId": { "type": "string", "description": "亮点所属经历的 id,照抄经历概要" },
-            "highlightId": { "type": "string", "description": "亮点 id,照抄经历概要" },
-            "reason": { "type": "string", "description": "一句中文:这条亮点对应 JD 的哪项要求或关键词" }
+            "experienceId": { "type": "string", "description": "The id of the experience the highlight belongs to, copied from the experience summaries" },
+            "highlightId": { "type": "string", "description": "The highlight id, copied from the experience summaries" },
+            "reason": { "type": "string", "description": "One sentence, in Chinese when there is no user message: which JD requirement or keyword this highlight matches" }
           },
           "required": ["experienceId", "highlightId", "reason"],
           "additionalProperties": false
