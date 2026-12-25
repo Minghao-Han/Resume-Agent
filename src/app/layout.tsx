@@ -30,6 +30,7 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-dvh overflow-hidden antialiased`}
+      suppressHydrationWarning
     >
       <body className="flex h-full flex-col overflow-hidden">
         <UnsavedChangesProvider>
