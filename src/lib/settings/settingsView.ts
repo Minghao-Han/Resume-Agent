@@ -78,8 +78,9 @@ export function changedFields(form: SettingsForm, view: LlmSettingsView): (keyof
   return (Object.keys(saved) as (keyof SettingsForm)[]).filter((field) => form[field] !== saved[field]);
 }
 
-/** The server refuses a new base URL without the key, so say so before the user saves. */
+/** The server refuses a new base URL without the key, so say so before the user saves (until a key is typed). */
 export function keyReentryHint(form: SettingsForm, view: LlmSettingsView): string | null {
+  if (form.apiKey.trim() !== "") return null;
   return view.apiKeySet && form.baseUrl.trim() !== view.baseUrl ? "更换接口地址需要重新输入密钥" : null;
 }
 

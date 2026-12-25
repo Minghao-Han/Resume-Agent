@@ -125,6 +125,10 @@ describe("keyReentryHint", () => {
   it("ignores surrounding spaces the server trims", () => {
     expect(keyReentryHint({ ...formFromView(view), baseUrl: ` ${view.baseUrl} ` }, view)).toBeNull();
   });
+
+  it("stays silent once a new key has been typed", () => {
+    expect(keyReentryHint({ ...formFromView(view), baseUrl: "https://other.example/v1", apiKey: "sk-new" }, view)).toBeNull();
+  });
 });
 
 describe("needsSettingsReminder", () => {

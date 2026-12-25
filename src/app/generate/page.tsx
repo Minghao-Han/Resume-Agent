@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import Link from "next/link";
 import CodeMirror from "@uiw/react-codemirror";
 import { ChatPanel, type ChatMessage } from "@/components/ChatPanel";
-import { TypstPreview, type TypstCompileInfo } from "@/components/TypstPreview";
+import { RunProgress } from "@/components/RunProgress";
+import { TypstPreview } from "@/components/TypstPreview";
+import { streamGeneration, type GenerateRequest } from "@/lib/generateClient";
+import { generateErrorOutcome, resultMessage, usageLine } from "@/lib/generatePageView";
+import type { GenerationResult, WireEvent } from "@/lib/generationEvents";
+import { initialRunView, reduceRunView } from "@/lib/runView";
+import { missingLabels } from "@/lib/settings/settingsView";
 import { compileTypstPdf, downloadPdfBytes } from "@/lib/typstClient";
 import { sanitizeFilename } from "@/lib/sanitizeFilename";
 import { typstLanguage } from "@/lib/typstLanguage";
@@ -18,74 +25,24 @@ function looksLikeUrl(text: string) {
   return /^https?:\/\//i.test(text.trim());
 }
 
-type RoundResponse = {
-  reply: string;
-  typstSource: string | null;
-  company: string;
-  role: string;
-  isError: boolean;
-};
-
-type GenerateUsage = {
-  durationMs: number;
-  inputTokens: number;
-  outputTokens: number;
-  totalCostUsd: number;
-};
-
-type GenerateResponse = {
-  sessionId?: string;
-  rounds: RoundResponse[];
-  bestIndex: number;
-  isError?: boolean;
-  usage: GenerateUsage;
-};
-
-/** Pushes every round as its own assistant message — auto-correction rounds
- * (anything past the first) are prefixed so it's clear they weren't asked
- * for directly, then applies the BEST round's content, which isn't always
- * the last one (an auto-correction can overshoot past a better earlier
- * attempt — see autoConverge.ts). */
-function applyGenerateResponse(
-  data: GenerateResponse,
-  fallbackSessionId: string | undefined,
-  setMessages: (fn: (m: ChatMessage[]) => ChatMessage[]) => void,
-  setSessionId: (id: string | undefined) => void,
-  setTypstSource: (s: string) => void,
-  setCompany: (c: string) => void,
-  setTargetRole: (r: string) => void,
-  setUsage: (u: GenerateUsage) => void
-) {
-  setSessionId(data.sessionId ?? fallbackSessionId);
-  setMessages((m) => [
-    ...m,
-    ...data.rounds.map((r, i) => ({
-      role: "assistant" as const,
-      content: i === 0 ? r.reply : `自动调整：${r.reply}`,
-    })),
-  ]);
-  const best = data.rounds[data.bestIndex];
-  if (best.isError) toast(best.reply);
-  if (best.typstSource) setTypstSource(best.typstSource);
-  if (best.company) setCompany(best.company);
-  if (best.role) setTargetRole(best.role);
-  setUsage(data.usage);
-}
-
 export default function GeneratePage() {
   const [jdText, setJdText] = useState("");
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [templateId, setTemplateId] = useState("");
-  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [typstSource, setTypstSource] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [generating, setGenerating] = useState(false);
-  const [compileInfo, setCompileInfo] = useState<TypstCompileInfo>({ pageCount: 0, error: null });
+  const [runView, dispatch] = useReducer(reduceRunView, initialRunView);
+  // Bumped per request so the progress panel forgets the previous run's expand/collapse choices.
+  const [runKey, setRunKey] = useState(0);
+  const [connectionLost, setConnectionLost] = useState(false);
+  const [configMissing, setConfigMissing] = useState<string[]>([]);
+  const [lastResult, setLastResult] = useState<GenerationResult | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [label, setLabel] = useState("");
   const [labelEdited, setLabelEdited] = useState(false);
   const [company, setCompany] = useState("");
   const [targetRole, setTargetRole] = useState("");
-  const [usage, setUsage] = useState<GenerateUsage | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedTypstSnapshot, setSavedTypstSnapshot] = useState("");
   const [leftView, setLeftView] = useState<"chat" | "source">("chat");
@@ -113,59 +70,72 @@ export default function GeneratePage() {
     setLabel(targetRole && company ? `${targetRole}-${company}` : targetRole || company);
   }, [company, targetRole, labelEdited]);
 
+  // Leaving the page stops reading the stream; the server finishes the run and drops the result.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  function applyResult(result: GenerationResult) {
+    if (result.status === "succeeded") {
+      if (result.typstSource) setTypstSource(result.typstSource);
+      if (result.company) setCompany(result.company);
+      if (result.role) setTargetRole(result.role);
+      setLastResult(result);
+      setMessages((m) => [...m, { role: "assistant", content: resultMessage(result) }]);
+    } else {
+      const text = resultMessage(result);
+      setMessages((m) => [...m, { role: "assistant", content: text }]);
+      toast(text);
+    }
+  }
+
+  async function run(request: GenerateRequest) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setConfigMissing([]);
+    setConnectionLost(false);
+    setRunKey((k) => k + 1);
+    setGenerating(true);
+    // The same pure reducer as the panel, folded locally so the final result is at hand when the stream ends.
+    let view = initialRunView;
+    let runStarted = false;
+    const onEvent = (event: WireEvent) => {
+      if (event.type === "RUN_STARTED") runStarted = true;
+      view = reduceRunView(view, event);
+      dispatch(event);
+    };
+    try {
+      await streamGeneration(request, onEvent, { signal: controller.signal });
+      if (view.result) applyResult(view.result);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const outcome = generateErrorOutcome(err, runStarted);
+      if ("missing" in outcome) {
+        setConfigMissing(outcome.missing);
+      } else {
+        setConnectionLost(outcome.connectionLost);
+        toast(outcome.message);
+        setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${outcome.message}` }]);
+      }
+    } finally {
+      if (!controller.signal.aborted) setGenerating(false);
+    }
+  }
+
   async function generate() {
     if (!jdText.trim() || !templateId) return;
     if (isDirty && !confirm(UNSAVED_CHANGES_MESSAGE)) return;
-    setGenerating(true);
-    try {
-      const data = await apiPost<GenerateResponse>("/api/resume/generate", {
-        jdText,
-        jdIsUrl: looksLikeUrl(jdText),
-        templateId,
-      });
-      setMessages([{ role: "user", content: looksLikeUrl(jdText) ? `JD URL: ${jdText}` : `JD:\n${jdText}` }]);
-      applyGenerateResponse(data, undefined, setMessages, setSessionId, setTypstSource, setCompany, setTargetRole, setUsage);
-    } catch (err) {
-      toast(err instanceof ApiError ? err.message : "生成失败，请重试");
-    } finally {
-      setGenerating(false);
-    }
+    setMessages([{ role: "user", content: looksLikeUrl(jdText) ? `JD URL: ${jdText}` : `JD:\n${jdText}` }]);
+    await run({ jdText, jdIsUrl: looksLikeUrl(jdText), templateId });
   }
 
   async function sendChat(text: string) {
-    if (!sessionId) return;
-    setMessages((m) => [...m, { role: "user", content: text }]);
-    setGenerating(true);
-    try {
-      const data = await apiPost<GenerateResponse>("/api/resume/generate", { sessionId, message: text, templateId });
-      applyGenerateResponse(data, sessionId, setMessages, setSessionId, setTypstSource, setCompany, setTargetRole, setUsage);
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : "出错了，请重试";
-      toast(message);
-      setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${message}` }]);
-    } finally {
-      setGenerating(false);
-    }
+    if (!typstSource) return;
+    const history = messages;
+    setMessages([...history, { role: "user", content: text }]);
+    await run({
+      jdText, jdIsUrl: looksLikeUrl(jdText), templateId,
+      refine: { currentTypstSource: typstSource, message: text, history },
+    });
   }
-
-  function shortenToOnePage() {
-    sendChat(
-      `The compiled resume is currently ${compileInfo.pageCount} pages. Please shorten it to fit exactly one page.`
-    );
-  }
-
-  function fillLeftoverSpace() {
-    const usedPct = Math.round((compileInfo.fillRatio ?? 0) * 100);
-    sendChat(
-      `The compiled resume is only using about ${usedPct}% of the page — there's meaningful leftover white space at the bottom. Please fill it, following the tiered approach in the resume-content-and-jd-reading skill's "Filling leftover space" section (layout adjustments first, then deepen an existing entry with another verified highlight, then add a secondarily-relevant entry only if still needed).`
-    );
-  }
-
-  const hasLeftoverSpace =
-    typstSource.trim() !== "" &&
-    compileInfo.pageCount === 1 &&
-    compileInfo.fillRatio !== undefined &&
-    compileInfo.fillRatio < 0.85;
 
   async function save() {
     if (!typstSource) return;
@@ -253,21 +223,31 @@ export default function GeneratePage() {
               value={jdText}
               onChange={(e) => setJdText(e.target.value)}
             />
+            {configMissing.length > 0 && (
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                模型配置不完整(缺少:{missingLabels(configMissing)})。
+                <Link href="/settings" className="underline">
+                  去设置
+                </Link>
+              </p>
+            )}
             <button
               type="button"
               className="btn-primary"
               onClick={generate}
               disabled={generating || !jdText.trim() || !templateId}
             >
-              {generating ? "生成中…" : sessionId ? "重新生成" : "生成简历"}
+              {generating ? "生成中…" : typstSource ? "重新生成" : "生成简历"}
             </button>
+
+            {configMissing.length === 0 && <RunProgress key={runKey} view={runView} connectionLost={connectionLost} />}
 
             <ChatPanel
               className="min-h-0 flex-1 rounded border border-neutral-200 dark:border-neutral-800"
               messages={messages}
               onSend={sendChat}
               sending={generating}
-              placeholder={sessionId ? "继续对话调整简历…" : "先生成一次简历，之后可以继续对话调整"}
+              placeholder={typstSource ? "继续对话调整简历…" : "先生成一次简历，之后可以继续对话调整"}
             />
           </>
         )}
@@ -279,13 +259,7 @@ export default function GeneratePage() {
             识别到目标：{company || "（未知公司）"} · {targetRole || "（未知岗位）"}
           </div>
         )}
-        {usage && (
-          <div className="text-xs text-neutral-500">
-            本次生成耗时 {(usage.durationMs / 1000).toFixed(1)} 秒 · tokens 输入 {usage.inputTokens.toLocaleString()} / 输出{" "}
-            {usage.outputTokens.toLocaleString()}
-            {usage.totalCostUsd > 0 && ` · 约 $${usage.totalCostUsd.toFixed(4)}`}
-          </div>
-        )}
+        {lastResult && <div className="text-xs text-neutral-500">{usageLine(lastResult)}</div>}
         <div className="flex items-center gap-2">
           <input
             className="input flex-1"
@@ -303,23 +277,7 @@ export default function GeneratePage() {
             {saving ? "保存中…" : "保存"}
           </button>
         </div>
-        {compileInfo.pageCount > 1 && (
-          <div className="flex items-center justify-between rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
-            <span>当前 {compileInfo.pageCount} 页，超出一页限制</span>
-            <button type="button" className="btn-secondary" onClick={shortenToOnePage} disabled={generating}>
-              自动压缩到一页
-            </button>
-          </div>
-        )}
-        {hasLeftoverSpace && (
-          <div className="flex items-center justify-between rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
-            <span>页面下方还有较多空白（约用了 {Math.round((compileInfo.fillRatio ?? 0) * 100)}%）</span>
-            <button type="button" className="btn-secondary" onClick={fillLeftoverSpace} disabled={generating}>
-              自动填充更多内容
-            </button>
-          </div>
-        )}
-        <TypstPreview source={typstSource} className="min-h-0 flex-1" onCompiled={setCompileInfo} />
+        <TypstPreview source={typstSource} className="min-h-0 flex-1" />
       </div>
     </div>
   );
