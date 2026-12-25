@@ -10,6 +10,8 @@ export interface Tool<I = unknown> {
   description: string;
   inputSchema: z.ZodType<I>;
   access: ToolAccess;
+  /** Opaque labels supplied by the application, matched by a GeneratedSkillPolicy. */
+  tags?: string[];
   execute(args: I, ctx: ToolContext): Promise<unknown>;
 }
 

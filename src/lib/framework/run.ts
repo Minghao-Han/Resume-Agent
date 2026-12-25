@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentFlags } from "./config";
 import type { EventBus } from "./events";
+import { findGeneratedToolProblems, type GeneratedSkillPolicy } from "./generatedPolicy";
 import type { LlmClient } from "./llm";
 import { computeCacheKey, InvalidPlanNameError, type CachedPlan, type PlanCache } from "./planCache";
 import { createPlan, PlanningError } from "./planner";
@@ -34,6 +35,8 @@ export type RuntimeDeps = {
   llm: LlmClient; tools: ToolRegistry; skillStore: SkillStore; planCache: PlanCache;
   bus: EventBus; flags: AgentFlags;
   newRunId?: () => string; now?: () => number; log?: (line: string) => void;
+  /** Binds model-generated skills; write tools stay forbidden to them even without it. */
+  generatedSkillPolicy?: GeneratedSkillPolicy;
 };
 
 type RunContext = { runId: string; startedAt: number };
@@ -171,7 +174,12 @@ export class AgentRuntime {
     } catch (err) {
       return { ok: false, error: `加载 skill 失败:${errorMessage(err)}` };
     }
-    const problems = findSkillProblems(set, this.deps.tools.list().map((t) => t.name));
+    const tools = this.deps.tools.list();
+    const problems = findSkillProblems(set, tools.map((t) => t.name));
+    // Re-checked on every load: a file under generated/ may have been edited since it was resolved.
+    for (const step of set.steps.values()) {
+      if (step.generated) problems.push(...findGeneratedToolProblems(step, tools, this.deps.generatedSkillPolicy));
+    }
     if (problems.length > 0) return { ok: false, error: `skill 配置有问题:${problems.join(";")}` };
     return { ok: true, set };
   }
@@ -222,7 +230,14 @@ export class AgentRuntime {
 
       const resolved = await stage("解析 skill 失败:", () =>
         bounded(
-          () => resolveSkills({ plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill }, { llm }),
+          () =>
+            resolveSkills(
+              {
+                plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill,
+                policy: this.deps.generatedSkillPolicy,
+              },
+              { llm },
+            ),
           STAGE_TIMEOUT_MS,
           RESOLUTION_TIMEOUT_ERROR,
         ),

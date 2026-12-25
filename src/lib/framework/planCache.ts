@@ -42,7 +42,7 @@ export function computeCacheKey(planName: string, skills: SkillSet, tools: Tool[
     plan: skills.plans.get(planName) ?? null,
     steps: byName(skills.steps.values()),
     knowledge: byName(skills.knowledge.values()).map((k) => ({ name: k.name, description: k.description })),
-    tools: byName(tools).map((t) => ({ name: t.name, access: t.access })),
+    tools: byName(tools).map((t) => ({ name: t.name, access: t.access, tags: [...(t.tags ?? [])].sort() })),
   };
   return createHash("sha256").update(canonicalJson(material)).digest("hex");
 }

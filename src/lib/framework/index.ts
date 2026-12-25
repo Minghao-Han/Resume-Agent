@@ -14,6 +14,7 @@ export {
   type KnowledgeSkill, type PlanningSkill, type PlanSkill, type SkillFs, type SkillSet, type StepSkill,
 } from "./skill";
 export { PlanCache, type CacheFs } from "./planCache";
+export type { GeneratedSkillPolicy } from "./generatedPolicy";
 export {
   EventBus,
   type AgentEvent, type AgentEventInput, type AgentEventType, type EventSubscriber,

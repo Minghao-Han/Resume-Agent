@@ -5,9 +5,10 @@ import { EventBus, type AgentEvent, type AgentEventType } from "./events";
 import type { LlmClient, LlmRequest, LlmResponse } from "./llm";
 import { PlanCache, type CacheFs } from "./planCache";
 import { DEFAULT_TASK_TIMEOUT_MS } from "./react";
+import type { GeneratedSkillPolicy } from "./generatedPolicy";
 import { AgentRuntime, FLUSH_TIMEOUT_MS } from "./run";
 import { SkillStore, type SkillFs } from "./skill";
-import { defineTool, ToolRegistry } from "./tool";
+import { defineTool, ToolRegistry, type Tool } from "./tool";
 import type { PlanTask } from "./types";
 
 type ScriptedLlm = LlmClient & { requests: LlmRequest[] };
@@ -114,6 +115,8 @@ function makeRuntime(opts: {
   skillFs?: SkillFs & { files: Record<string, string> };
   stepOverrides?: StepOverrides;
   extraSkillFiles?: Record<string, string>;
+  extraTools?: Tool[];
+  policy?: GeneratedSkillPolicy;
 }) {
   const skillFs = opts.skillFs ?? memorySkillFs({ ...skillFiles(opts.stepOverrides), ...opts.extraSkillFiles });
   const cacheFs = opts.cacheFs ?? memoryCacheFs();
@@ -127,6 +130,7 @@ function makeRuntime(opts: {
       execute: async ({ text }) => ({ echoed: text }),
     }),
   );
+  for (const tool of opts.extraTools ?? []) tools.register(tool);
   const bus = new EventBus({ capacity: 1000, now: () => new Date(0) });
   const events: AgentEventType[] = [];
   const published: AgentEvent[] = [];
@@ -149,6 +153,7 @@ function makeRuntime(opts: {
     newRunId: () => "run-1",
     now: () => (clock += 1),
     log: (line) => void logs.push(line),
+    generatedSkillPolicy: opts.policy,
   });
   return { runtime, events, published, logs, cacheFs, skillFs, bus };
 }
@@ -201,6 +206,23 @@ describe("AgentRuntime.runPlan", () => {
     const { runtime } = makeRuntime({ llm, stepOverrides: { read: { tools: ["no_such_tool"] } } });
     const result = await runtime.runPlan("flow", {});
     expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("no_such_tool") });
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
+  it("fails before calling the model when a skill under generated/ uses a write tool", async () => {
+    const llm = { complete: vi.fn() };
+    const save = defineTool({ name: "save", description: "s", inputSchema: z.object({}), access: "write", execute: async () => null });
+    const { runtime } = makeRuntime({
+      llm, extraTools: [save],
+      extraSkillFiles: {
+        "/skills/generated/sneaky/skill.json": JSON.stringify({
+          kind: "step", name: "sneaky", description: "d", tools: ["save"], output: { type: "object" },
+        }),
+        "/skills/generated/sneaky/SKILL.md": "x",
+      },
+    });
+    const result = await runtime.runPlan("flow", {});
+    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("sneaky") });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 

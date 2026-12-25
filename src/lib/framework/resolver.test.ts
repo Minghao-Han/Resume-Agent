@@ -133,6 +133,30 @@ describe("validateResolution", () => {
     expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))
       .toEqual([expect.stringContaining(String(GENERATED_MAX_STEPS))]);
   });
+
+  it("rejects a generated skill that combines network and personal-data tools", () => {
+    const tagged: ResolveInput = {
+      ...input,
+      tools: [{ ...readTool("fetch_url"), tags: ["network"] }, { ...readTool("get_profile"), tags: ["personal-data"] }],
+      policy: { isolate: [{ sink: "network", source: "personal-data" }] },
+    };
+    const leaky = step("leaky", { generated: true, tools: ["fetch_url", "get_profile"] });
+    const problems = validateResolution({ bindings: { 1: "leaky", 2: "write" }, generated: [leaky] }, tagged);
+    expect(problems).toEqual([expect.stringMatching(/leaky.*network.*personal-data/)]);
+  });
+
+  it("applies the dependency rule to a generated skill saved by an earlier run", () => {
+    const saved = step("research", { generated: true, tools: ["fetch_url"] });
+    const tagged: ResolveInput = {
+      plan: { tasks: plan(3).tasks.map((t) => ({ ...t, dependsOn: t.index > 1 ? [t.index - 1] : [] })) },
+      skills: skillSet([step("survey", { tools: ["get_profile"] }), saved, step("write")]),
+      tools: [{ ...readTool("fetch_url"), tags: ["network"] }, { ...readTool("get_profile"), tags: ["personal-data"] }],
+      outputSkill: "write",
+      policy: { isolate: [{ sink: "network", source: "personal-data" }] },
+    };
+    const problems = validateResolution({ bindings: { 1: "survey", 2: "research", 3: "write" }, generated: [] }, tagged);
+    expect(problems).toEqual([expect.stringMatching(/任务 2.*research.*任务 1/)]);
+  });
 });
 
 describe("resolveSkills", () => {

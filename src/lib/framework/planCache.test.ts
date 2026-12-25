@@ -91,6 +91,10 @@ describe("computeCacheKey", () => {
     expect(computeCacheKey("resume", set, [tool("read_a", "write"), tools[1]]))
       .not.toBe(computeCacheKey("resume", set, tools));
   });
+  it("changes the key when a tool's tags change", () => {
+    const tagged = tools.map((t) => (t.name === "read_a" ? { ...t, tags: ["network"] } : t));
+    expect(computeCacheKey("resume", set, tagged)).not.toBe(computeCacheKey("resume", set, tools));
+  });
   it("works without a planning skill or plan skill", () => {
     const c = cloneOf(set);
     c.planning = null;
