@@ -7,7 +7,7 @@ import { createRunViewReducer } from "./runView";
 
 const ENDPOINT = "/api/experience/distill";
 const DEFAULT_REPLY = "已更新亮点。";
-const NO_RESULT = "没有收到有效的提取结果";
+const NO_RESULT = "没有收到有效的提炼结果";
 /** The framework only shows the model the last 20 messages (HISTORY_LIMIT); sending more only risks the size limit. */
 const SENT_HISTORY = 20;
 
@@ -44,7 +44,7 @@ function recentHistory(draft: DistillDraft): ChatMessage[] {
     .map((message) => (isExtractMessage(message) ? { ...message, content: EXTRACT_STAND_IN } : message));
 }
 
-/** The user message the conversation shows for "提取 Highlights". */
+/** The user message the conversation shows for "提炼亮点". */
 export function extractMessage(draft: DistillDraft): string {
   return `Type: ${draft.type}\nTitle: ${draft.title}\nOrganization: ${draft.org}\n\nRaw description:\n${draft.rawInput}`;
 }
@@ -52,12 +52,12 @@ export function extractMessage(draft: DistillDraft): string {
 // The shape extractMessage produces; the title and organization inputs are single-line.
 const EXTRACT_MESSAGE = /^Type: (?:intern|project)\nTitle: [^\n]*\nOrganization: [^\n]*\n\nRaw description:\n/;
 
-/** Whether a message is one "提取 Highlights" added (the pasted experience): the chat does not show it. */
+/** Whether a message is one "提炼亮点" added (the pasted experience): the chat does not show it. */
 export function isExtractMessage(message: ChatMessage): boolean {
   return message.role === "user" && EXTRACT_MESSAGE.test(message.content);
 }
 
-/** "提取 Highlights": a fresh extraction from the raw text; the conversation so far goes along as history. */
+/** "提炼亮点": a fresh extraction from the raw text; the conversation so far goes along as history. */
 export function extractRequest(draft: DistillDraft): DistillRequest {
   return { experience: experienceOf(draft), message: "", highlights: [], mentionedIndexes: [], history: recentHistory(draft) };
 }
@@ -103,7 +103,7 @@ export function replyIndex(draft: Pick<DistillDraft, "chatHistory">): number {
 }
 
 /** The inline run activity's wording: the run has no tools, only the model's thoughts and its submission. */
-export const EXTRACT_ACTIVITY: ActivityPhrases = { start: "正在提取 Highlights…", tools: {} };
+export const EXTRACT_ACTIVITY: ActivityPhrases = { start: "正在提炼亮点…", tools: {} };
 export const CHAT_ACTIVITY: ActivityPhrases = { start: THINKING_LINE, tools: {} };
 
 /** The run-view reducer of /experience: RUN_FINISHED carries a DistillResult. */

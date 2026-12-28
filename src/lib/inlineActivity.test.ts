@@ -108,7 +108,7 @@ describe("liveStatusLine", () => {
   });
 
   it("uses the page's own line before the first step", () => {
-    expect(lineWith(running([]), { start: "正在提取 Highlights…", tools: {} })).toBe("正在提取 Highlights…");
+    expect(lineWith(running([]), { start: "正在提炼亮点…", tools: {} })).toBe("正在提炼亮点…");
   });
 
   it("says it is putting the result together when it submits again", () => {

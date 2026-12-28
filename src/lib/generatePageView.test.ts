@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { GenerateError } from "./generateClient";
 import type { GenerationResult } from "./generationEvents";
 import {
-  generateErrorOutcome, isTaskExpanded, modelTierLabel, resultMessage, runInProgress, taskStatusLabel, taskUsageText,
-  usageLine,
+  generateErrorOutcome, isTaskExpanded, modelTierLabel, resultMessage, runInProgress, taskProgress, taskStatusLabel,
+  taskUsageText, usageLine,
 } from "./generatePageView";
 import { initialRunView, type TaskView } from "./runView";
 
@@ -111,6 +111,20 @@ describe("runInProgress", () => {
 
 describe("modelTierLabel", () => {
   it("names each tier the way the settings page does", () => {
-    expect([modelTierLabel("fast"), modelTierLabel("standard"), modelTierLabel("strong")]).toEqual(["快档模型", "中档模型", "强档模型"]);
+    expect([modelTierLabel("fast"), modelTierLabel("standard"), modelTierLabel("strong")]).toEqual(["快速模型", "标准模型", "强模型"]);
+  });
+});
+
+describe("taskProgress", () => {
+  it("is unknown before the task list arrives", () => {
+    expect(taskProgress({ ...initialRunView, phase: "planning" })).toBeNull();
+  });
+
+  it("counts every task that ended, whatever its outcome", () => {
+    const tasks = [
+      task({ index: 1, status: "succeeded" }), task({ index: 2, status: "failed" }), task({ index: 3, status: "skipped" }),
+      task({ index: 4, status: "running" }), task({ index: 5 }),
+    ];
+    expect(taskProgress({ ...initialRunView, phase: "running", tasks })).toEqual({ finished: 3, total: 5 });
   });
 });

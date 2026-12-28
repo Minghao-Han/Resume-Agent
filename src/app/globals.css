@@ -1,48 +1,118 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* Dark mode is the user's choice (the switch in the nav bar), stored as the `dark` class on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  /* Headings: a serif, for the feel of a printed document. */
+  --font-display: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* The "paper" theme: cream paper, warm ink, and terracotta as the one strong colour. */
+:root {
+  --radius: 0.5rem;
+  /* Paper and ink. */
+  --background: oklch(0.972 0.014 85);
+  --foreground: oklch(0.27 0.022 55);
+  --card: oklch(0.988 0.009 85);
+  --card-foreground: oklch(0.27 0.022 55);
+  --popover: oklch(0.988 0.009 85);
+  --popover-foreground: oklch(0.27 0.022 55);
+  /* Terracotta: the one strong colour, for the main action on a screen. */
+  --primary: oklch(0.52 0.125 42);
+  --primary-foreground: oklch(0.985 0.01 85);
+  --secondary: oklch(0.93 0.022 82);
+  --secondary-foreground: oklch(0.32 0.025 55);
+  --muted: oklch(0.945 0.017 84);
+  --muted-foreground: oklch(0.5 0.026 60);
+  --accent: oklch(0.915 0.035 78);
+  --accent-foreground: oklch(0.3 0.03 50);
+  --destructive: oklch(0.53 0.185 27);
+  --success: oklch(0.5 0.095 145);
+  --warning: oklch(0.6 0.125 70);
+  --border: oklch(0.875 0.022 80);
+  --input: oklch(0.84 0.025 80);
+  --ring: oklch(0.62 0.11 45);
+}
+
+.dark {
+  --background: oklch(0.21 0.012 60);
+  --foreground: oklch(0.92 0.018 82);
+  --card: oklch(0.25 0.014 60);
+  --card-foreground: oklch(0.92 0.018 82);
+  --popover: oklch(0.25 0.014 60);
+  --popover-foreground: oklch(0.92 0.018 82);
+  --primary: oklch(0.7 0.115 48);
+  --primary-foreground: oklch(0.2 0.02 50);
+  --secondary: oklch(0.3 0.016 62);
+  --secondary-foreground: oklch(0.92 0.018 82);
+  --muted: oklch(0.28 0.014 62);
+  --muted-foreground: oklch(0.7 0.022 75);
+  --accent: oklch(0.33 0.025 60);
+  --accent-foreground: oklch(0.94 0.018 82);
+  --destructive: oklch(0.65 0.17 27);
+  --success: oklch(0.72 0.1 145);
+  --warning: oklch(0.78 0.12 78);
+  --border: oklch(0.36 0.016 62);
+  --input: oklch(0.4 0.018 62);
+  --ring: oklch(0.62 0.1 48);
+  
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
   }
 }
 
-body {
-  background: var(--background);
+/* The Typst source editors (CodeMirror) take the theme's surface and text colours. */
+.cm-editor {
+  background-color: var(--card) !important;
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12px;
 }
-
-@layer components {
-  .input,
-  .textarea {
-    @apply rounded border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:border-neutral-400;
-  }
-  .textarea {
-    @apply resize-none;
-  }
-  .btn-primary {
-    @apply rounded bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200;
-  }
-  .btn-secondary {
-    @apply rounded border border-neutral-300 px-3 py-1.5 text-sm hover:bg-black/5 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-white/10;
-  }
-  .card {
-    @apply rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950;
-  }
-  .tag {
-    @apply inline-flex items-center rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300;
-  }
+.cm-editor .cm-gutters {
+  background-color: var(--muted) !important;
+  color: var(--muted-foreground);
+  border-right: 1px solid var(--border);
+}
+.cm-editor .cm-activeLine,
+.cm-editor .cm-activeLineGutter {
+  background-color: color-mix(in oklab, var(--accent) 45%, transparent) !important;
+}
+.cm-editor.cm-focused {
+  outline: none;
 }

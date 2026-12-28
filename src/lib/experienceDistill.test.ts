@@ -152,7 +152,7 @@ describe("EXTRACT_ACTIVITY", () => {
     const view = { ...initialRunView, phase: "running" as const, tasks: [
       { index: 1, title: "t", skill: "s", generated: false, status: "running" as const, entries: [] },
     ] };
-    expect(liveStatusLine(view, EXTRACT_ACTIVITY)).toBe("正在提取 Highlights…");
+    expect(liveStatusLine(view, EXTRACT_ACTIVITY)).toBe("正在提炼亮点…");
   });
 });
 

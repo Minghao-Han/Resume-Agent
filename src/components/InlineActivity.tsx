@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { cn } from "cn";
+import { ChevronRight } from "lucide-react";
 import {
   activityRows, activitySummary, liveStatusLine, prettyArgs, type ActivityPhrases, type ActivityRow, type ActivityStatus,
 } from "@/lib/inlineActivity";
 import type { RunOutcome, RunView } from "@/lib/runView";
 
-const STAY_HINT = "请勿离开页面";
+const STAY_HINT = "请留在这个页面";
 
 type SummaryView = RunView<RunOutcome & { error?: string; usage?: { durationMs: number }; tasks?: Array<{ steps: number }> }>;
 
@@ -21,22 +23,27 @@ type Props = {
 
 function Chevron({ open }: { open: boolean }) {
   return (
-    <span
+    <ChevronRight
       aria-hidden
-      className={`inline-block shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
-    >
-      ›
-    </span>
+      className={cn("size-3.5 shrink-0 self-center transition-transform motion-reduce:transition-none", open && "rotate-90")}
+    />
   );
 }
 
 function Dot({ status, live }: { status: ActivityStatus | "thinking"; live: boolean }) {
-  const color =
-    status === "failed" ? "bg-red-500" :
-    status === "running" ? "bg-blue-500" :
-    status === "thinking" ? "bg-neutral-300 dark:bg-neutral-600" : "bg-neutral-400 dark:bg-neutral-500";
-  const pulse = status === "running" && live ? "motion-safe:animate-pulse" : "";
-  return <span aria-hidden className={`absolute -left-4 top-[5px] h-[7px] w-[7px] rounded-full ${color} ${pulse}`} />;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "absolute -left-[1.2rem] top-[5px] size-[7px] rounded-full",
+        status === "failed" && "bg-destructive",
+        status === "running" && "bg-primary",
+        status === "succeeded" && "bg-success",
+        status === "thinking" && "bg-border",
+        status === "running" && live && "motion-safe:animate-pulse",
+      )}
+    />
+  );
 }
 
 function ToolRow({ row, live }: { row: Extract<ActivityRow, { kind: "tool" }>; live: boolean }) {
@@ -48,32 +55,32 @@ function ToolRow({ row, live }: { row: Extract<ActivityRow, { kind: "tool" }>; l
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-0 items-baseline gap-1 text-left hover:text-neutral-800 dark:hover:text-neutral-200"
+        className="flex w-full min-w-0 items-baseline gap-1 rounded-sm text-left text-foreground/80 transition-colors hover:text-foreground"
       >
         <span className="min-w-0 flex-1 wrap-anywhere">
           {row.label}
-          {row.arg !== null && <code className="ml-1 font-mono text-neutral-600 dark:text-neutral-300">{row.arg}</code>}
-          {row.status === "failed" && <span className="ml-1 text-red-600 dark:text-red-400">· 出错</span>}
+          {row.arg !== null && <code className="ml-1 font-mono text-muted-foreground">{row.arg}</code>}
+          {row.status === "failed" && <span className="ml-1 text-destructive">· 出错</span>}
         </span>
         <Chevron open={open} />
       </button>
       {open && (
-        <div className="mt-1 max-h-40 overflow-y-auto overflow-x-hidden rounded bg-neutral-50 px-2 py-1.5 font-mono text-[11px] leading-snug text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
+        <div className="mt-1 max-h-40 overflow-y-auto overflow-x-hidden rounded-md bg-muted px-2 py-1.5 font-mono text-[11px] leading-snug text-muted-foreground">
           {row.args !== "" && (
             <>
-              <div className="text-neutral-400">参数</div>
+              <div className="text-muted-foreground/70">参数</div>
               <pre className="whitespace-pre-wrap wrap-anywhere">{prettyArgs(row.args)}</pre>
             </>
           )}
           {row.result !== null && (
             <>
-              <div className={`text-neutral-400 ${row.args !== "" ? "mt-1" : ""}`}>结果</div>
-              <pre className={`whitespace-pre-wrap wrap-anywhere ${row.status === "failed" ? "text-red-600 dark:text-red-400" : ""}`}>
+              <div className={cn("text-muted-foreground/70", row.args !== "" && "mt-1")}>结果</div>
+              <pre className={cn("whitespace-pre-wrap wrap-anywhere", row.status === "failed" && "text-destructive")}>
                 {row.result === "" ? "(空)" : row.result}
               </pre>
             </>
           )}
-          {row.args === "" && row.result === null && <div className="text-neutral-400">(无参数)</div>}
+          {row.args === "" && row.result === null && <div className="text-muted-foreground/70">(无参数)</div>}
         </div>
       )}
     </li>
@@ -85,36 +92,35 @@ export function InlineActivity({ view, phrases, live, connectionLost = false }: 
   const [open, setOpen] = useState(false);
   const rows = activityRows(view, phrases);
   const summary = live ? null : activitySummary(view, connectionLost);
-  const headerTone = summary?.failed ? "text-red-600 dark:text-red-400" : "text-neutral-500 dark:text-neutral-400";
 
   return (
-    <div className="w-full min-w-0 px-1 text-xs">
+    <div className="w-full min-w-0 text-sm">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className={`flex min-w-0 items-baseline gap-1.5 text-left hover:text-neutral-800 dark:hover:text-neutral-200 ${headerTone}`}
+          className={cn(
+            "flex min-w-0 items-baseline gap-2 rounded-md py-0.5 text-left text-muted-foreground transition-colors hover:text-foreground",
+            summary?.failed && "text-destructive hover:text-destructive",
+          )}
         >
           {live && (
-            <span
-              aria-hidden
-              className="inline-block h-1.5 w-1.5 shrink-0 translate-y-[-1px] rounded-full bg-current motion-safe:animate-pulse"
-            />
+            <span aria-hidden className="size-2 shrink-0 self-center rounded-full bg-primary motion-safe:animate-pulse" />
           )}
           <span aria-live={live ? "polite" : undefined} className="min-w-0 wrap-anywhere">
             {live ? liveStatusLine(view, phrases) : summary?.text}
           </span>
           <Chevron open={open} />
         </button>
-        {live && <span className="shrink-0 text-neutral-400 dark:text-neutral-500">{STAY_HINT}</span>}
+        {live && <span className="shrink-0 text-xs text-muted-foreground/70">{STAY_HINT}</span>}
       </div>
       {open && (
-        <ol className="ml-[3px] mt-1.5 flex min-w-0 flex-col gap-1.5 border-l border-neutral-200 pl-3 text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-          {rows.length === 0 && <li className="text-neutral-400">还没有步骤</li>}
+        <ol className="ml-1 mt-2 flex min-w-0 flex-col gap-2 border-l pl-4 text-xs">
+          {rows.length === 0 && <li className="text-muted-foreground">还没有步骤</li>}
           {rows.map((row) =>
             row.kind === "thinking" ? (
-              <li key={row.key} className="relative min-w-0 whitespace-pre-wrap wrap-anywhere text-neutral-400 dark:text-neutral-500">
+              <li key={row.key} className="relative min-w-0 whitespace-pre-wrap wrap-anywhere text-muted-foreground italic">
                 <Dot status="thinking" live={live} />
                 {row.text}
               </li>
@@ -123,7 +129,7 @@ export function InlineActivity({ view, phrases, live, connectionLost = false }: 
             ),
           )}
           {summary?.error && (
-            <li className="relative min-w-0 wrap-anywhere text-red-600 dark:text-red-400">
+            <li className="relative min-w-0 wrap-anywhere text-destructive">
               <Dot status="failed" live={false} />
               {summary.error}
             </li>

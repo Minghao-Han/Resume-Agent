@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { ApiError } from "@/lib/apiClient";
 import {
   canTestConnection, changedFields, formFromView, isFormDirty, keyPlaceholder, keyReentryHint, loadErrorText, missingLabels,
-  needsSettingsReminder, parseLlmSettingsView, parseTestResults, testResultLines,
+  databaseNotice, databaseSectionStatus, formErrors, llmSectionStatus, needsSettingsReminder, parseLlmSettingsView, parseTestResults,
+  saveErrorText, testDisabledNote, testErrorText, testResultLines,
 } from "./settingsView";
 
 const view = {
@@ -26,11 +27,11 @@ describe("keyPlaceholder", () => {
 
 describe("missingLabels", () => {
   it("names the missing items in Chinese", () => {
-    expect(missingLabels(["LLM_API_KEY", "LLM_MODEL_FAST"])).toBe("API 密钥、快档模型");
+    expect(missingLabels(["LLM_API_KEY", "LLM_MODEL_FAST"])).toBe("API 密钥、快速模型");
   });
 
   it("names the standard and strong tiers", () => {
-    expect(missingLabels(["LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"])).toBe("中档模型、强档模型");
+    expect(missingLabels(["LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"])).toBe("标准模型、强模型");
   });
 });
 
@@ -64,12 +65,12 @@ describe("canTestConnection", () => {
 });
 
 describe("testResultLines", () => {
-  it("shows each tier with its model and outcome", () => {
+  it("gives each tier its own outcome line", () => {
     const results = { fast: { ok: true as const }, standard: { ok: true as const }, strong: { ok: false as const, error: "model not found" } };
     expect(testResultLines(results, view)).toEqual([
-      { ok: true, text: "快档(gpt-x-mini):成功" },
-      { ok: true, text: "中档(gpt-x):成功" },
-      { ok: false, text: "强档(gpt-x-pro):失败 — model not found" },
+      { tier: "fast", model: "gpt-x-mini", ok: true, text: "连接正常" },
+      { tier: "standard", model: "gpt-x", ok: true, text: "连接正常" },
+      { tier: "strong", model: "gpt-x-pro", ok: false, text: "没连上：model not found" },
     ]);
   });
 });
@@ -142,5 +143,94 @@ describe("needsSettingsReminder", () => {
 
   it("is off for a response it cannot read", () => {
     expect(needsSettingsReminder({ error: "boom" })).toBe(false);
+  });
+});
+
+describe("testDisabledNote", () => {
+  it("is silent when the saved configuration can be tested", () => {
+    expect(testDisabledNote(formFromView(view), view)).toBeNull();
+  });
+
+  it("asks to save first while the form has changes", () => {
+    expect(testDisabledNote({ ...formFromView(view), modelFast: "other" }, view)).toBe("先保存，再测试");
+  });
+
+  it("asks to complete the configuration when something is missing", () => {
+    const incomplete = { ...view, missing: ["LLM_API_KEY"] };
+    expect(testDisabledNote(formFromView(incomplete), incomplete)).toBe("补全并保存后可以测试");
+  });
+});
+
+describe("formErrors", () => {
+  it("accepts the saved form and an empty base URL", () => {
+    expect(formErrors(formFromView(view))).toEqual({});
+    expect(formErrors({ ...formFromView(view), baseUrl: "" })).toEqual({});
+  });
+
+  it("refuses a base URL that is not http or https", () => {
+    expect(formErrors({ ...formFromView(view), baseUrl: "example.com/v1" }).baseUrl).toContain("http://");
+    expect(formErrors({ ...formFromView(view), baseUrl: "ftp://example.com" }).baseUrl).toContain("http://");
+  });
+
+  it("refuses a quote in any field and a space inside the key", () => {
+    expect(formErrors({ ...formFromView(view), modelFast: "gpt'x" }).modelFast).toContain("单引号");
+    expect(formErrors({ ...formFromView(view), apiKey: "sk a" }).apiKey).toContain("空格");
+  });
+
+  it("ignores surrounding spaces the server trims", () => {
+    expect(formErrors({ ...formFromView(view), apiKey: " sk-new ", baseUrl: " https://example.com/v1 " })).toEqual({});
+  });
+});
+
+describe("failure messages", () => {
+  it("says why a save failed and that the edits are kept", () => {
+    expect(saveErrorText(new ApiError("请求内容不合法。"))).toBe("没保存上：请求内容不合法。你的修改还在，可以再试一次。");
+  });
+
+  it("gives a short reason for a network error", () => {
+    expect(testErrorText(new Error("fetch failed"))).toBe("测试没跑成：服务器无响应或返回的内容无法识别。可以再试一次。");
+  });
+});
+
+describe("llmSectionStatus", () => {
+  it("is quiet for a complete configuration", () => {
+    expect(llmSectionStatus(view, false)).toEqual({ attention: false, text: "已配置" });
+  });
+
+  it("names what is missing", () => {
+    expect(llmSectionStatus({ ...view, missing: ["LLM_API_KEY"] }, false)).toEqual({ attention: true, text: "缺 API 密钥" });
+  });
+
+  it("puts unsaved edits first", () => {
+    expect(llmSectionStatus({ ...view, missing: ["LLM_API_KEY"] }, true)).toEqual({ attention: true, text: "有未保存的修改" });
+  });
+});
+
+describe("database section", () => {
+  const local = { tursoUrl: "", authTokenSet: false, authTokenLast4: "", active: "local" as const, localUrl: "file:./dev.db", configError: "" };
+  const turso = { ...local, tursoUrl: "libsql://db.turso.io", authTokenSet: true, active: "turso" as const };
+
+  it("is quiet for the local file and for Turso with a token", () => {
+    expect(databaseSectionStatus(local, false)).toEqual({ attention: false, text: "本机文件" });
+    expect(databaseSectionStatus(turso, false)).toEqual({ attention: false, text: "Turso 云数据库" });
+    expect(databaseNotice(local)).toBeNull();
+    expect(databaseNotice(turso)).toBeNull();
+  });
+
+  it("flags a Turso URL saved without a token", () => {
+    const noToken = { ...turso, authTokenSet: false };
+    expect(databaseSectionStatus(noToken, false)).toEqual({ attention: true, text: "Turso · 缺访问令牌" });
+    expect(databaseNotice(noToken)?.kind).toBe("token");
+  });
+
+  it("flags a saved URL that cannot be used and repeats the reason", () => {
+    const invalid = { ...local, tursoUrl: "ftp://x", active: "invalid" as const, configError: "数据库地址只支持 libsql://、https:// 或 wss:// 开头。" };
+    expect(databaseSectionStatus(invalid, false)).toEqual({ attention: true, text: "Turso 地址不可用" });
+    expect(databaseNotice(invalid)).toMatchObject({ kind: "invalid" });
+    expect(databaseNotice(invalid)?.description).toContain("只支持 libsql://");
+  });
+
+  it("puts unsaved edits first", () => {
+    expect(databaseSectionStatus(turso, true)).toEqual({ attention: true, text: "有未保存的修改" });
   });
 });

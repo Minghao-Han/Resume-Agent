@@ -37,7 +37,7 @@ export function generateErrorOutcome(err: unknown, runStarted: boolean): Generat
   return { message: err.message, connectionLost: err.status === 0 && runStarted };
 }
 
-const TIER_LABELS: Record<ModelTier, string> = { fast: "快档模型", standard: "中档模型", strong: "强档模型" };
+const TIER_LABELS: Record<ModelTier, string> = { fast: "快速模型", standard: "标准模型", strong: "强模型" };
 
 /** Which of the three models configured in /settings a task runs on, named as on the settings page. */
 export function modelTierLabel(tier: ModelTier): string {
@@ -66,4 +66,11 @@ export function isTaskExpanded(task: TaskView, userChoice: Readonly<Record<numbe
 /** True between RUN_STARTED and RUN_FINISHED. */
 export function runInProgress(view: RunView<RunOutcome>): boolean {
   return view.phase === "planning" || view.phase === "resolving" || view.phase === "running";
+}
+
+/** How many tasks have ended (whatever the outcome) out of the plan; null until a task list exists. */
+export function taskProgress(view: RunView<RunOutcome>): { finished: number; total: number } | null {
+  if (view.tasks.length === 0) return null;
+  const finished = view.tasks.filter((t) => t.status === "succeeded" || t.status === "failed" || t.status === "skipped").length;
+  return { finished, total: view.tasks.length };
 }
