@@ -50,7 +50,10 @@ describe("OpenAiLlmClient", () => {
       }),
     );
     const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
-    expect(response.toolCalls[0]).toMatchObject({ id: "c1", name: "echo", args: undefined, argsError: expect.any(String) });
+    expect(response.toolCalls[0]).toMatchObject({
+      id: "c1", name: "echo", args: undefined,
+      argsError: { code: "TOOL_ARGUMENTS_NOT_JSON", params: { detail: expect.any(String) } },
+    });
   });
 
   it("forces a specific tool when asked", async () => {
@@ -147,7 +150,7 @@ describe("OpenAiLlmClient", () => {
   it("throws a readable error when the reply does not match the completion format", async () => {
     const { api } = fakeApi({ choices: [] });
     await expect(new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] }))
-      .rejects.toThrow("模型返回的内容无法识别。");
+      .rejects.toMatchObject({ info: { code: "MODEL_REPLY_UNRECOGNIZED" } });
   });
 
   it("treats blank tool-call arguments as an empty object", async () => {

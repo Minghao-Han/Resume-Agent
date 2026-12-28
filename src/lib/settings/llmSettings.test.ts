@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { LlmRequest } from "@/lib/framework";
+import { AppError } from "@/lib/errors";
 import { parseEnv } from "./envFile";
 import {
   LlmSettingsStore, llmSettingsInputSchema, testConnection, type EnvFileFs,
@@ -88,17 +89,24 @@ describe("testConnection", () => {
   it("masks the key in an error message", async () => {
     const makeClient = () => ({ complete: async () => { throw new Error("bad key test-key-123"); } });
     const result = await testConnection({ ...config, apiKey: "test-key-123" }, { makeClient });
-    expect(result.fast).toEqual({ ok: false, error: "bad key ***" });
+    expect(result.fast).toEqual({ ok: false, error: { code: "LLM_TEST_FAILED", params: { detail: "bad key ***" } } });
+  });
+
+  it("keeps the code of a coded error, masking the key in its parameters", async () => {
+    const makeClient = () => ({ complete: async () => { throw new AppError("INTERNAL_ERROR", { detail: "refused test-key-123" }); } });
+    const result = await testConnection({ ...config, apiKey: "test-key-123" }, { makeClient });
+    expect(result.fast).toEqual({ ok: false, error: { code: "INTERNAL_ERROR", params: { detail: "refused ***" } } });
   });
 
   it("leaves the message alone when the key is empty", async () => {
     const makeClient = () => ({ complete: async () => { throw new Error("boom"); } });
-    expect((await testConnection({ ...config, apiKey: "" }, { makeClient })).fast).toEqual({ ok: false, error: "boom" });
+    expect((await testConnection({ ...config, apiKey: "" }, { makeClient })).fast)
+      .toEqual({ ok: false, error: { code: "LLM_TEST_FAILED", params: { detail: "boom" } } });
   });
 
   it("reports a throwing client factory per tier with the key masked", async () => {
     const makeClient = () => { throw new Error("cannot build with test-key-123"); };
-    const failed = { ok: false, error: "cannot build with ***" };
+    const failed = { ok: false, error: { code: "LLM_TEST_FAILED", params: { detail: "cannot build with ***" } } };
     expect(await testConnection({ ...config, apiKey: "test-key-123" }, { makeClient })).toEqual({
       fast: failed, standard: failed, strong: failed,
     });
@@ -109,7 +117,7 @@ describe("testConnection", () => {
       complete: async (r: LlmRequest) => { if (r.tier === "strong") throw new Error("model not found"); return reply; },
     });
     expect(await testConnection(config, { makeClient })).toEqual({
-      fast: { ok: true }, standard: { ok: true }, strong: { ok: false, error: "model not found" },
+      fast: { ok: true }, standard: { ok: true }, strong: { ok: false, error: { code: "LLM_TEST_FAILED", params: { detail: "model not found" } } },
     });
   });
 
@@ -118,6 +126,6 @@ describe("testConnection", () => {
     const makeClient = () => ({ complete: () => new Promise<never>(() => {}) });
     const pending = testConnection(config, { makeClient, timeoutMs: 20000 });
     await vi.advanceTimersByTimeAsync(20000);
-    expect((await pending).fast).toEqual({ ok: false, error: "连接超时。" });
+    expect((await pending).fast).toEqual({ ok: false, error: { code: "LLM_TEST_TIMEOUT" } });
   });
 });

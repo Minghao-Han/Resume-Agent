@@ -48,7 +48,7 @@ npm run build && npm run start   # 生产模式，同样只在本机运行
 
 | 功能 | 用的模型 | 需要你做什么 |
 |---|---|---|
-| 生成简历(含对话修改)、经历蒸馏、悬浮助手 | 「设置」页里配置的、任何兼容 OpenAI 接口的模型 | 在「设置」页填接口地址(可留空)、API 密钥和快/中/强三档模型名,保存后点「测试连接」。配置存在数据目录的 `.env` 文件里(安装版是 `~/.resume-agent/.env`,源码运行是仓库根目录的 `.env`),保存后立即生效。不需要 Claude Code CLI |
+| 生成简历(含对话修改)、经历蒸馏、助手 | 「设置」页里配置的、任何兼容 OpenAI 接口的模型 | 在「设置」页填接口地址(可留空)、API 密钥和快速/标准/强三档模型名,保存后点「测试连接」。配置存在数据目录的 `.env` 文件里(安装版是 `~/.resume-agent/.env`,源码运行是仓库根目录的 `.env`),保存后立即生效。不需要 Claude Code CLI |
 
 ### 可选:使用 Turso 远程数据库
 
@@ -65,7 +65,7 @@ npm run build && npm run start   # 生产模式，同样只在本机运行
 
 ## 架构速览
 
-Next.js（App Router）+ Prisma/SQLite。简历生成、经历蒸馏和悬浮助手都跑在项目自己实现的 agent 框架上(`src/lib/framework/`,通过 `openai` 包调用任何兼容 OpenAI 的接口);项目已不再使用 Claude Agent SDK。
+Next.js（App Router）+ Prisma/SQLite。简历生成、经历蒸馏和助手都跑在项目自己实现的 agent 框架上(`src/lib/framework/`,通过 `openai` 包调用任何兼容 OpenAI 的接口);项目已不再使用 Claude Agent SDK。
 
 ```
 浏览器（客户端组件）
@@ -83,10 +83,10 @@ Prisma（better-sqlite3 adapter）──► dev.db（SQLite）
                                        + 磁盘上的 storage/resumes/*.pdf
 ```
 
-- **页面**（`src/app/{experience,generate,resumes,templates,profile,settings}`）：设置 → 模板编辑 → 个人信息 → 经历蒸馏 → 生成简历 → 历史简历，另外还有一个全局挂载的悬浮"助手"聊天窗，它通过对话查看和修改应用自己的 skill(`skills/`,安装版是数据目录里的用户 skill),而不是应用数据。
+- **页面**（`src/app/{experience,generate,resumes,templates,profile,settings}`）：设置 → 模板编辑 → 个人信息 → 经历蒸馏 → 生成简历 → 历史简历，另外还有一个全局的"助手"抽屉（点导航栏右侧的"助手"按钮打开），它通过对话查看和修改应用自己的 skill(`skills/`,安装版是数据目录里的用户 skill),而不是应用数据。
 - **简历生成**:自然语言写的流程(`skills/resume-generation/SKILL.md`)由模型拆成带依赖的任务,确定性的调度器并发执行,每个任务按自己 step skill 的工具白名单以 ReAct 方式运行;过程以 SSE 实时推给生成页。篇幅、bullet 的产生方式都写在 `skills/` 的文件里,定制方法见 `skills/README.md`。设计见 [`docs/design/backend/agent-framework.md`](./docs/design/backend/agent-framework.md)。
 - **经历蒸馏**:每轮提取或对话是 step skill `skills/extract-highlights` 的一次单任务运行,用「设置」页配置的模型,过程以 SSE 实时推给经历页。
-- **悬浮助手**:每轮是 step skill `skills/assistant` 的一次单任务运行,用只属于它的四个 skill 工具(`src/lib/agent/tools/skillAdminTools.ts`:列出、读取、写入、删除 skill;写入前按加载规则检查,路径安全在代码里把守),过程以 SSE 实时推给抽屉。其他流程拿不到这些工具。
+- **助手**:每轮是 step skill `skills/assistant` 的一次单任务运行,用只属于它的四个 skill 工具(`src/lib/agent/tools/skillAdminTools.ts`:列出、读取、写入、删除 skill;写入前按加载规则检查,路径安全在代码里把守),过程以 SSE 实时推给抽屉。其他流程拿不到这些工具。
 - **Typst 编译**故意分了两套：客户端一套（`src/lib/typstClient.ts`，浏览器里跑 WASM）负责编辑器的实时预览；服务端一套（`src/lib/agent/typstServerCompile.ts`）给生成任务的编译工具 `compile_document` 用,程序化地量出页数和填充率。
 - **数据**：6 个 Prisma 模型（`PersonalInfo`、`Education`、`Experience`、`Highlight`、`ResumeTemplate`、`GeneratedResume`）存在 SQLite 里；数组/对象类型的字段都以 JSON 字符串形式存储。
 

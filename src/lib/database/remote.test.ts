@@ -108,7 +108,7 @@ describe("copyLocalToRemote", () => {
   it("refuses when the remote already has data and names the non-empty tables", async () => {
     const remote = remoteDb({ ...emptyRemote(), Skill: [{ id: "s" }], Experience: [{ id: "x" }] });
     await expect(copyLocalToRemote(localDb(localTables(), localParents).db, remote.db))
-      .rejects.toThrow("Turso 数据库里已有数据(Experience、Skill),不会覆盖。");
+      .rejects.toMatchObject({ info: { code: "REMOTE_NOT_EMPTY", params: { tables: "Experience, Skill" } }, status: 409 });
   });
 
   it("writes nothing when it refuses", async () => {
@@ -119,7 +119,7 @@ describe("copyLocalToRemote", () => {
 
   it("refuses when the remote lacks a local table", async () => {
     const remote = remoteDb({ Experience: [], Skill: [] });
-    await expect(copyLocalToRemote(localDb(localTables(), localParents).db, remote.db)).rejects.toThrow("缺少这些表:Highlight");
+    await expect(copyLocalToRemote(localDb(localTables(), localParents).db, remote.db)).rejects.toMatchObject({ info: { code: "REMOTE_TABLES_MISSING", params: { tables: "Highlight" } } });
   });
 
   it("rolls the whole copy back when an insert fails", async () => {
@@ -165,7 +165,7 @@ describe("copyWhenReady", () => {
   it("refuses while migrations are pending, before reading the local database", async () => {
     const local = localDb(localTables(), localParents);
     await expect(copyWhenReady(local.db, remoteDb(emptyRemote(), { migrationRows: [done("1_a")] }).db, files))
-      .rejects.toThrow("1 个迁移未应用");
+      .rejects.toMatchObject({ info: { code: "REMOTE_SCHEMA_OUTDATED", params: { count: 1 } } });
     expect(local.sent).toHaveLength(0);
   });
 

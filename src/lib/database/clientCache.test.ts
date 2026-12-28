@@ -53,11 +53,13 @@ describe("ClientCache", () => {
     expect(cache.current().kind).toBe("local");
   });
 
-  it("throws a Chinese reason for an unusable URL and keeps the old client", () => {
+  it("throws a coded error for an unusable URL and keeps the old client", () => {
     const { cache, dispose, set } = setup(local);
     cache.current();
-    set({ kind: "invalid", error: "数据库地址只支持 libsql://、https:// 或 wss:// 开头。" });
-    expect(() => cache.current()).toThrow("数据库配置有误");
+    set({ kind: "invalid", code: "TURSO_URL_SCHEME", error: "The database URL must start with libsql://, https:// or wss://." });
+    expect(() => cache.current()).toThrow(expect.objectContaining({
+      info: { code: "DATABASE_CONFIG_INVALID", causes: [{ code: "TURSO_URL_SCHEME" }] },
+    }));
     expect(dispose).not.toHaveBeenCalled();
   });
 

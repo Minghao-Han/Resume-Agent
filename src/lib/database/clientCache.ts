@@ -1,3 +1,4 @@
+import { AppError, errorInfo } from "@/lib/errors";
 import { selectionKey, type DatabaseSelection } from "./core.mjs";
 
 export type CacheState<C> = { key: string; client: C } | null;
@@ -17,10 +18,10 @@ export class ClientCache<C> {
     private readonly holder: { state: CacheState<C> } = { state: null },
   ) {}
 
-  /** The client for the current configuration; throws the Chinese reason when the Turso URL is unusable. */
+  /** The client for the current configuration; throws DATABASE_CONFIG_INVALID (caused by the URL's problem) when the Turso URL is unusable. */
   current(): C {
     const selection = this.deps.select();
-    if (selection.kind === "invalid") throw new Error(`数据库配置有误:${selection.error}请在设置页修改。`);
+    if (selection.kind === "invalid") throw new AppError("DATABASE_CONFIG_INVALID", undefined, { causes: [errorInfo(selection.code)] });
     const key = selectionKey(selection);
     const state = this.holder.state;
     if (state !== null && state.key === key) return state.client;

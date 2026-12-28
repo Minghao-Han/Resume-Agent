@@ -1,0 +1,82 @@
+/**
+ * Errors reported by the agent framework (src/lib/framework).
+ * The model reads the text of the plan, resolution and tool-argument problems below (as retry feedback),
+ * so their wording is part of the prompts: change it with the same care.
+ */
+export const frameworkErrors = {
+  RUN_CRASHED: "The run stopped with an error: {detail}",
+  SKILL_LOAD_FAILED: "Couldn't load the skills: {detail}",
+  SKILL_CONFIG_PROBLEMS: "The skill files have problems: ",
+  PLAN_SKILL_NOT_FOUND: 'Plan skill "{plan}" does not exist',
+  STEP_SKILL_NOT_FOUND: 'Skill "{skill}" does not exist',
+  NO_TASK_FOR_OUTPUT_SKILL: 'No task is bound to the output skill "{skill}"',
+  TASK_HAS_NO_RESULT: "Task {index} has no result",
+
+  PLANNING_FAILED: "Planning failed: {detail}",
+  PLANNING_TIMED_OUT: "Planning timed out.",
+  PLANNING_SKILL_MISSING: "The planning skill is missing",
+  RESOLUTION_FAILED: "Choosing skills for the tasks failed: {detail}",
+  RESOLUTION_TIMED_OUT: "Choosing skills for the tasks timed out.",
+  PLAN_CACHE_READ_FAILED: "The saved plan could not be read: {detail}",
+  PLAN_CACHE_WRITE_FAILED: "The plan could not be saved: {detail}",
+  PLAN_NAME_INVALID: "The plan name is not valid: {plan}",
+
+  TASK_FAILED: "The task did not succeed.",
+  TASK_TIMED_OUT: "The task timed out.",
+  TASK_STEPS_EXHAUSTED: "The task used all its steps without submitting a valid result.",
+  TASK_CRASHED: "The task stopped with an error: {detail}",
+  TASK_SKIPPED: "Skipped because task {index} failed.",
+  TASK_SKILL_NOT_FOUND: 'Task {index} is bound to skill "{skill}", which does not exist',
+  MODEL_CALL_FAILED: "The model call failed: {detail}",
+  MODEL_REPLY_UNRECOGNIZED: "Couldn't understand the model's reply.",
+
+  TOOL_NAME_DUPLICATED: "Two tools have the same name: {tool}",
+  TOOL_ARGUMENTS_NOT_JSON: "The tool arguments are not valid JSON: {detail}",
+
+  SKILL_CONFIG_UNPARSABLE: "{path} could not be parsed: {detail}",
+  SKILL_CONFIG_INVALID: "{path} does not match the skill format: {detail}",
+  SKILL_PROMPT_UNREADABLE: "{path} could not be read: {detail}",
+  SKILL_UNKNOWN_TOOL: 'Skill "{skill}" uses tool "{tool}", which does not exist',
+  SKILL_UNKNOWN_KNOWLEDGE: 'Skill "{skill}" refers to knowledge skill "{knowledge}", which does not exist',
+  SKILL_OUTPUT_NOT_OBJECT: 'Skill "{skill}": its output schema must be a JSON Schema whose type is object',
+  SKILL_OUTPUT_INVALID: 'Skill "{skill}": its output schema is invalid: {detail}',
+  PLAN_OUTPUT_SKILL_MISSING: 'Plan skill "{plan}" names the output skill "{skill}", which does not exist',
+  SKILL_PINS_ARGS_OF_UNLISTED_TOOL: 'Skill "{skill}" fixes arguments of tool "{tool}", which is not in its tools',
+  SKILL_PINS_UNKNOWN_ARG: 'Skill "{skill}" fixes the argument "{arg}" of tool "{tool}", which has no such argument',
+  SKILL_PINS_INVALID_ARG: 'Skill "{skill}" fixes the argument "{arg}" of tool "{tool}" to a value the tool does not accept',
+  GENERATED_SKILL_PINS_ARGS: 'Generated skill "{skill}" may not fix tool arguments',
+
+  SUBMISSION_TOOL_NOT_CALLED: "Did not call {tool} to submit the result",
+  PLAN_FORMAT_INVALID: "The arguments do not match the plan format: {path} {detail}",
+  PLAN_TASK_COUNT_OUT_OF_RANGE: "The number of tasks must be between 1 and {max}; it is {count}",
+  PLAN_TASK_INDEX_DUPLICATED: "Task index {index} is duplicated",
+  PLAN_TASK_INDEX_MISSING: "Task indexes must be exactly 1 to {total}; {index} is missing",
+  PLAN_TASK_INDEX_OUT_OF_RANGE: "Task index {index} is outside the range 1 to {total}",
+  PLAN_TASK_DEPENDS_ON_ITSELF: "Task {index} cannot depend on itself",
+  PLAN_TASK_DEPENDS_ON_MISSING_TASK: "Task {index} depends on task {dependency}, which does not exist",
+  PLAN_TASK_DEPENDENCY_REPEATED: "Task {index} depends on task {dependency} more than once",
+  PLAN_DEPENDENCY_CYCLE: "The task dependencies contain a cycle involving tasks {tasks}",
+
+  RESOLUTION_FORMAT_INVALID: "The arguments have the wrong format: {path} {detail}",
+  RESOLUTION_TASK_BOUND_TWICE: "Task {index} is bound more than once",
+  RESOLUTION_TASK_UNBOUND: "Task {index} is not bound to a skill",
+  RESOLUTION_BINDING_UNKNOWN_TASK: "A binding names task {index}, which does not exist",
+  RESOLUTION_BINDING_UNKNOWN_SKILL: 'Task {index} is bound to skill "{skill}", which does not exist',
+  RESOLUTION_OUTPUT_SKILL_COUNT: 'Exactly one task must be bound to "{skill}"; there are {count}',
+  GENERATED_SKILL_NAME_INVALID:
+    'Generated skill "{skill}" has an invalid name: use only lower-case letters, digits, underscores and hyphens, at most 64 characters',
+  GENERATED_SKILL_NAME_TAKEN: 'Generated skill "{skill}" has the same name as an existing skill',
+  GENERATED_SKILL_DUPLICATED: 'Generated skill "{skill}" is generated more than once',
+  GENERATED_SKILL_NOT_STEP: 'Generated skill "{skill}" must be a generated step skill',
+  GENERATED_SKILL_UNKNOWN_TOOL: 'Generated skill "{skill}" refers to tool "{tool}", which does not exist',
+  GENERATED_SKILL_WRITE_TOOL: 'Generated skill "{skill}" may not use the non-read-only tool "{tool}"',
+  GENERATED_SKILL_ISOLATED_TOOLS_TOGETHER:
+    'Generated skill "{skill}" may not use "{sink}" tools ({sinkTools}) together with "{source}" tools ({sourceTools})',
+  GENERATED_SKILL_MAX_STEPS_OUT_OF_RANGE: 'Generated skill "{skill}" must have maxSteps between 1 and {max}; it is {maxSteps}',
+  GENERATED_SKILL_UNKNOWN_KNOWLEDGE: 'Generated skill "{skill}" refers to knowledge skill "{knowledge}", which does not exist',
+  GENERATED_SKILL_OUTPUT_NOT_OBJECT: 'Generated skill "{skill}": its output schema must be a JSON Schema whose type is object',
+  GENERATED_SKILL_OUTPUT_INVALID: 'Generated skill "{skill}": its output schema is invalid: {detail}',
+  GENERATED_SKILL_UNUSED: 'Generated skill "{skill}" is not used by any task',
+  GENERATED_SKILL_TAINTED_DEPENDENCY:
+    'Task {index} uses generated skill "{skill}" (which has "{sink}" tools) and may not depend on task {upstream}, which uses "{source}" tools',
+};

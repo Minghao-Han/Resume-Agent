@@ -1,10 +1,21 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { Fragment, useEffect, useImperativeHandle, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
+import { cn } from "cn";
+import { SendHorizontal } from "lucide-react";
+import { useT } from "@/components/I18nProvider";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type MentionItem = { id: string; label: string };
+
+/** What a page can do to the panel from outside, through `ref`. */
+export type ChatPanelHandle = {
+  /** Adds "@label " to the draft as if the user had picked the item from the @ list, and focuses the input. */
+  mention: (item: MentionItem) => void;
+};
 
 type Props = {
   messages: ChatMessage[];
@@ -18,10 +29,13 @@ type Props = {
   isHidden?: (message: ChatMessage, index: number) => boolean;
   /** Rendered directly above message `index` (e.g. the run activity of an assistant reply). */
   beforeMessage?: (index: number) => ReactNode;
-  /** Shown at the end of the list while sending, instead of the default "思考中…" line. */
+  /** Shown at the end of the list while sending, instead of the default "thinking" line. */
   pending?: ReactNode;
   /** Changes of this value also scroll the list to the bottom (e.g. a live status line updating). */
   scrollKey?: unknown;
+  /** Shown while there is no message to show, instead of the placeholder text. */
+  emptyHint?: ReactNode;
+  ref?: Ref<ChatPanelHandle>;
 };
 
 type ActiveMention = { start: number; query: string };
@@ -38,8 +52,9 @@ function detectMention(value: string, cursor: number): ActiveMention | null {
 }
 
 export function ChatPanel({
-  messages, onSend, sending, placeholder, className, mentionables, isHidden, beforeMessage, pending, scrollKey,
+  messages, onSend, sending, placeholder, className, mentionables, isHidden, beforeMessage, pending, scrollKey, emptyHint, ref,
 }: Props) {
+  const t = useT();
   const [input, setInput] = useState("");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
@@ -58,12 +73,22 @@ export function ChatPanel({
     pendingCursorRef.current = null;
   }, [input]);
 
+  useImperativeHandle(ref, () => ({
+    mention(item) {
+      setInput((current) => `${current}${current === "" || /\s$/.test(current) ? "" : " "}@${item.label} `);
+      setMentionedIds((ids) => (ids.includes(item.id) ? ids : [...ids, item.id]));
+      setActiveMention(null);
+      textareaRef.current?.focus();
+    },
+  }), []);
+
   const shown = messages.map((m, i) => ({ m, i })).filter(({ m, i }) => !isHidden?.(m, i));
 
   const matches =
     mentionables && activeMention
       ? mentionables.filter((m) => m.label.toLowerCase().includes(activeMention.query.toLowerCase()))
       : [];
+  const pickerOpen = activeMention !== null && matches.length > 0;
 
   function handleChange(value: string, cursor: number) {
     setInput(value);
@@ -93,7 +118,7 @@ export function ChatPanel({
   }
 
   function handleKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (activeMention && matches.length > 0) {
+    if (pickerOpen) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setHighlightIndex((i) => (i + 1) % matches.length);
@@ -120,37 +145,37 @@ export function ChatPanel({
   }
 
   return (
-    <div className={`flex min-h-0 flex-col ${className ?? ""}`}>
-      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-2">
+    <div className={cn("flex min-h-0 flex-col", className)}>
+      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-4">
         {shown.length === 0 && !(sending && pending !== undefined) && (
-          <p className="p-2 text-sm text-neutral-500">{placeholder ?? "说点什么开始对话…"}</p>
+          emptyHint ?? <p className="mt-6 px-4 text-center text-sm text-muted-foreground">{placeholder ?? t("chat.panel.empty")}</p>
         )}
         {shown.map(({ m, i }) => (
           <Fragment key={i}>
             {beforeMessage?.(i)}
             <div
-              className={`max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ${
-                m.role === "user"
-                  ? "ml-auto bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-                  : "bg-neutral-100 dark:bg-neutral-800"
-              }`}
+              className={cn(
+                "max-w-[92%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm leading-relaxed",
+                m.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "border bg-card",
+              )}
             >
               {m.content}
             </div>
           </Fragment>
         ))}
-        {sending && (pending ?? <div className="px-2 text-xs text-neutral-500">思考中…，请勿离开页面</div>)}
+        {sending && (pending ?? <div className="text-sm text-muted-foreground">{t("chat.panel.pending")}</div>)}
       </div>
-      <div className="relative flex gap-2 border-t border-neutral-200 p-2 dark:border-neutral-800">
-        {activeMention && matches.length > 0 && (
-          <div className="absolute bottom-full left-2 z-10 mb-1 max-h-48 w-64 overflow-y-auto rounded border border-neutral-200 bg-white shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
+      <div className="relative flex shrink-0 items-end gap-2 border-t p-4">
+        {pickerOpen && (
+          <div className="absolute bottom-full left-4 z-10 mb-1 max-h-48 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
             {matches.map((m, i) => (
               <button
                 key={m.id}
                 type="button"
-                className={`block w-full truncate px-3 py-1.5 text-left text-sm ${
-                  i === highlightIndex ? "bg-black/5 dark:bg-white/10" : "hover:bg-black/5 dark:hover:bg-white/10"
-                }`}
+                className={cn(
+                  "block w-full truncate rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground",
+                  i === highlightIndex && "bg-accent text-accent-foreground",
+                )}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   selectMention(m);
@@ -161,18 +186,25 @@ export function ChatPanel({
             ))}
           </div>
         )}
-        <textarea
+        <Textarea
           ref={textareaRef}
-          className="textarea flex-1"
+          // Lets a surrounding dialog tell "Escape closes the @ list" from "Escape closes me".
+          data-mention-open={pickerOpen ? "" : undefined}
+          className="max-h-40 min-h-16 flex-1 resize-none bg-card"
           rows={2}
           value={input}
-          placeholder={mentionables ? `${placeholder ?? ""}（输入 @ 可指定操作对象）` : placeholder}
+          placeholder={
+            !mentionables ? placeholder
+            : placeholder ? t("chat.panel.mentionPlaceholder", { placeholder })
+            : t("chat.panel.mentionOnlyPlaceholder")
+          }
+          aria-label={t("chat.panel.inputLabel")}
           onChange={(e) => handleChange(e.target.value, e.target.selectionStart)}
           onKeyDown={handleKeyDown}
         />
-        <button type="button" className="btn-primary" onClick={handleSend} disabled={sending}>
-          发送
-        </button>
+        <Button type="button" size="icon" onClick={handleSend} disabled={sending || input.trim() === ""} aria-label={t("chat.panel.send")}>
+          <SendHorizontal />
+        </Button>
       </div>
     </div>
   );

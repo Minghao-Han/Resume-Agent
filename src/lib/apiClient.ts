@@ -1,7 +1,26 @@
-export class ApiError extends Error {}
+import { englishErrorText, errorInfo, errorInfoSchema, type ErrorInfo } from "@/lib/errors";
 
 /**
- * Parses a fetch Response as JSON, raising a readable ApiError instead of
+ * A failed API call. `info` is the error code to show in the interface language
+ * (see `caughtErrorText` in components/I18nProvider); `message` is the English text, for logs.
+ */
+export class ApiError extends Error {
+  readonly info: ErrorInfo;
+  readonly status: number;
+  /** The parsed response body, for callers that read extra fields the server put next to the error. */
+  readonly body: unknown;
+
+  constructor(info: ErrorInfo, status: number, body?: unknown) {
+    super(englishErrorText(info));
+    this.name = "ApiError";
+    this.info = info;
+    this.status = status;
+    this.body = body;
+  }
+}
+
+/**
+ * Parses a fetch Response as JSON, raising an ApiError instead of
  * throwing a cryptic "Unexpected end of JSON input" when the server
  * returned an error with an empty/non-JSON body (e.g. an unhandled
  * exception, a rate limit, a proxy timeout).
@@ -12,11 +31,11 @@ export async function parseJsonResponse<T>(res: Response): Promise<T> {
   try {
     data = text ? JSON.parse(text) : undefined;
   } catch {
-    throw new ApiError(`服务器返回了无效响应（状态码 ${res.status}）。`);
+    throw new ApiError(errorInfo("INVALID_SERVER_RESPONSE", { status: res.status }), res.status);
   }
   if (!res.ok) {
-    const message = (data as { error?: string } | undefined)?.error || `请求失败（状态码 ${res.status}）。`;
-    throw new ApiError(message);
+    const parsed = errorInfoSchema.safeParse((data as { error?: unknown } | undefined)?.error);
+    throw new ApiError(parsed.success ? parsed.data : errorInfo("REQUEST_FAILED", { status: res.status }), res.status, data);
   }
   return data as T;
 }

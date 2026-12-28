@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { z } from "zod";
+import { AppError, errorInfo } from "../errors";
 import { EventBus, type AgentEvent, type AgentEventType } from "./events";
 import type { ToolHook } from "./hooks";
 import type { LlmClient, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
@@ -144,25 +145,36 @@ describe("runTask", () => {
   it("fails when the forced submission is still invalid", async () => {
     const bad = res({ toolCalls: [toolCall("submit_result", { answer: 42 })] });
     const { env } = makeEnv(scriptedLlm([bad, bad, bad, bad]));
-    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: expect.stringContaining("步数用尽") });
+    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: { code: "TASK_STEPS_EXHAUSTED" } });
   });
 
   // Review Focus 1
   it("returns malformed tool arguments to the model as an error observation", async () => {
     const llm = scriptedLlm([
-      res({ toolCalls: [{ id: "c1", name: "echo", args: undefined, argsError: "Unexpected token" }] }),
+      res({ toolCalls: [{ id: "c1", name: "echo", args: undefined, argsError: errorInfo("TOOL_ARGUMENTS_NOT_JSON", { detail: "Unexpected token" }) }] }),
       res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] }),
     ]);
     const { env } = makeEnv(llm);
     expect((await runTask(makeRequest(), env)).status).toBe("succeeded");
-    expect(llm.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Unexpected token") });
+    expect(llm.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: "The tool arguments are not valid JSON: Unexpected token" });
   });
 
   // Review Focus 2
   it("fails the task without rejecting when the model call throws", async () => {
     const llm = { complete: vi.fn().mockRejectedValue(new Error("401 invalid key")) };
     const { env } = makeEnv(llm);
-    expect(await runTask(makeRequest(), env)).toMatchObject({ status: "failed", error: expect.stringContaining("401 invalid key") });
+    expect(await runTask(makeRequest(), env)).toMatchObject({
+      status: "failed", error: { code: "MODEL_CALL_FAILED", params: { detail: "401 invalid key" } },
+    });
+  });
+
+  it("keeps a coded model error as the cause of the failure", async () => {
+    const llm = { complete: vi.fn().mockRejectedValue(new AppError("MODEL_REPLY_UNRECOGNIZED")) };
+    const { env, published } = makeEnv(llm);
+    const error = { code: "MODEL_CALL_FAILED", params: { detail: "" }, causes: [{ code: "MODEL_REPLY_UNRECOGNIZED" }] };
+    expect((await runTask(makeRequest(), env)).error).toEqual(error);
+    await env.bus.flush();
+    expect(published.find((e) => e.type === "TASK_COMPLETED")?.data).toMatchObject({ status: "failed", error });
   });
 
   // Review Focus 3
@@ -172,7 +184,7 @@ describe("runTask", () => {
     const { env } = makeEnv(llm, { timeoutMs: 20 });
     const pending = runTask(makeRequest(), env);
     await vi.advanceTimersByTimeAsync(20);
-    expect(await pending).toMatchObject({ status: "failed", error: "任务超时。" });
+    expect(await pending).toMatchObject({ status: "failed", error: { code: "TASK_TIMED_OUT" } });
   });
 
   // Controller ruling (c)
@@ -225,7 +237,8 @@ describe("runTask", () => {
     const { env } = makeEnv(scriptedLlm([]));
     const request = makeRequest();
     const result = await runTask({ ...request, skill: { ...request.skill, output: { type: "nonsense" } } }, env);
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("nonsense") });
+    expect(result).toMatchObject({ status: "failed", error: { code: "TASK_CRASHED", params: { detail: expect.stringContaining("nonsense") } },
+    });
   });
 
   // Controller ruling (d)

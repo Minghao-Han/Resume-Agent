@@ -96,7 +96,27 @@ describe("SkillStore", () => {
   // Review Focus 5
   it("fails to load a malformed skill.json and names the file", async () => {
     const fs = memoryFs({ "/builtin/bad/skill.json": "{ not json", "/builtin/bad/SKILL.md": "x" });
-    await expect(new SkillStore(["/builtin"], fs).load()).rejects.toThrow(/\/builtin\/bad\/skill\.json/);
+    const error = await new SkillStore(["/builtin"], fs).load().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SkillLoadError);
+    expect((error as SkillLoadError).info).toEqual({
+      code: "SKILL_CONFIG_UNPARSABLE", params: { path: "/builtin/bad/skill.json", detail: expect.any(String) },
+    });
+  });
+
+  it("reports a skill.json of the wrong shape with the validator's text as detail", async () => {
+    const fs = memoryFs({ "/builtin/bad/skill.json": JSON.stringify({ kind: "step" }), "/builtin/bad/SKILL.md": "x" });
+    const error = await new SkillStore(["/builtin"], fs).load().catch((e: unknown) => e);
+    expect((error as SkillLoadError).info).toEqual({
+      code: "SKILL_CONFIG_INVALID", params: { path: "/builtin/bad/skill.json", detail: expect.stringContaining("name") },
+    });
+  });
+
+  it("reports a skill folder whose SKILL.md cannot be read", async () => {
+    const fs = memoryFs({ "/builtin/bad/skill.json": JSON.stringify({ kind: "planning", name: "planning" }) });
+    const error = await new SkillStore(["/builtin"], fs).load().catch((e: unknown) => e);
+    expect((error as SkillLoadError).info).toEqual({
+      code: "SKILL_PROMPT_UNREADABLE", params: { path: "/builtin/bad/SKILL.md", detail: expect.any(String) },
+    });
   });
 
   it("saves a generated skill under the last root", async () => {
@@ -128,7 +148,9 @@ describe("SkillStore", () => {
   it("rejects an unsafe generated skill name and writes nothing", async () => {
     const fs = memoryFs({});
     const store = new SkillStore(["/user"], fs);
-    await expect(store.saveGenerated({ ...generatedSkill, name: "../../x" })).rejects.toThrow(SkillLoadError);
+    const error = await store.saveGenerated({ ...generatedSkill, name: "../../x" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SkillLoadError);
+    expect((error as SkillLoadError).info).toEqual({ code: "GENERATED_SKILL_NAME_INVALID", params: { skill: "../../x" } });
     expect(fs.files).toEqual({});
   });
 
@@ -195,7 +217,8 @@ describe("findSkillProblems", () => {
     });
     const set = await new SkillStore(["/builtin"], fs).load();
     expect(findSkillProblems(set, ["echo"])).toEqual([
-      expect.stringContaining("nope"), expect.stringContaining("ghost"),
+      { code: "SKILL_UNKNOWN_TOOL", params: { skill: "s", tool: "nope" } },
+      { code: "SKILL_UNKNOWN_KNOWLEDGE", params: { skill: "s", knowledge: "ghost" } },
     ]);
   });
 
@@ -205,7 +228,7 @@ describe("findSkillProblems", () => {
       "/builtin/p/SKILL.md": "x",
     });
     const set = await new SkillStore(["/builtin"], fs).load();
-    expect(findSkillProblems(set, [])).toEqual([expect.stringContaining("missing")]);
+    expect(findSkillProblems(set, [])).toEqual([{ code: "PLAN_OUTPUT_SKILL_MISSING", params: { plan: "p", skill: "missing" } }]);
   });
 
   it("reports a step skill whose output schema is not an object schema", async () => {
@@ -214,7 +237,7 @@ describe("findSkillProblems", () => {
       "/builtin/s/SKILL.md": "x",
     });
     const set = await new SkillStore(["/builtin"], fs).load();
-    expect(findSkillProblems(set, [])).toEqual([expect.stringContaining("skill「s」")]);
+    expect(findSkillProblems(set, [])).toEqual([{ code: "SKILL_OUTPUT_NOT_OBJECT", params: { skill: "s" } }]);
   });
 
   it("reports a step skill whose output schema cannot be turned into a validator", async () => {
@@ -225,7 +248,9 @@ describe("findSkillProblems", () => {
       "/builtin/s/SKILL.md": "x",
     });
     const set = await new SkillStore(["/builtin"], fs).load();
-    expect(findSkillProblems(set, [])).toEqual([expect.stringContaining("skill「s」")]);
+    expect(findSkillProblems(set, [])).toEqual([
+      { code: "SKILL_OUTPUT_INVALID", params: { skill: "s", detail: expect.any(String) } },
+    ]);
   });
 
   it("reports nothing for a consistent set", async () => {

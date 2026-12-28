@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseLlmConfig, type LlmClient, type LlmConfig } from "@/lib/framework";
-import { errorResponse, jsonContentTypeError } from "@/lib/apiError";
+import { errorCodeResponse, errorInfoResponse, errorResponse, jsonContentTypeError } from "@/lib/apiError";
+import { AppError, toErrorInfo } from "@/lib/errors";
 import { localOnlyError } from "@/lib/localOnly";
-import { llmSettingsInputSchema, testConnection, type LlmSettingsStore } from "./llmSettings";
+import { llmSettingsInputSchema, maskErrorInfo, testConnection, type LlmSettingsStore } from "./llmSettings";
 
 type Store = Pick<LlmSettingsStore, "view" | "save" | "source">;
 
-const INVALID_BODY = "请求内容不合法。";
 // The connection test always uses the saved configuration, so its body carries nothing.
 const testBodySchema = z.object({}).strict();
 
@@ -23,12 +23,12 @@ export async function readJson(request: Request): Promise<unknown> {
 /** Names the offending fields only: the submitted values (possibly the key) are never echoed. */
 export function invalidBody(issues: readonly { path: readonly PropertyKey[] }[]): Response {
   const fields = [...new Set(issues.map((issue) => (issue.path.length > 0 ? issue.path.map(String).join(".") : "body")))];
-  return NextResponse.json({ error: INVALID_BODY, issues: fields }, { status: 400 });
+  return errorCodeResponse("INVALID_REQUEST", 400, undefined, { issues: fields });
 }
 
 export function maskedErrorResponse(err: unknown, secret: string): Response {
   if (secret === "" || !(err instanceof Error)) return errorResponse(err);
-  return errorResponse(new Error(err.message.split(secret).join("***")));
+  return errorInfoResponse(maskErrorInfo(toErrorInfo(err), secret), err instanceof AppError ? err.status : 500);
 }
 
 export async function handleGetLlmSettings(request: Request, store: Store): Promise<Response> {
@@ -75,7 +75,7 @@ export async function handleTestLlm(
   try {
     const config = parseLlmConfig(await store.source());
     if (!config.ok) {
-      return NextResponse.json({ error: "模型配置不完整,请先保存。", missing: config.missing }, { status: 400 });
+      return errorCodeResponse("LLM_SETTINGS_INCOMPLETE", 400, undefined, { missing: config.missing });
     }
     // testConnection reports every failure per tier with the key masked; it does not throw.
     return NextResponse.json(await testConnection(config.config, { makeClient }));

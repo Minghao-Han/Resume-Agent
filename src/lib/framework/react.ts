@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { englishErrorText, errorDetail, errorInfo, type ErrorInfo } from "../errors";
 import type { AgentEventType, EventBus } from "./events";
 import { HookChain, SUBMIT_RESULT, truncateHook, whitelistHook, type ToolCall, type ToolHook } from "./hooks";
 import { validatorFromJsonSchema } from "./jsonSchema";
@@ -7,6 +8,7 @@ import type { StepSkill } from "./skill";
 import type { ToolContext, ToolRegistry } from "./tool";
 import { applyPinnedArgs, hidePinnedParams } from "./toolArgs";
 import type { ChatMessage, DepResult, LlmToolSpec, TaskResult } from "./types";
+import { wrapError } from "./wrapError";
 
 export const DEFAULT_TASK_TIMEOUT_MS = 300000;
 
@@ -22,10 +24,11 @@ export type TaskEnv = {
 
 const NO_TOOL_CALL_REMINDER = "Call a tool to continue, or call submit_result to submit the result.";
 const STEPS_EXHAUSTED_NOTICE = "You have reached the step limit. Call submit_result now to submit your best result so far.";
-const STEPS_EXHAUSTED_ERROR = "步数用尽且未提交合格的结果。";
-const TIMEOUT_ERROR = "任务超时。";
+const STEPS_EXHAUSTED_ERROR = errorInfo("TASK_STEPS_EXHAUSTED");
+const TIMEOUT_ERROR = errorInfo("TASK_TIMED_OUT");
 
-type Outcome = { ok: true; output: unknown } | { ok: false; error: string };
+type Outcome = { ok: true; output: unknown } | { ok: false; error: ErrorInfo };
+/** `observation` is what the model reads back: a failure is always an English sentence, never a code. */
 type CallOutcome = { observation: unknown; isError: boolean; submitted?: unknown };
 
 /** Mutable per-task bookkeeping; `finished` silences a loop that outlived its timeout. */
@@ -44,10 +47,10 @@ type Turn = {
 /** What the model is offered in one step. */
 type StepMode = { specs: LlmToolSpec[]; hooks: HookChain; forceTool?: string };
 
-class ModelCallError extends Error {}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+class ModelCallError extends Error {
+  constructor(readonly info: ErrorInfo) {
+    super(englishErrorText(info));
+  }
 }
 
 function toJson(value: unknown): string {
@@ -98,7 +101,7 @@ function checkSubmission(args: unknown, validateOutput: z.ZodType): CallOutcome 
 async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): Promise<CallOutcome> {
   const fail = (observation: string): CallOutcome => ({ observation, isError: true });
   try {
-    if (call.argsError) return fail(call.argsError);
+    if (call.argsError) return fail(englishErrorText(call.argsError));
     const hookCall: ToolCall = { id: call.id, name: call.name, args: call.args };
     const decision = hooks.before(hookCall, turn.ctx);
     if (!decision.allow) return fail(decision.reason);
@@ -107,11 +110,11 @@ async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): 
     if (!tool) return fail(`Tool ${call.name} is not registered.`);
     const parsed = tool.inputSchema.safeParse(call.args);
     if (!parsed.success) return fail(`Invalid tool arguments:\n${z.prettifyError(parsed.error)}`);
-    if (turn.state.finished) return fail(TIMEOUT_ERROR);
+    if (turn.state.finished) return fail(englishErrorText(TIMEOUT_ERROR));
     const result = await tool.execute(parsed.data, turn.ctx);
     return { observation: hooks.after(hookCall, result, turn.ctx), isError: false };
   } catch (err) {
-    return fail(`Tool call failed: ${errorMessage(err)}`);
+    return fail(`Tool call failed: ${errorDetail(err)}`);
   }
 }
 
@@ -149,7 +152,7 @@ async function callModel(turn: Turn, mode: StepMode): Promise<LlmResponse | null
       ...(mode.forceTool ? { forceTool: mode.forceTool } : {}),
     });
   } catch (err) {
-    throw new ModelCallError(`模型调用失败:${errorMessage(err)}`);
+    throw new ModelCallError(wrapError("MODEL_CALL_FAILED", err));
   }
   if (state.finished) return null;
   state.inputTokens += response.inputTokens;
@@ -201,8 +204,8 @@ async function runLoop(turn: Omit<Turn, "messages" | "validateOutput" | "ctx">):
     };
     return (await runStep(full, forced)) ?? { ok: false, error: STEPS_EXHAUSTED_ERROR };
   } catch (err) {
-    if (err instanceof ModelCallError) return { ok: false, error: err.message };
-    return { ok: false, error: `任务执行出错:${errorMessage(err)}` };
+    if (err instanceof ModelCallError) return { ok: false, error: err.info };
+    return { ok: false, error: wrapError("TASK_CRASHED", err) };
   }
 }
 

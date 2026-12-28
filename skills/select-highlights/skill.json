@@ -17,7 +17,7 @@
           "properties": {
             "experienceId": { "type": "string", "description": "The id of the experience the highlight belongs to, copied from the list_experiences result" },
             "highlightId": { "type": "string", "description": "The highlight id, copied from the list_experiences result" },
-            "reason": { "type": "string", "description": "One sentence, in Chinese when there is no user message: which JD requirement or keyword this highlight matches" }
+            "reason": { "type": "string", "description": "One sentence, in the language named by the run input's `language` when there is no user message: which JD requirement or keyword this highlight matches" }
           },
           "required": ["experienceId", "highlightId", "reason"],
           "additionalProperties": false

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AppError, errorDetail, errorInfo, type ErrorCode, type ErrorInfo, type ErrorParams } from "../errors";
 import { validatorFromJsonSchema } from "./jsonSchema";
 import type { JsonSchema, ModelTier } from "./types";
 
@@ -45,9 +46,10 @@ export interface SkillFs {
   mkdir(dir: string): Promise<void>; // recursive
 }
 
-export class SkillLoadError extends Error {
-  constructor(message: string) {
-    super(message);
+/** A skill folder that cannot be loaded or saved. Its `info` says which file and why. */
+export class SkillLoadError extends AppError {
+  constructor(code: ErrorCode, params: ErrorParams) {
+    super(code, params);
     this.name = "SkillLoadError";
   }
 }
@@ -89,7 +91,7 @@ export class SkillStore {
 
   async saveGenerated(skill: StepSkill): Promise<void> {
     if (!GENERATED_NAME_PATTERN.test(skill.name)) {
-      throw new SkillLoadError(`生成的 skill 名称不合法:${skill.name}`);
+      throw new SkillLoadError("GENERATED_SKILL_NAME_INVALID", { skill: skill.name });
     }
     const root = this.roots[this.roots.length - 1];
     const dir = `${root}/${GENERATED_DIR}/${skill.name}`;
@@ -109,18 +111,18 @@ export class SkillStore {
     try {
       raw = JSON.parse(await this.fs.readFile(configPath));
     } catch (e) {
-      throw new SkillLoadError(`无法解析 ${configPath}:${errorMessage(e)}`);
+      throw new SkillLoadError("SKILL_CONFIG_UNPARSABLE", { path: configPath, detail: errorDetail(e) });
     }
     const parsed = skillConfigSchema.safeParse(raw);
     if (!parsed.success) {
-      throw new SkillLoadError(`${configPath} 格式不正确:${parsed.error.message}`);
+      throw new SkillLoadError("SKILL_CONFIG_INVALID", { path: configPath, detail: parsed.error.message });
     }
     const promptPath = `${dir}/${PROMPT_FILE}`;
     let prompt: string;
     try {
       prompt = await this.fs.readFile(promptPath);
     } catch (e) {
-      throw new SkillLoadError(`无法读取 ${promptPath}:${errorMessage(e)}`);
+      throw new SkillLoadError("SKILL_PROMPT_UNREADABLE", { path: promptPath, detail: errorDetail(e) });
     }
     const config = parsed.data;
     if (humanNames?.has(config.name)) return; // human skills win
@@ -141,10 +143,6 @@ export class SkillStore {
   }
 }
 
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 export const FRAMEWORK_PROMPT_SUFFIX = [
   "When you are done, you must call the submit_result tool to submit the result; its arguments must match its schema.",
   "Before each tool call, first explain in one or two sentences why you are making it.",
@@ -161,32 +159,37 @@ export function buildSystemPrompt(step: StepSkill, set: SkillSet): string {
   return parts.join("\n\n");
 }
 
+export type OutputSchemaProblem = { kind: "notObject" } | { kind: "invalid"; detail: string };
+
 /** The output schema becomes submit_result's function parameters, which must be an object schema. */
-export function findOutputSchemaProblem(output: JsonSchema): string | null {
-  if (output.type !== "object") return "must be a JSON Schema whose type is object";
+export function findOutputSchemaProblem(output: JsonSchema): OutputSchemaProblem | null {
+  if (output.type !== "object") return { kind: "notObject" };
   try {
     validatorFromJsonSchema(output);
     return null;
   } catch (e) {
-    return `is invalid: ${errorMessage(e)}`;
+    return { kind: "invalid", detail: errorDetail(e) };
   }
 }
 
-export function findSkillProblems(set: SkillSet, toolNames: string[]): string[] {
-  const problems: string[] = [];
+export function findSkillProblems(set: SkillSet, toolNames: string[]): ErrorInfo[] {
+  const problems: ErrorInfo[] = [];
   for (const step of set.steps.values()) {
     for (const tool of step.tools) {
-      if (!toolNames.includes(tool)) problems.push(`skill「${step.name}」引用了不存在的工具「${tool}」`);
+      if (!toolNames.includes(tool)) problems.push(errorInfo("SKILL_UNKNOWN_TOOL", { skill: step.name, tool }));
     }
     for (const ref of step.references) {
-      if (!set.knowledge.has(ref)) problems.push(`skill「${step.name}」引用了不存在的知识 skill「${ref}」`);
+      if (!set.knowledge.has(ref)) problems.push(errorInfo("SKILL_UNKNOWN_KNOWLEDGE", { skill: step.name, knowledge: ref }));
     }
     const outputProblem = findOutputSchemaProblem(step.output);
-    if (outputProblem) problems.push(`skill「${step.name}」的结果格式有问题:${outputProblem}`);
+    if (outputProblem?.kind === "notObject") problems.push(errorInfo("SKILL_OUTPUT_NOT_OBJECT", { skill: step.name }));
+    if (outputProblem?.kind === "invalid") {
+      problems.push(errorInfo("SKILL_OUTPUT_INVALID", { skill: step.name, detail: outputProblem.detail }));
+    }
   }
   for (const plan of set.plans.values()) {
     if (!set.steps.has(plan.outputSkill)) {
-      problems.push(`plan skill「${plan.name}」的 outputSkill「${plan.outputSkill}」不存在`);
+      problems.push(errorInfo("PLAN_OUTPUT_SKILL_MISSING", { plan: plan.name, skill: plan.outputSkill }));
     }
   }
   return problems;

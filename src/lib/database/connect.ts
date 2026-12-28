@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { createClient } from "@libsql/client";
+import { AppError } from "@/lib/errors";
 import { libsqlExecutor, readMigrationFiles, type MigrationFile, type SqlExecutor } from "./core.mjs";
 
 export function openTurso(url: string, authToken: string): SqlExecutor {
@@ -22,7 +23,7 @@ export function localFilePath(url: string, cwd: string): string | null {
  */
 export function openLocalForReading(url: string, cwd: string): SqlExecutor {
   const path = localFilePath(url, cwd);
-  if (path === null || !existsSync(path)) throw new Error("找不到本地数据库文件,没有可复制的数据。");
+  if (path === null || !existsSync(path)) throw new AppError("LOCAL_DATABASE_NOT_FOUND");
   return libsqlExecutor(createClient({ url: `file:${path}`, intMode: "bigint" }));
 }
 

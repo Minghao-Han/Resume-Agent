@@ -83,18 +83,18 @@ describe("validateResolution", () => {
   it("rejects a generated skill that asks for a write tool", () => {
     const generated = [step("research", { tools: ["update_db"], generated: true })];
     expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))
-      .toEqual([expect.stringContaining("update_db")]);
+      .toEqual([{ code: "GENERATED_SKILL_WRITE_TOOL", params: { skill: "research", tool: "update_db" } }]);
   });
 
   it("rejects a resolution in which no task produces the final output", () => {
     expect(validateResolution({ bindings: { 1: "read-jd", 2: "read-jd" }, generated: [] }, input))
-      .toEqual([expect.stringContaining("write")]);
+      .toEqual([{ code: "RESOLUTION_OUTPUT_SKILL_COUNT", params: { skill: "write", count: 0 } }]);
   });
 
   it("rejects a generated skill that references an unregistered tool", () => {
     const generated = [step("research", { tools: ["fetch_url", "rm_rf"], generated: true })];
     expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))
-      .toEqual([expect.stringContaining("rm_rf")]);
+      .toEqual([{ code: "GENERATED_SKILL_UNKNOWN_TOOL", params: { skill: "research", tool: "rm_rf" } }]);
   });
 
   it("rejects a generated skill whose name is unsafe or taken by an existing skill", () => {
@@ -103,7 +103,10 @@ describe("validateResolution", () => {
       { bindings: { 1: "../evil", 2: "tone", 3: "write" }, generated },
       { ...input, plan: plan(3) },
     );
-    expect(problems).toEqual([expect.stringContaining("../evil"), expect.stringContaining("tone")]);
+    expect(problems).toEqual([
+      { code: "GENERATED_SKILL_NAME_INVALID", params: { skill: "../evil" } },
+      { code: "GENERATED_SKILL_NAME_TAKEN", params: { skill: "tone" } },
+    ]);
   });
 
   it("rejects a generated name that differs from an existing skill only in case", () => {
@@ -112,26 +115,31 @@ describe("validateResolution", () => {
       { bindings: { 1: "Research", 2: "write" }, generated },
       { ...input, skills: skillSet([step("research"), step("write")]) },
     );
-    expect(problems).toContainEqual(expect.stringContaining("same name as an existing skill"));
+    expect(problems).toContainEqual({ code: "GENERATED_SKILL_NAME_TAKEN", params: { skill: "Research" } });
   });
 
   it("rejects a generated name longer than 64 characters", () => {
     const name = "a".repeat(65);
     const generated = [step(name, { generated: true })];
     expect(validateResolution({ bindings: { 1: name, 2: "write" }, generated }, input))
-      .toEqual([expect.stringContaining("invalid name")]);
+      .toEqual([{ code: "GENERATED_SKILL_NAME_INVALID", params: { skill: name } }]);
   });
 
   it("rejects a generated skill whose output schema is not an object schema", () => {
     const generated = [step("research", { output: { type: "string" }, generated: true })];
     expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))
-      .toEqual([expect.stringContaining("object")]);
+      .toEqual([{ code: "GENERATED_SKILL_OUTPUT_NOT_OBJECT", params: { skill: "research" } }]);
   });
 
   it("rejects a generated skill over the step limit", () => {
     const generated = [step("research", { maxSteps: GENERATED_MAX_STEPS + 1, generated: true })];
     expect(validateResolution({ bindings: { 1: "research", 2: "write" }, generated }, input))
-      .toEqual([expect.stringContaining(String(GENERATED_MAX_STEPS))]);
+      .toEqual([
+        {
+          code: "GENERATED_SKILL_MAX_STEPS_OUT_OF_RANGE",
+          params: { skill: "research", max: GENERATED_MAX_STEPS, maxSteps: GENERATED_MAX_STEPS + 1 },
+        },
+      ]);
   });
 
   it("rejects a generated skill that combines network and personal-data tools", () => {
@@ -142,7 +150,12 @@ describe("validateResolution", () => {
     };
     const leaky = step("leaky", { generated: true, tools: ["fetch_url", "get_profile"] });
     const problems = validateResolution({ bindings: { 1: "leaky", 2: "write" }, generated: [leaky] }, tagged);
-    expect(problems).toEqual([expect.stringMatching(/leaky.*network.*personal-data/)]);
+    expect(problems).toEqual([
+      {
+        code: "GENERATED_SKILL_ISOLATED_TOOLS_TOGETHER",
+        params: { skill: "leaky", sink: "network", sinkTools: "fetch_url", source: "personal-data", sourceTools: "get_profile" },
+      },
+    ]);
   });
 
   it("applies the dependency rule to a generated skill saved by an earlier run", () => {
@@ -155,7 +168,12 @@ describe("validateResolution", () => {
       policy: { isolate: [{ sink: "network", source: "personal-data" }] },
     };
     const problems = validateResolution({ bindings: { 1: "survey", 2: "research", 3: "write" }, generated: [] }, tagged);
-    expect(problems).toEqual([expect.stringMatching(/Task 2.*research.*task 1/)]);
+    expect(problems).toEqual([
+      {
+        code: "GENERATED_SKILL_TAINTED_DEPENDENCY",
+        params: { index: 2, skill: "research", sink: "network", upstream: 1, source: "personal-data" },
+      },
+    ]);
   });
 });
 

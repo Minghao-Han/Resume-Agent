@@ -1,3 +1,5 @@
+import { errorInfo } from "../errors";
+import { wrapError } from "./wrapError";
 import type { DepResult, Plan, PlanTask, ResultMap, TaskResult } from "./types";
 
 export type ExecuteTask = (task: PlanTask, deps: DepResult[]) => Promise<TaskResult>;
@@ -11,7 +13,7 @@ function skippedResult(task: PlanTask, failedIndex: number): TaskResult {
     status: "skipped",
     title: task.title,
     skill: "",
-    error: `因任务 ${failedIndex} 失败而跳过。`,
+    error: errorInfo("TASK_SKIPPED", { index: failedIndex }),
     durationMs: 0,
     inputTokens: 0,
     outputTokens: 0,
@@ -20,12 +22,11 @@ function skippedResult(task: PlanTask, failedIndex: number): TaskResult {
 }
 
 function crashedResult(task: PlanTask, error: unknown): TaskResult {
-  const message = error instanceof Error ? error.message : String(error);
   return {
     status: "failed",
     title: task.title,
     skill: "",
-    error: `任务执行出错:${message}`,
+    error: wrapError("TASK_CRASHED", error),
     durationMs: 0,
     inputTokens: 0,
     outputTokens: 0,

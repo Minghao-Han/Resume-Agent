@@ -1,13 +1,13 @@
 // Pure logic of the /experience highlight extraction (docs/design/frontend.md §6) and its stream client.
 import { distillResultSchema, type DistillResult, type HighlightResult } from "./distillResult";
+import { errorInfo, errorText } from "./errors";
 import type { WireEvent } from "./generationEvents";
 import { streamRun, type StreamOptions } from "./generateClient";
+import type { Translate } from "./i18n/translate";
 import { THINKING_LINE, type ActivityPhrases } from "./inlineActivity";
 import { createRunViewReducer } from "./runView";
 
 const ENDPOINT = "/api/experience/distill";
-const DEFAULT_REPLY = "已更新亮点。";
-const NO_RESULT = "没有收到有效的提取结果";
 /** The framework only shows the model the last 20 messages (HISTORY_LIMIT); sending more only risks the size limit. */
 const SENT_HISTORY = 20;
 
@@ -44,7 +44,7 @@ function recentHistory(draft: DistillDraft): ChatMessage[] {
     .map((message) => (isExtractMessage(message) ? { ...message, content: EXTRACT_STAND_IN } : message));
 }
 
-/** The user message the conversation shows for "提取 Highlights". */
+/** The user message a "Distill highlights" turn adds to the conversation; the model reads it, so it is English. */
 export function extractMessage(draft: DistillDraft): string {
   return `Type: ${draft.type}\nTitle: ${draft.title}\nOrganization: ${draft.org}\n\nRaw description:\n${draft.rawInput}`;
 }
@@ -52,12 +52,12 @@ export function extractMessage(draft: DistillDraft): string {
 // The shape extractMessage produces; the title and organization inputs are single-line.
 const EXTRACT_MESSAGE = /^Type: (?:intern|project)\nTitle: [^\n]*\nOrganization: [^\n]*\n\nRaw description:\n/;
 
-/** Whether a message is one "提取 Highlights" added (the pasted experience): the chat does not show it. */
+/** Whether a message is one "Distill highlights" added (the pasted experience): the chat does not show it. */
 export function isExtractMessage(message: ChatMessage): boolean {
   return message.role === "user" && EXTRACT_MESSAGE.test(message.content);
 }
 
-/** "提取 Highlights": a fresh extraction from the raw text; the conversation so far goes along as history. */
+/** "Distill highlights": a fresh extraction from the raw text; the conversation so far goes along as history. */
 export function extractRequest(draft: DistillDraft): DistillRequest {
   return { experience: experienceOf(draft), message: "", highlights: [], mentionedIndexes: [], history: recentHistory(draft) };
 }
@@ -80,11 +80,11 @@ export function chatRequest(draft: DistillDraft, text: string, mentionedIds: str
 }
 
 /** What a finished turn changes. `null`: RUN_FINISHED arrived without a result of the expected shape. */
-export function distillOutcome(result: DistillResult | null): DistillOutcome {
+export function distillOutcome(result: DistillResult | null, t: Translate): DistillOutcome {
   if (result?.status === "succeeded" && result.highlights) {
-    return { highlights: result.highlights, message: result.reply || DEFAULT_REPLY, toast: null };
+    return { highlights: result.highlights, message: result.reply || t("experience.distill.defaultReply"), toast: null };
   }
-  const reason = `运行失败:${result?.error ?? NO_RESULT}`;
+  const reason = t("run.result.failed", { reason: errorText(t, result?.error ?? errorInfo("DISTILL_RESULT_MISSING")) });
   return { highlights: null, message: `⚠️ ${reason}`, toast: reason };
 }
 
@@ -103,7 +103,7 @@ export function replyIndex(draft: Pick<DistillDraft, "chatHistory">): number {
 }
 
 /** The inline run activity's wording: the run has no tools, only the model's thoughts and its submission. */
-export const EXTRACT_ACTIVITY: ActivityPhrases = { start: "正在提取 Highlights…", tools: {} };
+export const EXTRACT_ACTIVITY: ActivityPhrases = { start: "experience.distill.extracting", tools: {} };
 export const CHAT_ACTIVITY: ActivityPhrases = { start: THINKING_LINE, tools: {} };
 
 /** The run-view reducer of /experience: RUN_FINISHED carries a DistillResult. */

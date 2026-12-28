@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { errorInfo } from "../errors";
 import { runSchedule, type ExecuteTask } from "./scheduler";
 import type { DepResult, PlanTask, TaskResult } from "./types";
 
@@ -42,14 +43,14 @@ describe("runSchedule", () => {
 
   it("skips every descendant of a failed task and still runs unrelated tasks", async () => {
     const execute: ExecuteTask = async (t) =>
-      t.index === 1 ? { ...ok(null), status: "failed", output: undefined, error: "boom" } : ok(t.index);
+      t.index === 1 ? { ...ok(null), status: "failed", output: undefined, error: errorInfo("TASK_FAILED") } : ok(t.index);
     const skipped: number[] = [];
     const results = await runSchedule(
       { tasks: [task(1), task(2, [1]), task(3, [2]), task(4)] }, execute,
       { maxConcurrency: 3, onSkipped: (t) => skipped.push(t.index) },
     );
     expect([1, 2, 3, 4].map((i) => results.get(i)?.status)).toEqual(["failed", "skipped", "skipped", "succeeded"]);
-    expect(results.get(3)?.error).toContain("1");
+    expect(results.get(3)?.error).toEqual({ code: "TASK_SKIPPED", params: { index: 1 } });
     expect(skipped).toEqual([2, 3]);
   });
 
@@ -57,22 +58,21 @@ describe("runSchedule", () => {
   it("records a failure and finishes when execute rejects", async () => {
     const execute: ExecuteTask = async () => { throw new Error("crash"); };
     const results = await runSchedule({ tasks: [task(1), task(2, [1])] }, execute, { maxConcurrency: 1 });
-    expect(results.get(1)).toMatchObject({ status: "failed", error: expect.stringContaining("crash") });
+    expect(results.get(1)).toMatchObject({ status: "failed", error: { code: "TASK_CRASHED", params: { detail: "crash" } } });
     expect(results.get(2)?.status).toBe("skipped");
   });
 
   it("skips a task with several failed ancestors once, citing the first failure", async () => {
     const execute: ExecuteTask = async (t) =>
-      t.index <= 2 ? { ...ok(null), status: "failed", error: `e${t.index}` } : ok(t.index);
+      t.index <= 2 ? { ...ok(null), status: "failed", error: errorInfo("TASK_FAILED") } : ok(t.index);
     const onSkipped = vi.fn();
     const results = await runSchedule({ tasks: [task(1), task(2), task(3, [1, 2])] }, execute, { maxConcurrency: 1, onSkipped });
     expect(onSkipped).toHaveBeenCalledTimes(1);
-    expect(results.get(3)?.error).toContain("1");
-    expect(results.get(3)?.error).not.toContain("2");
+    expect(results.get(3)?.error).toEqual({ code: "TASK_SKIPPED", params: { index: 1 } });
   });
 
   it("still settles when onSkipped throws", async () => {
-    const execute: ExecuteTask = async () => ({ ...ok(null), status: "failed", error: "x" });
+    const execute: ExecuteTask = async () => ({ ...ok(null), status: "failed", error: errorInfo("TASK_FAILED") });
     const results = await runSchedule({ tasks: [task(1), task(2, [1])] }, execute, {
       maxConcurrency: 1,
       onSkipped: () => { throw new Error("listener"); },

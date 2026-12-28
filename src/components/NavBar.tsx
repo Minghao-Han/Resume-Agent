@@ -2,17 +2,26 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
+import { cn } from "cn";
+import { FileText, Moon, Sun } from "lucide-react";
+import { AssistantDrawer } from "@/components/AssistantDrawer";
+import { UNSAVED_CONFIRM, useConfirm } from "@/components/ConfirmDialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useT } from "@/components/I18nProvider";
 import { apiGet } from "@/lib/apiClient";
-import { useUnsavedChanges, UNSAVED_CHANGES_MESSAGE } from "@/lib/unsavedChanges";
+import type { MessageKey } from "@/lib/i18n/translate";
 import { LLM_SETTINGS_SAVED_EVENT, needsSettingsReminder } from "@/lib/settings/settingsView";
+import { setDarkMode } from "@/lib/theme";
+import { useUnsavedChanges } from "@/lib/unsavedChanges";
+import { useIsDarkMode } from "@/lib/useIsDarkMode";
 
-const LINKS = [
-  { href: "/experience", label: "经历蒸馏" },
-  { href: "/generate", label: "生成简历" },
-  { href: "/resumes", label: "历史简历" },
-  { href: "/templates", label: "模板编辑" },
-  { href: "/profile", label: "个人信息" },
-  { href: "/settings", label: "设置" },
+const LINKS: { href: string; label: MessageKey }[] = [
+  { href: "/experience", label: "nav.experience" },
+  { href: "/generate", label: "nav.generate" },
+  { href: "/resumes", label: "nav.resumes" },
+  { href: "/templates", label: "nav.templates" },
+  { href: "/profile", label: "nav.profile" },
+  { href: "/settings", label: "nav.settings" },
 ];
 
 const SETTINGS_HREF = "/settings";
@@ -20,6 +29,10 @@ const SETTINGS_HREF = "/settings";
 export function NavBar() {
   const pathname = usePathname();
   const router = useRouter();
+  const confirm = useConfirm();
+  const dark = useIsDarkMode();
+  const t = useT();
+  const settingsReminder = t("nav.settingsReminder");
   const { isDirty } = useUnsavedChanges();
   const [settingsIncomplete, setSettingsIncomplete] = useState(false);
 
@@ -42,43 +55,59 @@ export function NavBar() {
     };
   }, [pathname]);
 
-  function go(href: string) {
+  async function go(href: string) {
     if (href === pathname) return;
-    if (isDirty && !confirm(UNSAVED_CHANGES_MESSAGE)) return;
+    if (isDirty && !(await confirm(UNSAVED_CONFIRM))) return;
     router.push(href);
   }
 
   return (
-    <nav className="flex items-center gap-1 border-b border-neutral-200 px-4 py-2 dark:border-neutral-800">
-      <button
-        type="button"
-        onClick={() => go("/")}
-        className="mr-4 text-sm font-semibold hover:opacity-70"
-      >
-        Resume Tailor
+    <header className="flex h-14 shrink-0 items-center gap-6 border-b bg-card/70 px-6 backdrop-blur">
+      <button type="button" onClick={() => go("/")} className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+        <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+          <FileText className="size-4" />
+        </span>
+        <span className="font-display text-lg font-semibold tracking-wide">Resume Tailor</span>
       </button>
-      {LINKS.map((link) => {
-        const active = pathname?.startsWith(link.href);
-        const reminder = link.href === SETTINGS_HREF && settingsIncomplete;
-        return (
-          <button
-            key={link.href}
-            type="button"
-            onClick={() => go(link.href)}
-            title={reminder ? "模型配置不完整" : undefined}
-            className={`relative rounded px-3 py-1.5 text-sm ${
-              active
-                ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-                : "hover:bg-black/5 dark:hover:bg-white/10"
-            }`}
-          >
-            {link.label}
-            {reminder && (
-              <span aria-label="模型配置不完整" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500" />
-            )}
-          </button>
-        );
-      })}
-    </nav>
+      <nav className="flex items-center gap-1 text-sm">
+        {LINKS.map((link) => {
+          const active = pathname?.startsWith(link.href);
+          const reminder = link.href === SETTINGS_HREF && settingsIncomplete;
+          const item = (
+            <button
+              key={link.href}
+              type="button"
+              onClick={() => go(link.href)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "relative rounded-md px-3 py-1.5 text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                active && "bg-accent font-medium text-accent-foreground",
+              )}
+            >
+              {t(link.label)}
+              {reminder && <span aria-label={settingsReminder} className="absolute top-1 right-1 size-1.5 rounded-full bg-warning" />}
+            </button>
+          );
+          if (!reminder) return item;
+          return (
+            <Tooltip key={link.href}>
+              <TooltipTrigger asChild>{item}</TooltipTrigger>
+              <TooltipContent>{settingsReminder}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </nav>
+      <div className="ml-auto flex items-center gap-2">
+        <AssistantDrawer />
+        <button
+          type="button"
+          onClick={() => setDarkMode(!dark)}
+          aria-label={dark ? t("nav.toLight") : t("nav.toDark")}
+          className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+        </button>
+      </div>
+    </header>
   );
 }

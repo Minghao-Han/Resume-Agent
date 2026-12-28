@@ -1,15 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import CodeMirror from "@uiw/react-codemirror";
+import { cn } from "cn";
+import { Code, Download, Inbox, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { useConfirm, UNSAVED_CONFIRM } from "@/components/ConfirmDialog";
+import { caughtErrorInfo, caughtErrorText, useT } from "@/components/I18nProvider";
 import { TypstPreview } from "@/components/TypstPreview";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { typstLanguage } from "@/lib/typstLanguage";
 import { useIsDarkMode } from "@/lib/useIsDarkMode";
-import { compileTypstPdf } from "@/lib/typstClient";
+import { compileTypstPdf, downloadPdfBytes } from "@/lib/typstClient";
 import { sanitizeFilename } from "@/lib/sanitizeFilename";
-import { toast } from "@/lib/toast";
-import { ApiError, apiGet, apiDelete, apiPut, apiPutBinary } from "@/lib/apiClient";
-import { UNSAVED_CHANGES_MESSAGE } from "@/lib/unsavedChanges";
+import { apiGet, apiDelete, apiPut, apiPutBinary } from "@/lib/apiClient";
+import { errorDetail, errorText, type ErrorInfo } from "@/lib/errors";
+import { generatedLine, matchesResumeQuery, resumeDateFormat, resumeTarget, resumeTitle } from "@/lib/resumesView";
+import { useReportDirty } from "@/lib/unsavedChanges";
 
 type GeneratedResume = {
   id: string;
@@ -23,179 +34,322 @@ type GeneratedResume = {
   createdAt: string;
 };
 
-// Widens the preview modal beyond the resume's true paper aspect ratio, so
-// it doesn't feel like a narrow portrait strip on wide screens — TypstPreview
-// centers the page within the extra space (see `centered` prop below).
-const PREVIEW_WIDTH_BOOST = 1.4;
-// Extra width added to the modal when the Typst source editor is expanded
-// to the left of the preview.
-const EDITOR_WIDTH = 420;
-
-function titleFor(r: GeneratedResume) {
-  if (r.company && r.targetRoleTag) return `${r.company}-${r.targetRoleTag}`;
-  if (r.company || r.targetRoleTag) return r.company || r.targetRoleTag;
-  return r.label;
-}
-
 export default function ResumesPage() {
-  const [resumes, setResumes] = useState<GeneratedResume[]>([]);
-  const [previewResume, setPreviewResume] = useState<GeneratedResume | null>(null);
-  const [previewAspect, setPreviewAspect] = useState<number | null>(null);
+  // null while the first load (or a retry) is in flight.
+  const [resumes, setResumes] = useState<GeneratedResume[] | null>(null);
+  const [loadError, setLoadError] = useState<ErrorInfo | null>(null);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [editedSource, setEditedSource] = useState("");
   const [savedEditSnapshot, setSavedEditSnapshot] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [pageCount, setPageCount] = useState<number | null>(null);
   const isDark = useIsDarkMode();
+  const confirm = useConfirm();
+  const t = useT();
+  const dates = resumeDateFormat(t.locale);
 
   const isEditDirty = editing && editedSource !== savedEditSnapshot;
+  // The editor used to live in a modal; now that it is part of the page, the nav bar and the
+  // browser's own "leave page?" prompt have to know about unsaved source edits too.
+  useReportDirty(isEditDirty);
 
-  async function refresh() {
-    setResumes(await apiGet<GeneratedResume[]>("/api/resumes"));
+  const current = resumes?.find((r) => r.id === currentId) ?? null;
+  const visible = resumes?.filter((r) => matchesResumeQuery(r, query)) ?? [];
+
+  async function load() {
+    try {
+      const list = await apiGet<GeneratedResume[]>("/api/resumes");
+      setResumes(list);
+      setLoadError(null);
+      setCurrentId((id) => (id && list.some((r) => r.id === id) ? id : (list[0]?.id ?? null)));
+    } catch (err) {
+      setLoadError(caughtErrorInfo(err));
+    }
   }
 
   useEffect(() => {
-    refresh();
+    load();
   }, []);
 
-  function closePreview() {
-    if (isEditDirty && !confirm(UNSAVED_CHANGES_MESSAGE)) return;
-    setPreviewResume(null);
+  function retryLoad() {
+    setLoadError(null);
+    setResumes(null);
+    load();
+  }
+
+  async function select(r: GeneratedResume) {
+    if (r.id === currentId || savingEdit) return;
+    if (isEditDirty && !(await confirm(UNSAVED_CONFIRM))) return;
+    setCurrentId(r.id);
     setEditing(false);
+    setPageCount(null);
   }
 
-  useEffect(() => {
-    if (!previewResume) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") closePreview();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [previewResume, isEditDirty]);
-
-  async function remove(id: string) {
-    if (!confirm("删除这份简历？")) return;
-    await apiDelete(`/api/resumes/${id}`);
-    await refresh();
-  }
-
-  function openPreview(r: GeneratedResume) {
-    setPreviewAspect(null);
-    setPreviewResume(r);
-    setEditing(false);
-    setEditedSource(r.typstSource);
-    setSavedEditSnapshot(r.typstSource);
-  }
-
-  function toggleEditing() {
-    if (editing) {
-      if (isEditDirty && !confirm(UNSAVED_CHANGES_MESSAGE)) return;
-      setEditing(false);
-      return;
-    }
-    setEditedSource(previewResume?.typstSource ?? "");
-    setSavedEditSnapshot(previewResume?.typstSource ?? "");
+  function startEditing() {
+    if (!current) return;
+    setEditedSource(current.typstSource);
+    setSavedEditSnapshot(current.typstSource);
     setEditing(true);
   }
 
+  async function discardEdit() {
+    if (
+      isEditDirty &&
+      !(await confirm({
+        title: t("resumes.discardConfirm.title"),
+        description: t("resumes.discardConfirm.description"),
+        confirmLabel: t("resumes.discardConfirm.confirm"),
+        cancelLabel: t("resumes.discardConfirm.cancel"),
+      }))
+    ) {
+      return;
+    }
+    setEditing(false);
+  }
+
   async function saveEdit() {
-    if (!previewResume) return;
+    if (!current) return;
     setSavingEdit(true);
     try {
-      const updated = await apiPut<GeneratedResume>(`/api/resumes/${previewResume.id}`, {
-        typstSource: editedSource,
-      });
-      const pdfBytes = await compileTypstPdf(editedSource);
-      await apiPutBinary(`/api/resumes/${previewResume.id}/pdf`, pdfBytes as BodyInit, "application/pdf");
-      setPreviewResume(updated);
-      setResumes((list) => list.map((r) => (r.id === updated.id ? updated : r)));
+      let updated: GeneratedResume;
+      try {
+        updated = await apiPut<GeneratedResume>(`/api/resumes/${current.id}`, { typstSource: editedSource });
+      } catch (err) {
+        toast.error(t("resumes.toast.saveFailed", { reason: caughtErrorText(t, err) }), { description: t("resumes.toast.saveFailedHint") });
+        return;
+      }
+      setResumes((list) => list?.map((r) => (r.id === updated.id ? updated : r)) ?? list);
       setSavedEditSnapshot(editedSource);
-      toast("已保存");
-    } catch (err) {
-      toast(err instanceof ApiError ? err.message : "保存失败，请重试");
+      // The source is saved at this point. The stored PDF is a second step that fails on its own
+      // when the source does not compile, so it gets its own message instead of a false "not saved".
+      let pdfBytes: Awaited<ReturnType<typeof compileTypstPdf>>;
+      try {
+        pdfBytes = await compileTypstPdf(editedSource);
+      } catch (err) {
+        // The reason is the Typst compiler's own message: shown as it is, in no particular language.
+        toast.warning(t("resumes.toast.pdfNotUpdated"), {
+          description: t("resumes.toast.pdfCompileFailedHint", { reason: errorDetail(err) }),
+        });
+        return;
+      }
+      try {
+        await apiPutBinary(`/api/resumes/${current.id}/pdf`, pdfBytes as BodyInit, "application/pdf");
+        toast.success(t("resumes.toast.saved"), { description: t("resumes.toast.savedHint") });
+      } catch (err) {
+        toast.warning(t("resumes.toast.pdfNotUpdated"), {
+          description: t("resumes.toast.pdfUploadFailedHint", { reason: caughtErrorText(t, err) }),
+        });
+      }
     } finally {
       setSavingEdit(false);
     }
   }
 
-  return (
-    <div className="mx-auto h-full max-w-5xl overflow-y-auto p-6">
-      <h1 className="mb-4 text-xl font-semibold">历史简历</h1>
-      {resumes.length === 0 && <p className="text-sm text-neutral-500">还没有生成过简历。</p>}
-      <div className="grid grid-cols-2 gap-4">
-        {resumes.map((r) => (
-          <div key={r.id} className="card flex flex-col gap-2">
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="font-medium">{titleFor(r)}</div>
-                <div className="text-xs text-neutral-500">{new Date(r.createdAt).toLocaleString()}</div>
-              </div>
-              <div className="flex gap-2">
-                <a
-                  className="btn-secondary"
-                  href={`/api/resumes/${r.id}/pdf`}
-                  download={`${sanitizeFilename(titleFor(r))}.pdf`}
-                  aria-disabled={!r.pdfPath}
-                >
-                  下载
-                </a>
-                <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => remove(r.id)}>
-                  删除
-                </button>
-              </div>
-            </div>
-            <div className="truncate text-xs text-neutral-500">
-              {r.jdIsUrl ? r.jdSource : r.jdSource.slice(0, 80)}
-            </div>
-            <button type="button" className="btn-secondary self-start" onClick={() => openPreview(r)}>
-              预览
-            </button>
-          </div>
-        ))}
-      </div>
+  // Only used when no PDF was ever stored for this resume; otherwise the stored file is served.
+  async function compileAndDownload(r: GeneratedResume) {
+    const filename = `${sanitizeFilename(resumeTitle(r))}.pdf`;
+    setDownloading(true);
+    try {
+      downloadPdfBytes(await compileTypstPdf(r.typstSource), filename);
+      toast.success(t("resumes.toast.downloadStarted"), { description: filename });
+    } catch (err) {
+      // Nothing here calls the server: a failure is the Typst compiler's own message, shown as it is.
+      toast.error(t("resumes.toast.pdfFailed", { reason: errorDetail(err) }), {
+        description: t("resumes.toast.pdfFailedHint"),
+      });
+    } finally {
+      setDownloading(false);
+    }
+  }
 
-      {previewResume && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70" onClick={closePreview}>
-          <div
-            className="relative h-dvh bg-white dark:bg-neutral-900"
-            style={
-              previewAspect
-                ? { width: `calc(100dvh * ${previewAspect * PREVIEW_WIDTH_BOOST} + ${editing ? EDITOR_WIDTH : 0}px)` }
-                : { width: editing ? "85vw" : "60vw" }
-            }
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="absolute right-2 top-2 z-10 flex gap-2">
-              {editing && (
-                <button
-                  type="button"
-                  className="rounded-full bg-black/60 px-3 py-1 text-sm text-white hover:bg-black/80 disabled:opacity-50"
-                  onClick={saveEdit}
-                  disabled={savingEdit || !isEditDirty}
-                >
-                  {savingEdit ? "保存中…" : "保存"}
-                </button>
-              )}
+  async function remove(r: GeneratedResume) {
+    const title = resumeTitle(r);
+    const ok = await confirm({
+      title: t("resumes.deleteConfirm.title", { title }),
+      description: t("resumes.deleteConfirm.description"),
+      confirmLabel: t("resumes.deleteConfirm.confirm"),
+      cancelLabel: t("resumes.deleteConfirm.cancel"),
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await apiDelete(`/api/resumes/${r.id}`);
+    } catch (err) {
+      toast.error(t("resumes.toast.deleteFailed", { reason: caughtErrorText(t, err) }), { description: t("resumes.toast.deleteFailedHint") });
+      return;
+    }
+    const index = resumes?.findIndex((item) => item.id === r.id) ?? -1;
+    const rest = resumes?.filter((item) => item.id !== r.id) ?? [];
+    setResumes(rest);
+    setCurrentId(rest[Math.min(Math.max(index, 0), rest.length - 1)]?.id ?? null);
+    setEditing(false);
+    setPageCount(null);
+    toast.success(t("resumes.toast.deleted", { title }));
+  }
+
+  if (loadError) {
+    // The hint is one sentence with a link in the middle: the message marks the link's place with {settings}.
+    const [beforeLink, afterLink = ""] = t("resumes.loadFailed.hint", { settings: "\n" }).split("\n");
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-6 text-center" role="alert">
+        <div className="font-display text-lg font-semibold">{t("resumes.loadFailed.title")}</div>
+        <p className="mt-1 max-w-md text-sm break-words text-muted-foreground">{errorText(t, loadError)}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {beforeLink}
+          <Link href="/settings" className="font-medium text-primary underline-offset-4 hover:underline">
+            {t("nav.settings")}
+          </Link>
+          {afterLink}
+        </p>
+        <Button variant="outline" className="mt-4" onClick={retryLoad}>
+          {t("resumes.loadFailed.retry")}
+        </Button>
+      </div>
+    );
+  }
+
+  if (resumes === null) {
+    return (
+      <div className="grid h-full grid-cols-[minmax(18rem,22rem)_1fr]" aria-busy="true">
+        <aside className="space-y-3 border-r p-4">
+          <Skeleton className="h-7 w-24" />
+          <Skeleton className="h-9 w-full" />
+          {[0, 1, 2, 3].map((row) => (
+            <Skeleton key={row} className="h-14 w-full" />
+          ))}
+        </aside>
+        <section className="flex items-start justify-center bg-muted/50 p-8">
+          <Skeleton className="aspect-[210/297] w-full max-w-xl" />
+        </section>
+      </div>
+    );
+  }
+
+  if (resumes.length === 0) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center text-center">
+        <span className="flex size-12 items-center justify-center rounded-full bg-accent text-accent-foreground">
+          <Inbox className="size-5" />
+        </span>
+        <div className="mt-4 font-display text-lg font-semibold">{t("resumes.empty.title")}</div>
+        <p className="mt-1 text-sm text-muted-foreground">{t("resumes.empty.hint")}</p>
+        <Button asChild className="mt-4">
+          <Link href="/generate">{t("resumes.empty.action")}</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid h-full grid-cols-[minmax(18rem,22rem)_1fr]">
+      <aside className="flex min-h-0 flex-col border-r">
+        <div className="space-y-3 p-4">
+          <h1 className="font-display text-lg font-semibold">{t("resumes.title")}</h1>
+          <div className="relative">
+            <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("resumes.search.placeholder")}
+              aria-label={t("resumes.search.label")}
+              className="pl-9"
+            />
+          </div>
+        </div>
+        <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+          {visible.map((item) => (
+            <li key={item.id}>
               <button
                 type="button"
-                className="rounded-full bg-black/60 px-3 py-1 text-sm text-white hover:bg-black/80"
-                onClick={toggleEditing}
+                onClick={() => select(item)}
+                aria-current={item.id === currentId}
+                className={cn(
+                  "w-full rounded-md px-3 py-2.5 text-left transition-colors hover:bg-accent",
+                  item.id === currentId && "bg-accent",
+                )}
               >
-                {editing ? "取消编辑" : "编辑"}
+                <div className="truncate text-sm font-medium">{resumeTitle(item)}</div>
+                <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className="truncate">{resumeTarget(item, t)}</span>
+                  <span className="ml-auto shrink-0">{dates.short(item.createdAt)}</span>
+                </div>
               </button>
+            </li>
+          ))}
+          {visible.length === 0 && (
+            <li className="px-3 py-8 text-center text-sm text-muted-foreground">
+              {t("resumes.search.noMatch", { query: query.trim() })}
               <button
                 type="button"
-                className="rounded-full bg-black/60 px-3 py-1 text-sm text-white hover:bg-black/80"
-                onClick={closePreview}
+                onClick={() => setQuery("")}
+                className="ml-1 font-medium text-primary underline-offset-4 hover:underline"
               >
-                关闭
+                {t("resumes.search.clear")}
               </button>
+            </li>
+          )}
+        </ul>
+      </aside>
+
+      <section className="flex min-h-0 min-w-0 flex-col bg-muted/50">
+        {current ? (
+          <>
+            <div className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-6">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium">{resumeTitle(current)}</div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {generatedLine(t, current.createdAt, pageCount)}
+                </div>
+              </div>
+              {isEditDirty && <Badge variant="outline">{t("resumes.header.unsaved")}</Badge>}
+              <div className="ml-auto flex shrink-0 gap-2">
+                {editing ? (
+                  <>
+                    <Button variant="outline" onClick={discardEdit} disabled={savingEdit}>
+                      {t("resumes.actions.discard")}
+                    </Button>
+                    <Button onClick={saveEdit} disabled={savingEdit || !isEditDirty}>
+                      {savingEdit ? t("resumes.actions.saving") : t("resumes.actions.save")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button variant="outline" onClick={startEditing}>
+                      <Code /> {t("resumes.actions.editSource")}
+                    </Button>
+                    {current.pdfPath ? (
+                      <Button asChild variant="outline">
+                        <a
+                          href={`/api/resumes/${current.id}/pdf`}
+                          download={`${sanitizeFilename(resumeTitle(current))}.pdf`}
+                        >
+                          <Download /> {t("resumes.actions.downloadPdf")}
+                        </a>
+                      </Button>
+                    ) : (
+                      <Button variant="outline" onClick={() => compileAndDownload(current)} disabled={downloading}>
+                        <Download /> {downloading ? t("resumes.actions.generatingPdf") : t("resumes.actions.downloadPdf")}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t("resumes.actions.delete")}
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => remove(current)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
-            <div className="flex h-full">
+            <div className={cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]", editing && "grid-cols-2")}>
               {editing && (
-                <div
-                  className="shrink-0 overflow-hidden border-r border-neutral-200 dark:border-neutral-800"
-                  style={{ width: EDITOR_WIDTH }}
-                >
+                <div className="min-h-0 min-w-0 overflow-hidden border-r bg-background" aria-label={t("resumes.sourceLabel")}>
                   <CodeMirror
                     value={editedSource}
                     height="100%"
@@ -207,17 +361,21 @@ export default function ResumesPage() {
                 </div>
               )}
               <TypstPreview
-                source={editing ? editedSource : previewResume.typstSource}
-                className="h-full min-w-0 flex-1"
+                // A fresh preview per resume, so the previous resume's page is never shown under a new title.
+                key={current.id}
+                source={editing ? editedSource : current.typstSource}
+                className="min-h-0 min-w-0"
                 centered
-                onCompiled={(info) => {
-                  if (info.width && info.height) setPreviewAspect(info.width / info.height);
-                }}
+                onCompiled={(info) => setPageCount(info.error ? null : info.pageCount)}
               />
             </div>
+          </>
+        ) : (
+          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+            {t("resumes.selectHint")}
           </div>
-        </div>
-      )}
+        )}
+      </section>
     </div>
   );
 }

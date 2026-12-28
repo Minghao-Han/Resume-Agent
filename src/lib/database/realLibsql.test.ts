@@ -85,7 +85,7 @@ describe("migration runner on a real libSQL database", () => {
   it("leaves a failed migration unrecorded and its changes undone", async () => {
     const { client, db } = connect(tempUrl("remote.db"));
     const broken = { name: "99_broken", sql: `CREATE TABLE "Half" (x INT);\nINSERT INTO "Missing" VALUES (1);`, checksum: "c" };
-    await expect(applyMigrations(db, [...migrations, broken])).rejects.toThrow("应用迁移 99_broken 失败");
+    await expect(applyMigrations(db, [...migrations, broken])).rejects.toMatchObject({ code: "MIGRATION_APPLY_FAILED_AFTER", params: { name: "99_broken" } });
     const tables = (await client.execute(`SELECT name FROM sqlite_master WHERE name = 'Half'`)).rows;
     const rows = (await client.execute(`SELECT count(*) AS n FROM "_prisma_migrations" WHERE migration_name = '99_broken'`)).rows;
     expect({ tables: tables.length, rows: Number(rows[0].n) }).toEqual({ tables: 0, rows: 0 });
@@ -127,7 +127,7 @@ describe("copy on real libSQL databases", () => {
   it("refuses a second copy because the remote now has data", async () => {
     const { remote, reader } = await prepared();
     await copyWhenReady(reader, remote.db, migrations);
-    await expect(copyWhenReady(reader, remote.db, migrations)).rejects.toThrow("已有数据");
+    await expect(copyWhenReady(reader, remote.db, migrations)).rejects.toMatchObject({ info: { code: "REMOTE_NOT_EMPTY" } });
   });
 
   it("rolls everything back when one insert fails", async () => {

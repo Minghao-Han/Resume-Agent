@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { englishErrorText, errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "../errors";
 import type { AgentFlags } from "./config";
 import type { EventBus } from "./events";
 import {
@@ -14,23 +15,26 @@ import { buildSystemPrompt, findSkillProblems, type PlanSkill, type SkillSet, ty
 import type { ToolRegistry } from "./tool";
 import { findToolArgProblems } from "./toolArgs";
 import type { ChatMessage, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
+import { wrapError } from "./wrapError";
 
 export const HISTORY_LIMIT = 20;
 const DEFAULT_MAX_CONCURRENCY = 3;
 const RESOLVER_TASK_INDEX = 0;
-const RESOLVER_TITLE = "解析 skill";
+/** A fixed English label; a page recognises this entry by its skill, RESOLVER_SKILL, and names it itself. */
+const RESOLVER_TITLE = "Resolve skills";
 const RESOLVER_SKILL = "resolver";
 const SINGLE_TASK_INDEX = 1;
 /** Planning and skill resolution are each bounded like a single task. */
 const STAGE_TIMEOUT_MS = DEFAULT_TASK_TIMEOUT_MS;
-const PLANNING_TIMEOUT_ERROR = "规划超时。";
-const RESOLUTION_TIMEOUT_ERROR = "解析 skill 超时。";
+const PLANNING_TIMEOUT_ERROR = errorInfo("PLANNING_TIMED_OUT");
+const RESOLUTION_TIMEOUT_ERROR = errorInfo("RESOLUTION_TIMED_OUT");
 /** How long `finish` waits for subscribers to drain before giving up on them. */
 export const FLUSH_TIMEOUT_MS = 5000;
 
 export type RunResult = {
   runId: string; status: "succeeded" | "failed";
-  output?: unknown; error?: string;
+  /** `error` is a code for the page to turn into text, never a sentence. */
+  output?: unknown; error?: ErrorInfo;
   resultMap: ResultMap;
   usage: { durationMs: number; inputTokens: number; outputTokens: number };
 };
@@ -43,36 +47,36 @@ export type RuntimeDeps = {
 };
 
 type RunContext = { runId: string; startedAt: number };
-type Outcome = { status: "succeeded"; output: unknown } | { status: "failed"; error: string };
+type Outcome = { status: "succeeded"; output: unknown } | { status: "failed"; error: ErrorInfo };
 type Bindings = Record<number, string>;
 type Prepared =
   | { ok: true; plan: Plan; bindings: Bindings; skills: SkillSet; entry: TaskResult }
-  | { ok: false; entry: TaskResult };
+  | { ok: false; entry: TaskResult; error: ErrorInfo };
 
-/** An error whose message is already the user-facing, prefixed reason. */
-class StageError extends Error {}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/** An error whose `info` is already the complete reason the preparation failed. */
+class StageError extends Error {
+  constructor(readonly info: ErrorInfo) {
+    super(englishErrorText(info));
+  }
 }
 
-/** Runs one stage; any failure becomes a StageError carrying `prefix` + the reason. */
-async function stage<T>(prefix: string, work: () => Promise<T>): Promise<T> {
+/** Runs one stage; any failure becomes a StageError: the stage's `code` around the reason. */
+async function stage<T>(code: ErrorCode, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
     if (err instanceof StageError) throw err;
-    // PlanningError and ResolutionError messages already start with their prefix.
-    if (err instanceof PlanningError || err instanceof ResolutionError) throw new StageError(err.message);
-    throw new StageError(`${prefix}${errorMessage(err)}`);
+    // PlanningError and ResolutionError already carry their stage's code.
+    if (err instanceof PlanningError || err instanceof ResolutionError) throw new StageError(err.info);
+    throw new StageError(wrapError(code, err));
   }
 }
 
-/** Settles with `work`, or rejects with StageError(`message`) after `ms`. The timer is cleared either way. */
-async function bounded<T>(work: () => Promise<T>, ms: number, message: string): Promise<T> {
+/** Settles with `work`, or rejects with StageError(`error`) after `ms`. The timer is cleared either way. */
+async function bounded<T>(work: () => Promise<T>, ms: number, error: ErrorInfo): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new StageError(message)), ms);
+    timer = setTimeout(() => reject(new StageError(error)), ms);
   });
   try {
     return await Promise.race([work(), timeout]);
@@ -81,7 +85,7 @@ async function bounded<T>(work: () => Promise<T>, ms: number, message: string): 
   }
 }
 
-function failed(error: string): Outcome {
+function failed(error: ErrorInfo): Outcome {
   return { status: "failed", error };
 }
 
@@ -97,24 +101,28 @@ export class AgentRuntime {
     this.newRunId = deps.newRunId ?? randomUUID;
   }
 
-  async runPlan(planName: string, input: unknown): Promise<RunResult> {
+  /**
+   * `options.planningInput` is shown to the planner and is part of the plan cache key; the tasks never
+   * see it (they see `input`).
+   */
+  async runPlan(planName: string, input: unknown, options: { planningInput?: unknown } = {}): Promise<RunResult> {
     const run = this.begin({ plan: planName });
     const resultMap: ResultMap = new Map();
     try {
       const loaded = await this.loadSkills();
       if (!loaded.ok) return await this.finish(run, failed(loaded.error), resultMap);
       const planSkill = loaded.set.plans.get(planName);
-      if (!planSkill) return await this.finish(run, failed(`plan skill「${planName}」不存在`), resultMap);
+      if (!planSkill) return await this.finish(run, failed(errorInfo("PLAN_SKILL_NOT_FOUND", { plan: planName })), resultMap);
 
-      const prepared = await this.preparePlan(run, planName, planSkill, loaded.set);
+      const prepared = await this.preparePlan(run, planName, planSkill, loaded.set, options.planningInput);
       resultMap.set(RESOLVER_TASK_INDEX, prepared.entry);
-      if (!prepared.ok) return await this.finish(run, failed(prepared.entry.error ?? "规划失败"), resultMap);
+      if (!prepared.ok) return await this.finish(run, failed(prepared.error), resultMap);
 
       const executed = await this.executePlan(run, prepared, input);
       for (const [index, result] of executed) resultMap.set(index, result);
       return await this.finish(run, this.planOutcome(prepared, planSkill, resultMap), resultMap);
     } catch (err) {
-      return this.finish(run, failed(`运行出错:${errorMessage(err)}`), resultMap);
+      return this.finish(run, failed(wrapError("RUN_CRASHED", err)), resultMap);
     }
   }
 
@@ -125,7 +133,7 @@ export class AgentRuntime {
       const loaded = await this.loadSkills();
       if (!loaded.ok) return await this.finish(run, failed(loaded.error), resultMap);
       const skill = loaded.set.steps.get(skillName);
-      if (!skill) return await this.finish(run, failed(`skill「${skillName}」不存在`), resultMap);
+      if (!skill) return await this.finish(run, failed(errorInfo("STEP_SKILL_NOT_FOUND", { skill: skillName })), resultMap);
 
       const result = await runTask(
         {
@@ -145,10 +153,10 @@ export class AgentRuntime {
       const outcome: Outcome =
         result.status === "succeeded"
           ? { status: "succeeded", output: result.output }
-          : failed(result.error ?? "任务未成功。");
+          : failed(result.error ?? errorInfo("TASK_FAILED"));
       return await this.finish(run, outcome, resultMap);
     } catch (err) {
-      return this.finish(run, failed(`运行出错:${errorMessage(err)}`), resultMap);
+      return this.finish(run, failed(wrapError("RUN_CRASHED", err)), resultMap);
     }
   }
 
@@ -170,12 +178,12 @@ export class AgentRuntime {
     return run;
   }
 
-  private async loadSkills(): Promise<{ ok: true; set: SkillSet } | { ok: false; error: string }> {
+  private async loadSkills(): Promise<{ ok: true; set: SkillSet } | { ok: false; error: ErrorInfo }> {
     let set: SkillSet;
     try {
       set = await this.deps.skillStore.load();
     } catch (err) {
-      return { ok: false, error: `加载 skill 失败:${errorMessage(err)}` };
+      return { ok: false, error: wrapError("SKILL_LOAD_FAILED", err) };
     }
     const tools = this.deps.tools.list();
     const problems = findSkillProblems(set, tools.map((t) => t.name));
@@ -184,12 +192,14 @@ export class AgentRuntime {
       if (step.generated) problems.push(...findGeneratedToolProblems(step, tools, this.deps.generatedSkillPolicy));
     }
     problems.push(...findToolArgProblems(set, tools));
-    if (problems.length > 0) return { ok: false, error: `skill 配置有问题:${problems.join(";")}` };
+    if (problems.length > 0) return { ok: false, error: errorInfo("SKILL_CONFIG_PROBLEMS", undefined, problems) };
     return { ok: true, set };
   }
 
   /** Cache lookup, or planning + resolution + saving generated skills + cache write. Never throws. */
-  private async preparePlan(run: RunContext, planName: string, planSkill: PlanSkill, set: SkillSet): Promise<Prepared> {
+  private async preparePlan(
+    run: RunContext, planName: string, planSkill: PlanSkill, set: SkillSet, planningInput: unknown,
+  ): Promise<Prepared> {
     const { llm, tools, skillStore, flags } = this.deps;
     const startedAt = this.now();
     const usage: Usage = { inputTokens: 0, outputTokens: 0 };
@@ -207,7 +217,7 @@ export class AgentRuntime {
 
     try {
       if (!flags.forceReplan) {
-        const key = computeCacheKey(planName, set, tools.list());
+        const key = computeCacheKey(planName, set, tools.list(), planningInput);
         const cached = this.usableCachedPlan(await this.readCache(planName, key), set);
         if (cached) {
           publish("PLAN_READY", { plan: cached.plan, fromCache: true });
@@ -217,11 +227,11 @@ export class AgentRuntime {
         }
       }
 
-      const planned = await stage("规划失败:", () =>
+      const planned = await stage("PLANNING_FAILED", () =>
         bounded(
           async () => {
-            if (!set.planning) throw new PlanningError(["缺少 planning skill"]);
-            return createPlan({ planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt }, { llm });
+            if (!set.planning) throw new PlanningError([errorInfo("PLANNING_SKILL_MISSING")]);
+            return createPlan({ planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt, planningInput }, { llm });
           },
           STAGE_TIMEOUT_MS,
           PLANNING_TIMEOUT_ERROR,
@@ -232,7 +242,7 @@ export class AgentRuntime {
       const { plan } = planned;
       publish("PLAN_READY", { plan, fromCache: false });
 
-      const resolved = await stage("解析 skill 失败:", () =>
+      const resolved = await stage("RESOLUTION_FAILED", () =>
         bounded(
           () =>
             resolveSkills(
@@ -250,12 +260,12 @@ export class AgentRuntime {
       usage.outputTokens += resolved.usage.outputTokens;
       const { bindings, generated } = resolved.resolution;
 
-      const reloaded = await stage("解析 skill 失败:", async () => {
+      const reloaded = await stage("RESOLUTION_FAILED", async () => {
         for (const skill of generated) await skillStore.saveGenerated(skill);
         return skillStore.load();
       });
       // The key must come from the reloaded set: the next run's load includes the generated skills.
-      const key = computeCacheKey(planName, reloaded, tools.list());
+      const key = computeCacheKey(planName, reloaded, tools.list(), planningInput);
       await this.writeCache(planName, { key, plan, bindings });
 
       const generatedNames = generated.map((s) => s.name);
@@ -263,8 +273,8 @@ export class AgentRuntime {
       const output = { bindings, generated: generatedNames, fromCache: false };
       return { ok: true, plan, bindings, skills: reloaded, entry: entry({ status: "succeeded", output }) };
     } catch (err) {
-      const error = err instanceof StageError ? err.message : `规划失败:${errorMessage(err)}`;
-      return { ok: false, entry: entry({ status: "failed", error }) };
+      const error = err instanceof StageError ? err.info : wrapError("PLANNING_FAILED", err);
+      return { ok: false, entry: entry({ status: "failed", error }), error };
     }
   }
 
@@ -276,7 +286,7 @@ export class AgentRuntime {
       tools: this.deps.tools.list(), policy: this.deps.generatedSkillPolicy,
     });
     if (problems.length === 0) return cached;
-    this.warn(`warning: cached plan breaks the generated-skill policy, planning instead: ${problems.join("; ")}`);
+    this.warn(`warning: cached plan breaks the generated-skill policy, planning instead: ${problems.map(englishErrorText).join("; ")}`);
     return null;
   }
 
@@ -285,8 +295,8 @@ export class AgentRuntime {
     try {
       return await this.deps.planCache.get(planName, key);
     } catch (err) {
-      if (err instanceof InvalidPlanNameError) throw new StageError(`读取 plan 缓存失败:${err.message}`);
-      this.warn(`warning: plan cache read failed, planning instead: ${errorMessage(err)}`);
+      if (err instanceof InvalidPlanNameError) throw new StageError(wrapError("PLAN_CACHE_READ_FAILED", err));
+      this.warn(`warning: plan cache read failed, planning instead: ${errorDetail(err)}`);
       return null;
     }
   }
@@ -296,8 +306,8 @@ export class AgentRuntime {
     try {
       await this.deps.planCache.set(planName, value);
     } catch (err) {
-      if (err instanceof InvalidPlanNameError) throw new StageError(`写入 plan 缓存失败:${err.message}`);
-      this.warn(`warning: plan cache write failed, continuing without caching: ${errorMessage(err)}`);
+      if (err instanceof InvalidPlanNameError) throw new StageError(wrapError("PLAN_CACHE_WRITE_FAILED", err));
+      this.warn(`warning: plan cache write failed, continuing without caching: ${errorDetail(err)}`);
     }
   }
 
@@ -346,10 +356,10 @@ export class AgentRuntime {
 
   private planOutcome(prepared: Extract<Prepared, { ok: true }>, planSkill: PlanSkill, resultMap: ResultMap): Outcome {
     const outputTask = prepared.plan.tasks.find((t) => prepared.bindings[t.index] === planSkill.outputSkill);
-    if (!outputTask) return failed(`没有任务绑定到 outputSkill「${planSkill.outputSkill}」`);
+    if (!outputTask) return failed(errorInfo("NO_TASK_FOR_OUTPUT_SKILL", { skill: planSkill.outputSkill }));
     const result = resultMap.get(outputTask.index);
     if (result?.status === "succeeded") return { status: "succeeded", output: result.output };
-    return failed(result?.error ?? `任务 ${outputTask.index} 没有结果`);
+    return failed(result?.error ?? errorInfo("TASK_HAS_NO_RESULT", { index: outputTask.index }));
   }
 
   /** Publishes RUN_COMPLETED, flushes the bus and optionally logs the result map. Never throws. */
@@ -442,7 +452,7 @@ export class AgentRuntime {
       status: "failed",
       title: task.title,
       skill: skillName ?? "",
-      error: `任务 ${task.index} 绑定的 skill「${skillName ?? ""}」不存在`,
+      error: errorInfo("TASK_SKILL_NOT_FOUND", { index: task.index, skill: skillName ?? "" }),
       durationMs: 0,
       inputTokens: 0,
       outputTokens: 0,

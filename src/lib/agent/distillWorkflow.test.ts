@@ -22,7 +22,7 @@ function run(over: Partial<RunResult> = {}): RunResult {
 
 const input: DistillInput = {
   experience: { type: "intern", title: "后端实习", org: "Acme", rawInput: "把队列迁到了 Kafka" },
-  message: "", currentHighlights: [], mentionedIndexes: [],
+  message: "", currentHighlights: [], mentionedIndexes: [], language: "Chinese",
 };
 
 describe("runDistill", () => {
@@ -42,15 +42,15 @@ describe("runDistill", () => {
   });
 
   it("passes on the error of a failed run", async () => {
-    const failed = run({ status: "failed", output: undefined, error: "模型调用失败:401" });
+    const failed = run({ status: "failed", output: undefined, error: { code: "MODEL_CALL_FAILED", params: { detail: "401" } } });
     const result = await runDistill(input, [], { runtime: { runSingleTask: async () => failed } });
-    expect(result).toMatchObject({ status: "failed", error: "模型调用失败:401" });
+    expect(result).toMatchObject({ status: "failed", error: { code: "MODEL_CALL_FAILED", params: { detail: "401" } } });
   });
 
   it("fails instead of using an output that does not match the highlight shape", async () => {
     const bad = run({ output: { reply: "好", highlights: [{ ...highlight, tags: "backend" }] } });
     const result = await runDistill(input, [], { runtime: { runSingleTask: async () => bad } });
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("格式") });
+    expect(result).toMatchObject({ status: "failed", error: { code: "DISTILL_OUTPUT_INVALID" } });
     expect(result.highlights).toBeUndefined();
   });
 });

@@ -78,15 +78,16 @@ describe("handleGenerate", () => {
   });
 
   it("rejects an invalid body with 400", async () => {
-    const res = await handleGenerate(post({ templateId: "t1" }), fakeDeps());
+    const res = await handleGenerate(post({ jdText: "A JD" }), fakeDeps());
     expect(res.status).toBe(400);
+    expect((await res.json()).error).toEqual({ code: "INVALID_REQUEST" });
   });
 
-  it("rejects a blank JD with 400 in Chinese without echoing the submitted values", async () => {
+  it("rejects a blank JD with 400 and its code without echoing the submitted values", async () => {
     const res = await handleGenerate(post({ ...body, jdText: "   ", templateId: "secret-template-id" }), fakeDeps());
     expect(res.status).toBe(400);
     const text = await res.text();
-    expect(JSON.parse(text).error).toMatch(/JD/);
+    expect(JSON.parse(text)).toMatchObject({ error: { code: "JD_EMPTY" }, issues: ["jdText"] });
     expect(text).not.toContain("secret-template-id");
   });
 
@@ -99,13 +100,16 @@ describe("handleGenerate", () => {
     const startRun = vi.fn();
     const res = await handleGenerate(post(body), fakeDeps({ settings: { source: async () => ({ LLM_MODEL_FAST: "f" }) }, startRun }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ missing: ["LLM_API_KEY", "LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"] });
+    expect(await res.json()).toMatchObject({
+      error: { code: "LLM_CONFIG_INCOMPLETE" }, missing: ["LLM_API_KEY", "LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"],
+    });
     expect(startRun).not.toHaveBeenCalled();
   });
 
   it("answers 404 when the template does not exist", async () => {
     const res = await handleGenerate(post(body), fakeDeps({ templateExists: async () => false }));
     expect(res.status).toBe(404);
+    expect((await res.json()).error).toEqual({ code: "GENERATE_TEMPLATE_NOT_FOUND" });
   });
 
   it("streams the run's events and ends with RUN_FINISHED", async () => {
@@ -134,19 +138,39 @@ describe("handleGenerate", () => {
     const res = await handleGenerate(post({ ...body, refine }), fakeDeps({ startRun: () => ({ ...workflow(), runtime: { runPlan: vi.fn(), runSingleTask } }) }));
     await readEvents(res);
     expect(runSingleTask).toHaveBeenCalledWith("refine-resume",
-      { ...body, currentTypstSource: "= Old", message: "更短一些" }, refine.history);
+      { ...body, language: "English", currentTypstSource: "= Old", message: "更短一些" }, refine.history);
+  });
+
+  it.each([
+    ["the zh cookie", { cookie: "locale=zh", "accept-language": "en-US" }, "Chinese"],
+    ["the en cookie", { cookie: "locale=en", "accept-language": "zh-CN" }, "English"],
+    ["no cookie and a Chinese browser", { "accept-language": "zh-CN,zh;q=0.9" }, "English"],
+    ["no cookie", {}, "English"],
+  ])("gives a generation the interface language of %s", async (_name, headers, language) => {
+    const runPlan = vi.fn().mockResolvedValue(succeededRun);
+    const startRun = () => ({ ...workflow(), runtime: { runPlan, runSingleTask: vi.fn() } });
+    await readEvents(await handleGenerate(post(body, headers), fakeDeps({ startRun })));
+    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...body, language }, { planningInput: { language } });
+  });
+
+  it("gives a refinement the interface language of the request", async () => {
+    const runSingleTask = vi.fn().mockResolvedValue(succeededRun);
+    const refine = { currentTypstSource: "= Old", message: "shorter" };
+    const startRun = () => ({ ...workflow(), runtime: { runPlan: vi.fn(), runSingleTask } });
+    await readEvents(await handleGenerate(post({ ...body, refine }, { cookie: "locale=en" }), fakeDeps({ startRun })));
+    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", { ...body, language: "English", ...refine }, []);
   });
 
   it("ends the stream with a failed RUN_FINISHED when the run throws", async () => {
     const startRun = () => workflow(async () => { throw new Error("boom"); });
     const events = await readEvents(await handleGenerate(post(body), fakeDeps({ startRun })));
-    expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED", data: { status: "failed", error: expect.stringContaining("boom") } });
+    expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED", data: { status: "failed", error: { code: "RUN_CRASHED", params: { detail: "boom" } } } });
   });
 
   it("ends the stream with a failed RUN_FINISHED when starting the run throws", async () => {
     const startRun = () => { throw new Error("no skills"); };
     const events = await readEvents(await handleGenerate(post(body), fakeDeps({ startRun })));
-    expect(events).toMatchObject([{ type: "RUN_FINISHED", data: { status: "failed", error: expect.stringContaining("no skills") } }]);
+    expect(events).toMatchObject([{ type: "RUN_FINISHED", data: { status: "failed", error: { code: "RUN_CRASHED", params: { detail: expect.stringContaining("no skills") } } } }]);
   });
 
   it("never sends the API key to the browser", async () => {

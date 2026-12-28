@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { AgentRuntime, ChatMessage, ResultMap, RunResult, TaskResult } from "@/lib/framework";
-import type { GenerationResult, TaskSummary } from "@/lib/generationEvents";
+import { errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "@/lib/errors";
+import type { GenerationNote, GenerationResult, TaskSummary } from "@/lib/generationEvents";
+import type { InterfaceLanguage } from "./interfaceLanguage";
 import { checkDocument, compiledSource, type TypstEngine } from "./typstCheck";
 
 export const PLAN_NAME = "resume-generation";
@@ -8,20 +10,19 @@ export const PLAN_NAME = "resume-generation";
 export const REFINE_SKILL = "refine-resume";
 const ANALYZE_JD_SKILL = "analyze-jd";
 /**
- * The framework's error for a task that used up its steps without an accepted submission (react.ts,
- * not exported). analyze-jd fails this way on purpose when the JD is missing, unreadable or not a JD;
- * every other task error (model call, timeout, crash) is shown as it is.
+ * The framework's error code for a task that used up its steps without an accepted submission (react.ts).
+ * analyze-jd fails this way on purpose when the JD is missing, unreadable or not a JD; every other task
+ * error (model call, timeout, crash) is shown as it is.
  */
-const REJECTED_SUBMISSION_ERROR = "步数用尽且未提交合格的结果。";
+const REJECTED_SUBMISSION_CODE: ErrorCode = "TASK_STEPS_EXHAUSTED";
 const REVIEW_SKILL = "review-resume";
 
-export const URL_UNREADABLE_ERROR = "无法读取该链接的内容,请改为直接粘贴 JD 文本。";
-export const NO_JD_TEXT_ERROR = "没有提供 JD 正文,请粘贴 JD 文本或链接。";
-export const NOT_A_JD_ERROR = "无法从这段文字里识别出职位描述,请确认粘贴的是完整的 JD。";
-const BAD_OUTPUT_ERROR = "生成结果的格式不正确,无法取出简历源码。";
-const REVIEW_SKIPPED_NOTE = "已跳过检查结果(流程里没有成功的 review-resume 任务)。";
 
-export type GenerationInput = { jdText: string; jdIsUrl: boolean; templateId: string };
+/**
+ * The run input every task of the run reads. `language` is the interface language: what the skills write
+ * their user-visible text in (never the resume, whose language follows the saved data and the JD).
+ */
+export type GenerationInput = { jdText: string; jdIsUrl: boolean; templateId: string; language: InterfaceLanguage };
 export type RefineInput = GenerationInput & { currentTypstSource: string; message: string };
 export type WorkflowDeps = {
   runtime: Pick<AgentRuntime, "runPlan" | "runSingleTask">;
@@ -35,10 +36,6 @@ const resumeOutputSchema = z.object({
   explanation: z.string().default(""),
 });
 const reviewOutputSchema = z.object({ issues: z.array(z.string()) });
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 function sortedEntries(resultMap: ResultMap): Array<[number, TaskResult]> {
   return [...resultMap.entries()].sort(([a], [b]) => a - b);
@@ -62,27 +59,27 @@ function taskOutput<T>(resultMap: ResultMap, skill: string, schema: z.ZodType<T>
 }
 
 /**
- * The error shown for a failed run. When analyze-jd was rejected (it fails on purpose when the JD is
- * missing, unreadable or not a JD), the user gets a fixed message for the kind of input; any other
- * analyze-jd error (e.g. the model call failed) is shown as it is.
+ * The error of a failed run. When analyze-jd was rejected (it fails on purpose when the JD is missing,
+ * unreadable or not a JD), the user gets a fixed code for the kind of input; any other analyze-jd error
+ * (e.g. the model call failed) is shown as it is.
  */
-export function failureMessage(
-  runError: string | undefined, resultMap: ResultMap, input: Pick<GenerationInput, "jdText" | "jdIsUrl">,
-): string {
+export function failureError(
+  runError: ErrorInfo | undefined, resultMap: ResultMap, input: Pick<GenerationInput, "jdText" | "jdIsUrl">,
+): ErrorInfo {
   const analysis = sortedEntries(resultMap).find(([, r]) => r.skill === ANALYZE_JD_SKILL && r.status === "failed")?.[1];
-  if (!analysis) return runError ?? "运行失败。";
-  if (analysis.error !== REJECTED_SUBMISSION_ERROR) return analysis.error ?? runError ?? "运行失败。";
-  if (input.jdIsUrl) return URL_UNREADABLE_ERROR;
-  return input.jdText.trim() === "" ? NO_JD_TEXT_ERROR : NOT_A_JD_ERROR;
+  if (!analysis) return runError ?? errorInfo("RUN_FAILED");
+  if (analysis.error?.code !== REJECTED_SUBMISSION_CODE) return analysis.error ?? runError ?? errorInfo("RUN_FAILED");
+  if (input.jdIsUrl) return errorInfo("JD_URL_UNREADABLE");
+  return errorInfo(input.jdText.trim() === "" ? "JD_TEXT_MISSING" : "JD_NOT_RECOGNIZED");
 }
 
-function reviewNotes(run: RunResult): string[] {
+function reviewNotes(run: RunResult): GenerationNote[] {
   try {
     const review = taskOutput(run.resultMap, REVIEW_SKILL, reviewOutputSchema);
-    if (!review) return [REVIEW_SKIPPED_NOTE];
-    return review.issues.length > 0 ? [`检查发现的问题:\n${review.issues.map((i) => `- ${i}`).join("\n")}`] : [];
+    if (!review) return [{ key: "reviewSkipped" }];
+    return review.issues.length > 0 ? [{ key: "reviewIssues", items: review.issues }] : [];
   } catch (err) {
-    return [`整理检查结果出错:${errorMessage(err)}`];
+    return [{ key: "reviewFailed", items: [errorDetail(err)] }];
   }
 }
 
@@ -91,38 +88,41 @@ async function finalize(
 ): Promise<GenerationResult> {
   const tasks = summarizeTasks(run.resultMap);
   const usage = run.usage;
-  const failed = (error: string): GenerationResult => ({ status: "failed", error, pageCount: null, fillRatio: null, usage, tasks });
-  if (run.status === "failed") return failed(failureMessage(run.error, run.resultMap, options.input));
+  const failed = (error: ErrorInfo): GenerationResult => ({ status: "failed", error, pageCount: null, fillRatio: null, usage, tasks });
+  if (run.status === "failed") return failed(failureError(run.error, run.resultMap, options.input));
 
   const parsed = resumeOutputSchema.safeParse(run.output);
-  if (!parsed.success) return failed(BAD_OUTPUT_ERROR);
+  if (!parsed.success) return failed(errorInfo("RESUME_OUTPUT_INVALID"));
   const resume = parsed.data;
 
   let typstSource = resume.typstSource;
   let pageCount: number | null = null;
   let fillRatio: number | null = null;
-  const notes: string[] = [];
+  const notes: GenerationNote[] = [];
   try {
     const check = await checkDocument(resume.typstSource, deps.engine);
     typstSource = compiledSource(resume.typstSource, check);
     pageCount = check.pageCount;
     fillRatio = check.fillRatio;
-    if (!check.ok) notes.push(`最终源码未能编译:${check.errors.join(";")}`);
+    if (!check.ok) notes.push({ key: "compileFailed", items: check.errors });
   } catch (err) {
-    notes.push(`编译检查出错:${errorMessage(err)}`);
+    notes.push({ key: "compileCheckFailed", items: [errorDetail(err)] });
   }
   if (options.flowChecks) notes.push(...reviewNotes(run));
 
-  const explanation = [resume.explanation, ...notes].filter((part) => part.length > 0).join("\n\n");
   return {
-    status: "succeeded", typstSource, company: resume.company, role: resume.role, explanation,
+    status: "succeeded", typstSource, company: resume.company, role: resume.role, explanation: resume.explanation, notes,
     pageCount, fillRatio, usage, tasks,
   };
 }
 
-/** Runs the built-in resume-generation plan and post-processes its result. Never rejects. */
+/**
+ * Runs the built-in resume-generation plan and post-processes its result. Never rejects.
+ * The planner writes the task titles the user sees, so it is given the language too; a plan cached for
+ * one language is not reused for another.
+ */
 export async function runGeneration(input: GenerationInput, deps: WorkflowDeps): Promise<GenerationResult> {
-  const run = await deps.runtime.runPlan(PLAN_NAME, input);
+  const run = await deps.runtime.runPlan(PLAN_NAME, input, { planningInput: { language: input.language } });
   return finalize(run, deps, { flowChecks: true, input });
 }
 

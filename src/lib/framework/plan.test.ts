@@ -10,37 +10,43 @@ describe("validatePlan", () => {
   });
 
   it("rejects a dependency cycle", () => {
-    expect(validatePlan({ tasks: [task(1, [2]), task(2, [1])] })).toEqual([expect.stringContaining("cycle")]);
+    expect(validatePlan({ tasks: [task(1, [2]), task(2, [1])] })).toEqual([{ code: "PLAN_DEPENDENCY_CYCLE", params: { tasks: "1, 2" } }]);
   });
 
   it("lists only the tasks left in the cycle", () => {
     const errors = validatePlan({ tasks: [task(1), task(2, [3]), task(3, [2])] });
-    expect(errors).toEqual([expect.stringContaining("2, 3")]);
+    expect(errors).toEqual([{ code: "PLAN_DEPENDENCY_CYCLE", params: { tasks: "2, 3" } }]);
   });
 
   it("rejects a dependency on a task that does not exist", () => {
-    expect(validatePlan({ tasks: [task(1, [5])] })).toEqual([expect.stringContaining("5")]);
+    expect(validatePlan({ tasks: [task(1, [5])] })).toEqual([
+      { code: "PLAN_TASK_DEPENDS_ON_MISSING_TASK", params: { index: 1, dependency: 5 } },
+    ]);
   });
 
   it("rejects indices that are not 1..n", () => {
-    expect(validatePlan({ tasks: [task(1), task(3)] })).not.toEqual([]);
+    expect(validatePlan({ tasks: [task(1), task(3)] })).toEqual([
+      { code: "PLAN_TASK_INDEX_MISSING", params: { total: 2, index: 2 } },
+      { code: "PLAN_TASK_INDEX_OUT_OF_RANGE", params: { index: 3, total: 2 } },
+    ]);
   });
 
   it("rejects an empty plan and a plan over the task limit", () => {
-    expect(validatePlan({ tasks: [] })).not.toEqual([]);
+    expect(validatePlan({ tasks: [] })).toEqual([{ code: "PLAN_TASK_COUNT_OUT_OF_RANGE", params: { max: MAX_PLAN_TASKS, count: 0 } }]);
     const tooMany = Array.from({ length: MAX_PLAN_TASKS + 1 }, (_, i) => task(i + 1));
-    expect(validatePlan({ tasks: tooMany })).not.toEqual([]);
+    expect(validatePlan({ tasks: tooMany }).map((e) => e.code)).toEqual(["PLAN_TASK_COUNT_OUT_OF_RANGE"]);
   });
 
   it("rejects self and duplicate dependencies", () => {
-    expect(validatePlan({ tasks: [task(1, [1])] })).not.toEqual([]);
-    expect(validatePlan({ tasks: [task(1), task(2, [1, 1])] })).not.toEqual([]);
+    expect(validatePlan({ tasks: [task(1, [1])] })).toEqual([{ code: "PLAN_TASK_DEPENDS_ON_ITSELF", params: { index: 1 } }]);
+    expect(validatePlan({ tasks: [task(1), task(2, [1, 1])] })).toEqual([
+      { code: "PLAN_TASK_DEPENDENCY_REPEATED", params: { index: 2, dependency: 1 } },
+    ]);
   });
 
   it("skips cycle detection when an earlier check fails", () => {
     const errors = validatePlan({ tasks: [task(1, [2, 9]), task(2, [1])] });
-    expect(errors.some((e) => e.includes("cycle"))).toBe(false);
-    expect(errors).not.toEqual([]);
+    expect(errors.map((e) => e.code)).toEqual(["PLAN_TASK_DEPENDS_ON_MISSING_TASK"]);
   });
 });
 

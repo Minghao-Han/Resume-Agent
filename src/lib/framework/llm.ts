@@ -1,10 +1,12 @@
 import OpenAI from "openai";
 import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
 import { z } from "zod";
+import { AppError, errorDetail, errorInfo, type ErrorInfo } from "../errors";
 import type { LlmConfig } from "./config";
 import type { LlmToolSpec, ModelTier } from "./types";
 
-export type LlmToolCall = { id: string; name: string; args: unknown; argsError?: string };
+/** `argsError` is set when the arguments could not be read; the model is told its English text. */
+export type LlmToolCall = { id: string; name: string; args: unknown; argsError?: ErrorInfo };
 export type LlmMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
@@ -19,7 +21,6 @@ export type ChatCompletionsApi = {
   chat: { completions: { create(body: Record<string, unknown>): Promise<unknown> } };
 };
 
-const UNRECOGNIZED_REPLY_ERROR = "模型返回的内容无法识别。";
 const SCRUBBED_KEY = "***";
 
 const completionSchema = z.object({
@@ -76,7 +77,7 @@ function parseToolCall(call: { id: string; function: { name: string; arguments: 
       id: call.id,
       name: call.function.name,
       args: undefined,
-      argsError: `The tool arguments are not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      argsError: errorInfo("TOOL_ARGUMENTS_NOT_JSON", { detail: errorDetail(error) }),
     };
   }
 }
@@ -139,7 +140,7 @@ export class OpenAiLlmClient implements LlmClient {
       }
     }
     const result = completionSchema.safeParse(reply);
-    if (!result.success) throw new Error(UNRECOGNIZED_REPLY_ERROR);
+    if (!result.success) throw new AppError("MODEL_REPLY_UNRECOGNIZED");
     const parsed = result.data;
     const message = parsed.choices[0].message;
     return {

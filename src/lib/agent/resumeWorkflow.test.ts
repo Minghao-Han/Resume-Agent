@@ -1,14 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
+import { errorInfo, type ErrorInfo } from "@/lib/errors";
 import type { RunResult, TaskResult, TaskStatus } from "@/lib/framework";
 import { generationResultSchema } from "@/lib/generationEvents";
 import type { TypstEngine } from "./typstCheck";
 import { sanitizeGeneratedTypst } from "./typstOutput";
 import {
-  failureMessage, NO_JD_TEXT_ERROR, NOT_A_JD_ERROR, runGeneration, runRefine, summarizeTasks, URL_UNREADABLE_ERROR,
-  type WorkflowDeps,
+  failureError, runGeneration, runRefine, summarizeTasks, type GenerationInput, type WorkflowDeps,
 } from "./resumeWorkflow";
 
-function taskResult(skill: string, output?: unknown, status: TaskStatus = "succeeded", error?: string): TaskResult {
+function taskResult(skill: string, output?: unknown, status: TaskStatus = "succeeded", error?: ErrorInfo): TaskResult {
   return {
     status, title: `任务 ${skill}`, skill, durationMs: 10, inputTokens: 3, outputTokens: 2, steps: 1,
     ...(output === undefined ? {} : { output }),
@@ -47,19 +47,28 @@ const fullMap: Array<[number, TaskResult]> = [
   [4, taskResult("review-resume", { issues: ["工作经历一节没有使用模板的 work 函数"] })],
 ];
 /** The framework's error for a task that ran out of steps without an accepted submission. */
-const REJECTED = "步数用尽且未提交合格的结果。";
-const input = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1" };
+const REJECTED = errorInfo("TASK_STEPS_EXHAUSTED");
+const SKIPPED = errorInfo("TASK_SKIPPED", { index: 1 });
+const MODEL_FAILED = errorInfo("MODEL_CALL_FAILED", { detail: "connect ECONNREFUSED" });
+const input: GenerationInput = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1", language: "Chinese" };
 
 describe("runGeneration", () => {
+  it.each(["Chinese", "English"] as const)("gives the %s interface language to every task and to the planner", async (language) => {
+    const runPlan = vi.fn().mockResolvedValue(runResult(fullMap));
+    await runGeneration({ ...input, language }, { ...deps(runResult([])), runtime: { runPlan, runSingleTask: vi.fn() } });
+    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...input, language }, { planningInput: { language } });
+  });
+
   it("returns the resume with page info and the review issues", async () => {
     const result = await runGeneration(input, deps(runResult(fullMap)));
     expect(result).toMatchObject({ status: "succeeded", company: "Acme", role: "Backend Engineer", pageCount: 1, fillRatio: 0.91 });
-    expect(result.explanation).toBe("选了两段后端经历。\n\n检查发现的问题:\n- 工作经历一节没有使用模板的 work 函数");
+    expect(result.explanation).toBe("选了两段后端经历。");
+    expect(result.notes).toEqual([{ key: "reviewIssues", items: ["工作经历一节没有使用模板的 work 函数"] }]);
   });
 
-  it("adds no keyword coverage note", async () => {
-    const result = await runGeneration(input, deps(runResult(fullMap)));
-    expect(result.explanation).not.toContain("关键词");
+  it("adds no note when the review found nothing", async () => {
+    const clean = fullMap.map(([index, r]): [number, TaskResult] => [index, r.skill === "review-resume" ? taskResult("review-resume", { issues: [] }) : r]);
+    expect((await runGeneration(input, deps(runResult(clean)))).notes).toEqual([]);
   });
 
   it("returns the submitted source unchanged when the automatic fixes change nothing", async () => {
@@ -81,34 +90,34 @@ describe("runGeneration", () => {
   it("notes the skipped review when the flow has no review task", async () => {
     const result = await runGeneration(input, deps(runResult([[1, taskResult("generate-resume", resume)]])));
     expect(result.status).toBe("succeeded");
-    expect(result.explanation).toContain("已跳过检查结果");
+    expect(result.notes).toEqual([{ key: "reviewSkipped" }]);
   });
 
   it("treats a review task with a malformed output as not succeeded", async () => {
     const map: Array<[number, TaskResult]> = [[1, taskResult("generate-resume", resume)], [2, taskResult("review-resume", { issues: "x" })]];
     const result = await runGeneration(input, deps(runResult(map)));
-    expect(result.explanation).toContain("已跳过检查结果");
+    expect(result.notes).toEqual([{ key: "reviewSkipped" }]);
   });
 
   it("returns a failed result with the task list when the run fails", async () => {
-    const failed = { ...runResult([[5, taskResult("generate-resume", undefined, "failed")]]), status: "failed" as const, output: undefined, error: "任务 5 失败" };
+    const failed = { ...runResult([[5, taskResult("generate-resume", undefined, "failed")]]), status: "failed" as const, output: undefined, error: errorInfo("TASK_FAILED") };
     expect(await runGeneration(input, deps(failed))).toMatchObject({
-      status: "failed", error: "任务 5 失败", pageCount: null, tasks: [{ index: 5, status: "failed" }],
+      status: "failed", error: { code: "TASK_FAILED" }, pageCount: null, tasks: [{ index: 5, status: "failed" }],
     });
   });
 
   it("tells the user to paste the JD text when the analysis of a link was rejected", async () => {
     const map: Array<[number, TaskResult]> = [
       [1, taskResult("analyze-jd", undefined, "failed", REJECTED)],
-      [3, taskResult("generate-resume", undefined, "skipped", "因任务 1 失败而跳过。")],
+      [3, taskResult("generate-resume", undefined, "skipped", SKIPPED)],
     ];
-    const failed = runResult(map, { status: "failed", output: undefined, error: "因任务 1 失败而跳过。" });
-    expect((await runGeneration(input, deps(failed))).error).toBe(URL_UNREADABLE_ERROR);
+    const failed = runResult(map, { status: "failed", output: undefined, error: SKIPPED });
+    expect((await runGeneration(input, deps(failed))).error).toEqual({ code: "JD_URL_UNREADABLE" });
   });
 
   it("fails when the output task's result is not a resume", async () => {
     const odd = runResult([[1, taskResult("generate-resume", { text: "oops" })]]);
-    expect(await runGeneration(input, deps(odd))).toMatchObject({ status: "failed", error: expect.stringContaining("格式") });
+    expect(await runGeneration(input, deps(odd))).toMatchObject({ status: "failed", error: { code: "RESUME_OUTPUT_INVALID" } });
   });
 
   // Review Focus 4
@@ -116,7 +125,8 @@ describe("runGeneration", () => {
     const broken = { ...deps(runResult(fullMap)), engine: engine({ compileToSvg: async () => { throw new Error("unclosed delimiter"); } }) };
     const result = await runGeneration(input, broken);
     expect(result).toMatchObject({ status: "succeeded", pageCount: null, fillRatio: null });
-    expect(result.explanation).toContain("unclosed delimiter");
+    expect(result.explanation).toBe("选了两段后端经历。");
+    expect(result.notes?.[0]).toEqual({ key: "compileFailed", items: [expect.stringContaining("unclosed delimiter")] });
   });
 
   it("reports a page count above one as a fact without failing", async () => {
@@ -138,30 +148,33 @@ describe("summarizeTasks", () => {
   });
 });
 
-describe("failureMessage", () => {
-  const analysisFailed = (error?: string) => new Map([[1, taskResult("analyze-jd", undefined, "failed", error)]]);
+describe("failureError", () => {
+  const analysisFailed = (error?: ErrorInfo) => new Map([[1, taskResult("analyze-jd", undefined, "failed", error)]]);
   const link = { jdText: "https://jobs.example.com/1", jdIsUrl: true };
 
   it("tells the user to paste the text when the analysis of a link was rejected", () => {
-    expect(failureMessage("因任务 1 失败而跳过。", analysisFailed(REJECTED), link)).toBe(URL_UNREADABLE_ERROR);
+    expect(failureError(SKIPPED, analysisFailed(REJECTED), link)).toEqual({ code: "JD_URL_UNREADABLE" });
   });
 
   it("tells the user the JD text is missing when the pasted text was empty", () => {
-    expect(failureMessage("x", analysisFailed(REJECTED), { jdText: "  ", jdIsUrl: false })).toBe(NO_JD_TEXT_ERROR);
+    expect(failureError(SKIPPED, analysisFailed(REJECTED), { jdText: "  ", jdIsUrl: false })).toEqual({ code: "JD_TEXT_MISSING" });
   });
 
   it("tells the user the pasted text is not a JD when its analysis was rejected", () => {
-    expect(failureMessage("x", analysisFailed(REJECTED), { jdText: "请登录后继续", jdIsUrl: false })).toBe(NOT_A_JD_ERROR);
+    expect(failureError(SKIPPED, analysisFailed(REJECTED), { jdText: "请登录后继续", jdIsUrl: false })).toEqual({ code: "JD_NOT_RECOGNIZED" });
   });
 
   it("keeps the model error of a failed analysis instead of a JD message", () => {
-    expect(failureMessage("因任务 1 失败而跳过。", analysisFailed("模型调用失败:connect ECONNREFUSED"), link))
-      .toBe("模型调用失败:connect ECONNREFUSED");
+    expect(failureError(SKIPPED, analysisFailed(MODEL_FAILED), link)).toEqual(MODEL_FAILED);
   });
 
   it("keeps the run error when the analysis did not fail", () => {
-    const map = new Map([[1, taskResult("analyze-jd", { role: "x" })], [3, taskResult("generate-resume", undefined, "failed", "x")]]);
-    expect(failureMessage("任务失败", map, link)).toBe("任务失败");
+    const map = new Map([[1, taskResult("analyze-jd", { role: "x" })], [3, taskResult("generate-resume", undefined, "failed", MODEL_FAILED)]]);
+    expect(failureError(errorInfo("TASK_FAILED"), map, link)).toEqual({ code: "TASK_FAILED" });
+  });
+
+  it("falls back to RUN_FAILED when the run gave no error", () => {
+    expect(failureError(undefined, new Map(), link)).toEqual({ code: "RUN_FAILED" });
   });
 });
 
@@ -173,5 +186,6 @@ describe("runRefine", () => {
     const result = await runRefine(refine, history, { ...deps(runResult([])), runtime: { runPlan: vi.fn(), runSingleTask } });
     expect(runSingleTask).toHaveBeenCalledWith("refine-resume", refine, history);
     expect(result.explanation).toBe("选了两段后端经历。");
+    expect(result.notes).toEqual([]);
   });
 });

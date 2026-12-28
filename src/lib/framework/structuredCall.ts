@@ -1,10 +1,11 @@
+import { englishErrorText, errorInfo, type ErrorInfo } from "../errors";
 import type { LlmClient, LlmMessage } from "./llm";
 import type { LlmToolSpec, ModelTier, Usage } from "./types";
 
 /** Default number of attempts for planning and skill resolution. */
 export const DEFAULT_MAX_ATTEMPTS = 3;
 
-export type ParseResult<T> = { ok: true; value: T } | { ok: false; problems: string[] };
+export type ParseResult<T> = { ok: true; value: T } | { ok: false; problems: ErrorInfo[] };
 
 export type StructuredCallInput<T> = {
   llm: LlmClient;
@@ -13,15 +14,16 @@ export type StructuredCallInput<T> = {
   user: string;
   /** The single tool the model is forced to call to submit its answer. */
   tool: LlmToolSpec;
-  /** Validates the submitted args; problems are fed back to the model on failure. */
+  /** Validates the submitted args; on failure the English text of the problems is fed back to the model. */
   parse(args: unknown): ParseResult<T>;
   maxAttempts: number;
   /** Builds the error thrown when every attempt fails, from the last attempt's problems. */
-  toError(problems: string[]): Error;
+  toError(problems: ErrorInfo[]): Error;
 };
 
-function formatProblems(toolName: string, problems: string[]): string {
-  return `The submission is invalid. Fix it and call ${toolName} again:\n${problems.map((p) => `- ${p}`).join("\n")}`;
+/** The model reads this: always English, whatever the interface language. */
+function formatProblems(toolName: string, problems: ErrorInfo[]): string {
+  return `The submission is invalid. Fix it and call ${toolName} again:\n${problems.map((p) => `- ${englishErrorText(p)}`).join("\n")}`;
 }
 
 /**
@@ -37,7 +39,7 @@ export async function callStructuredTool<T>(input: StructuredCallInput<T>): Prom
     { role: "user", content: input.user },
   ];
   const usage: Usage = { inputTokens: 0, outputTokens: 0 };
-  let problems: string[] = [];
+  let problems: ErrorInfo[] = [];
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const response = await llm.complete({ tier, messages: [...messages], tools: [tool], forceTool: tool.name });
@@ -46,7 +48,7 @@ export async function callStructuredTool<T>(input: StructuredCallInput<T>): Prom
 
     const submitted = response.toolCalls.find((call) => call.name === tool.name);
     if (!submitted) {
-      problems = [`Did not call ${tool.name} to submit the result`];
+      problems = [errorInfo("SUBMISSION_TOOL_NOT_CALLED", { tool: tool.name })];
     } else if (submitted.argsError) {
       problems = [submitted.argsError];
     } else {

@@ -1,13 +1,11 @@
 import { z } from "zod";
 import { DEFAULT_LOCAL_URL, databaseSource, selectDatabase, type EnvSource } from "@/lib/database/core.mjs";
 import { tursoUrlProblem } from "@/lib/database/url.mjs";
+import { errorInfo, type ErrorInfo } from "@/lib/errors";
 import { parseEnv, updateEnv } from "./envFile";
 import type { EnvFileFs } from "./llmSettings";
 
 export type DatabaseSettingsInput = { tursoUrl: string; authToken: string };
-
-/** The message a refused URL gets; generic, so the 400 response never repeats what was sent. */
-export const TURSO_URL_ERROR = "数据库地址只支持 libsql://、https:// 或 wss:// 开头,且不能带账号、查询参数或 #。";
 
 // A quote or a control character (including a newline) would corrupt or inject lines into the env file.
 const safeText = z.string().trim().refine((value) => !/['\p{Cc}]/u.test(value));
@@ -24,8 +22,8 @@ export type DatabaseSettingsView = {
   /** Which database the app uses right now, from the saved configuration. */
   active: "local" | "turso" | "invalid";
   localUrl: string;
-  /** Why the saved Turso URL cannot be used; empty unless `active` is "invalid". */
-  configError: string;
+  /** Why the saved Turso URL cannot be used; null unless `active` is "invalid". */
+  configError: ErrorInfo | null;
 };
 
 const MIN_TOKEN_LENGTH_FOR_HINT = 12;
@@ -53,7 +51,7 @@ export class DatabaseSettingsStore {
       authTokenLast4: token.length >= MIN_TOKEN_LENGTH_FOR_HINT ? token.slice(-4) : "",
       active: selection.kind,
       localUrl: source.DATABASE_URL ?? DEFAULT_LOCAL_URL,
-      configError: selection.kind === "invalid" ? selection.error : "",
+      configError: selection.kind === "invalid" ? errorInfo(selection.code) : null,
     };
   }
 

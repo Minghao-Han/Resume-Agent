@@ -10,10 +10,10 @@
 |---|---|---|
 | planning | `planning` | 告诉模型怎样把一段自然语言流程拆成任务(plan)。 |
 | plan | `resume-generation` | 用自然语言写的"按 JD 生成简历"流程。`outputSkill` 指定由哪个 step skill 给出最终结果(`generate-resume`)。 |
-| step | `analyze-jd`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume`、`extract-highlights`、`assistant` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill;`assistant` 是右下角助手抽屉每一轮所跑的 skill。 |
+| step | `analyze-jd`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume`、`extract-highlights`、`assistant` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill;`assistant` 是助手抽屉(点导航栏的"助手"按钮打开)每一轮所跑的 skill。 |
 | knowledge | `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`、`star-q-extraction`、`resume-highlight-extraction` | 写作知识。step skill 在 `references` 里列出它们,正文会附在该 step skill 的 system prompt 后面。后两份(STAR-Q 拆分、找亮点与核实)只给 `extract-highlights` 用。 |
 
-**怎样改**:最简单的是在右下角的助手抽屉里用对话让它改(见下文「助手抽屉」);也可以手动改文件。安装版不要直接改这里的文件(升级时会被覆盖)。把要改的 skill 目录整个复制到数据目录(`RESUME_AGENT_DATA_DIR`)的 `skills/` 下再改;数据目录里的 skill 与内置 skill 同名时,数据目录里的那份生效。从源码运行且没有设置数据目录时,数据目录就是仓库根目录,直接改这里即可。
+**怎样改**:最简单的是点导航栏的"助手"按钮,在助手抽屉里用对话让它改(见下文「助手抽屉」);也可以手动改文件。安装版不要直接改这里的文件(升级时会被覆盖)。把要改的 skill 目录整个复制到数据目录(`RESUME_AGENT_DATA_DIR`)的 `skills/` 下再改;数据目录里的 skill 与内置 skill 同名时,数据目录里的那份生效。从源码运行且没有设置数据目录时,数据目录就是仓库根目录,直接改这里即可。
 
 模型在规划时为流程里没有现成 skill 的步骤生成的新 skill 放在数据目录的 `skills/generated/` 下,不会覆盖人写的 skill。
 
@@ -66,13 +66,13 @@
 
 ## 经历提取(`extract-highlights`)怎么改
 
-经历页点"提取 Highlights"或在对话里发消息时,应用总是跑 `extract-highlights` 这一个 skill(名字写在代码里),不经过规划。
+经历页点"提炼亮点"(已有亮点时是"重新提炼")或在对话里发消息时,应用总是跑 `extract-highlights` 这一个 skill(名字写在代码里),不经过规划。
 
-- **换模型档位**:改 `extract-highlights/skill.json` 的 `modelTier`(`fast`、`standard`、`strong`,对应设置页的快/中/强档模型)。默认是 `strong`。
+- **换模型档位**:改 `extract-highlights/skill.json` 的 `modelTier`(`fast`、`standard`、`strong`,对应设置页的快速 / 标准 / 强模型)。默认是 `strong`。
 - **步数**:`maxSteps` 默认 3。这个 skill 没有工具,一次合格的提交一步就结束,多出的步数只用来在提交格式不合格时重试。
 - **提取的规矩**(怎么拆亮点、怎么量化、怎么写技能名):改 `star-q-extraction/SKILL.md` 和 `resume-highlight-extraction/SKILL.md`;bullet 的写法在 `resume-bullet-writing/SKILL.md`,它同时影响生成简历。
 - **每轮的做法和回复的内容**:改 `extract-highlights/SKILL.md`。
-- **已经写好的 bullet 原样保留**:点"提取 Highlights"时,模型先按固定规则判断原文:一行一条、一句话说一件事、以动作或名词短语开头、可以直接贴进简历的,算"写好的 bullet",每条变成一个亮点,`resumeBullet` 一字不改(只去掉行首的列表符号和多余空白,把折行接回一行),只根据这句话补标题和 STAR-Q,原文没说的留空;成段的叙述、日志、笔记才走完整的提取和改写。两种混在一起时分别处理,只补充某条 bullet 的叙述只用来补那条的 STAR-Q,不改它的 bullet。之后在对话里,保留下来的 bullet 只有你明确要求改写时才会改。要改这个行为,改 `extract-highlights/SKILL.md` 第 3 步里的这一句(以及同一步里"finished bullet"的判断标准):
+- **已经写好的 bullet 原样保留**:点"提炼亮点"时,模型先按固定规则判断原文:一行一条、一句话说一件事、以动作或名词短语开头、可以直接贴进简历的,算"写好的 bullet",每条变成一个亮点,`resumeBullet` 一字不改(只去掉行首的列表符号和多余空白,把折行接回一行),只根据这句话补标题和 STAR-Q,原文没说的留空;成段的叙述、日志、笔记才走完整的提取和改写。两种混在一起时分别处理,只补充某条 bullet 的叙述只用来补那条的 STAR-Q,不改它的 bullet。之后在对话里,保留下来的 bullet 只有你明确要求改写时才会改。要改这个行为,改 `extract-highlights/SKILL.md` 第 3 步里的这一句(以及同一步里"finished bullet"的判断标准):
 
    ```
    Set `resumeBullet` to the bullet's text copied character for character: remove only the leading list marker and the whitespace around the text, and join an item that was hard-wrapped across several lines back into one line with single spaces; change nothing else.
@@ -82,7 +82,7 @@
 
 ## 助手抽屉(`assistant`)
 
-右下角的助手抽屉每一轮都跑 `assistant` 这一个 skill(名字写在代码里),用「设置」页的强档模型。它是**唯一**能改 skill 文件的地方:它有四个只属于它的工具(列出、读取、写入、删除 skill),生成、修改、经历提取的运行里没有这些工具,生成的 skill 也用不了。
+助手抽屉(点导航栏的"助手"按钮打开)每一轮都跑 `assistant` 这一个 skill(名字写在代码里),用「设置」页的强模型。它是**唯一**能改 skill 文件的地方:它有四个只属于它的工具(列出、读取、写入、删除 skill),生成、修改、经历提取的运行里没有这些工具,生成的 skill 也用不了。
 
 - **写到哪**:从源码运行且没有设置数据目录时,直接改这个目录;安装版写到数据目录的 `skills/`,改内置 skill 时在那里放一份同名副本(取代内置的那份,内置文件不动),删掉副本就恢复内置版本。
 - **写入前的检查**:skill 名只能用小写字母、数字、`-`、`_`(最长 64 个字符,不能叫 `generated`);`skill.json` 的 `name` 必须等于目录名;拼出的 skill 必须能被加载(格式、结果格式是 object、工具存在、`toolArgs` 合法、引用的 knowledge 存在),并且不能弄坏别的 skill。不通过就什么都不写。`SKILL.md` 最多 14000 字符,`skill.json` 最多 4000 字符。

@@ -75,11 +75,11 @@ describe("handleAssistant", () => {
     expect((await handleAssistant(post(body, { "content-type": "text/plain" }), fakeDeps())).status).toBe(415);
   });
 
-  it("rejects an invalid body with 400 in Chinese without echoing the submitted values", async () => {
+  it("rejects an invalid body with 400 and its code without echoing the submitted values", async () => {
     const res = await handleAssistant(post({ message: "secret-text", mentionedSkills: ["Secret Name"] }), fakeDeps());
     const text = await res.text();
     expect([res.status, JSON.parse(text).error, text.includes("secret-text") || text.includes("Secret Name")])
-      .toEqual([400, "请求内容不合法。", false]);
+      .toEqual([400, { code: "INVALID_REQUEST" }, false]);
   });
 
   it("answers 400 with the missing settings and starts nothing", async () => {
@@ -103,13 +103,25 @@ describe("handleAssistant", () => {
     const history = [{ role: "assistant", content: "上一轮的回复" }];
     const chat = { message: "把它改成快档", mentionedSkills: ["analyze-jd"], history };
     await readEvents(await handleAssistant(post(chat), fakeDeps({ startRun: () => ({ runtime: { runSingleTask } }) })));
-    expect(runSingleTask).toHaveBeenCalledWith("assistant", { message: "把它改成快档", mentionedSkills: ["analyze-jd"] }, history);
+    expect(runSingleTask).toHaveBeenCalledWith("assistant",
+      { message: "把它改成快档", mentionedSkills: ["analyze-jd"], language: "English" }, history);
+  });
+
+  it.each([
+    ["the zh cookie", { cookie: "locale=zh", "accept-language": "en-US" }, "Chinese"],
+    ["the en cookie", { cookie: "locale=en", "accept-language": "zh-CN" }, "English"],
+    ["no cookie and a Chinese browser", { "accept-language": "zh-CN,zh;q=0.9" }, "English"],
+    ["no cookie", {}, "English"],
+  ])("gives the model the interface language of %s", async (_name, headers, language) => {
+    const runSingleTask = vi.fn().mockResolvedValue(succeededRun);
+    await readEvents(await handleAssistant(post(body, headers), fakeDeps({ startRun: () => ({ runtime: { runSingleTask } }) })));
+    expect(runSingleTask).toHaveBeenCalledWith("assistant", expect.objectContaining({ language }), []);
   });
 
   it("ends the stream with a failed RUN_FINISHED when the run throws", async () => {
     const startRun = () => workflow(async () => { throw new Error("boom"); });
     const events = await readEvents(await handleAssistant(post(body), fakeDeps({ startRun })));
-    expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED", data: { status: "failed", error: expect.stringContaining("boom") } });
+    expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED", data: { status: "failed", error: { code: "RUN_CRASHED", params: { detail: "boom" } } } });
   });
 
   it("never sends the API key to the browser", async () => {

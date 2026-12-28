@@ -3,7 +3,7 @@ import { GenerateError, streamGeneration, streamRun } from "./generateClient";
 import type { GenerationResult } from "./generationEvents";
 
 const failedResult: GenerationResult = {
-  status: "failed", error: "规划失败", pageCount: null, fillRatio: null,
+  status: "failed", error: { code: "PLANNING_TIMED_OUT" }, pageCount: null, fillRatio: null,
   usage: { durationMs: 1, inputTokens: 0, outputTokens: 0 }, tasks: [],
 };
 
@@ -57,21 +57,35 @@ describe("streamGeneration", () => {
   });
 
   it("rejects with the missing settings on a 400", async () => {
-    const res = Response.json({ error: "模型配置不完整,请先到设置页面填写。", missing: ["LLM_API_KEY"] }, { status: 400 });
+    const res = Response.json({ error: { code: "LLM_CONFIG_INCOMPLETE" }, message: "x", missing: ["LLM_API_KEY"] }, { status: 400 });
     await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toMatchObject({
-      status: 400, missing: ["LLM_API_KEY"],
+      status: 400, missing: ["LLM_API_KEY"], info: { code: "LLM_CONFIG_INCOMPLETE" },
     });
   });
 
-  it("rejects with the server's error message", async () => {
-    const res = Response.json({ error: "模板不存在。" }, { status: 404 });
-    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toThrow("模板不存在。");
+  it("rejects with the server's error code", async () => {
+    const res = Response.json({ error: { code: "GENERATE_TEMPLATE_NOT_FOUND" }, message: "x" }, { status: 404 });
+    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toMatchObject({
+      status: 404, info: { code: "GENERATE_TEMPLATE_NOT_FOUND" }, message: "This template no longer exists.",
+    });
+  });
+
+  it("falls back to the status code when the error body carries no known code", async () => {
+    const res = Response.json({ error: "some sentence" }, { status: 403 });
+    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toMatchObject({
+      status: 403, info: { code: "REQUEST_FAILED", params: { status: 403 } },
+    });
+  });
+
+  it("rejects with NETWORK_ERROR when the server cannot be reached", async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    await expect(streamGeneration(request, () => {}, { fetch })).rejects.toMatchObject({ status: 0, info: { code: "NETWORK_ERROR" } });
   });
 
   it("falls back to the status code when the error body is not JSON", async () => {
     const res = new Response("oops", { status: 500 });
-    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toThrow(
-      "请求失败(状态码 500)。",
+    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toMatchObject(
+      { info: { code: "REQUEST_FAILED", params: { status: 500 } } },
     );
   });
 
@@ -84,7 +98,7 @@ describe("streamGeneration", () => {
 
   // Review Focus 5
   it("rejects when the stream ends without RUN_FINISHED", async () => {
-    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(sse([started])) })).rejects.toThrow("连接中断");
+    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(sse([started])) })).rejects.toMatchObject({ info: { code: "STREAM_CONNECTION_LOST" } });
   });
 
   it("rejects with the connection error when reading the stream fails", async () => {
@@ -95,8 +109,8 @@ describe("streamGeneration", () => {
       },
     });
     const res = new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
-    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toThrow(
-      "连接中断,没有收到最终结果。请重试。",
+    await expect(streamGeneration(request, () => {}, { fetch: vi.fn().mockResolvedValue(res) })).rejects.toMatchObject(
+      { status: 0, info: { code: "STREAM_CONNECTION_LOST" } },
     );
   });
 

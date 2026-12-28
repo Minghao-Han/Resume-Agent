@@ -4,6 +4,7 @@ import {
   applyDistillOutcome, chatRequest, distillOutcome, extractMessage, extractRequest, mentionedIndexes,
   isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillDraft, EXTRACT_ACTIVITY, EXTRACT_STAND_IN,
 } from "./experienceDistill";
+import { createTranslator } from "./i18n/translate";
 import { liveStatusLine } from "./inlineActivity";
 import { initialRunView } from "./runView";
 
@@ -17,8 +18,9 @@ const draft: DistillDraft = {
   chatHistory: [{ role: "user", content: "上一轮" }, { role: "assistant", content: "上一轮的回复" }],
 };
 const usage = { durationMs: 1, inputTokens: 1, outputTokens: 1 };
+const t = createTranslator("zh");
 const succeeded: DistillResult = { status: "succeeded", reply: "第 1 条缺少数字。", highlights: [highlight], usage, tasks: [] };
-const failed: DistillResult = { status: "failed", error: "模型调用失败:401", usage, tasks: [] };
+const failed: DistillResult = { status: "failed", error: { code: "MODEL_CALL_FAILED", params: { detail: "401" } }, usage, tasks: [] };
 
 describe("extractMessage", () => {
   it("shows the experience header and the raw text", () => {
@@ -76,21 +78,22 @@ describe("mentionedIndexes", () => {
 
 describe("distillOutcome", () => {
   it("takes the highlights and the reply of a succeeded turn", () => {
-    expect(distillOutcome(succeeded)).toEqual({ highlights: [highlight], message: "第 1 条缺少数字。", toast: null });
+    expect(distillOutcome(succeeded, t)).toEqual({ highlights: [highlight], message: "第 1 条缺少数字。", toast: null });
   });
 
   it("falls back to a fixed reply when the model wrote none", () => {
-    expect(distillOutcome({ ...succeeded, reply: "" }).message).toBe("已更新亮点。");
+    expect(distillOutcome({ ...succeeded, reply: "" }, t).message).toBe("已更新亮点。");
   });
 
   it("keeps the highlights and reports the reason of a failed turn", () => {
-    expect(distillOutcome(failed)).toEqual({
-      highlights: null, message: "⚠️ 运行失败:模型调用失败:401", toast: "运行失败:模型调用失败:401",
+    expect(distillOutcome(failed, t)).toEqual({
+      highlights: null, message: "⚠️ 运行失败：模型调用失败：401", toast: "运行失败：模型调用失败：401",
     });
   });
 
   it("reports a final event without a usable result as a failure", () => {
-    expect(distillOutcome(null)).toMatchObject({ highlights: null, toast: expect.stringContaining("运行失败") });
+    expect(distillOutcome(null, t)).toMatchObject({ highlights: null, toast: "运行失败：没有收到有效的提炼结果。" });
+    expect(distillOutcome(null, createTranslator("en")).toast).toBe("The run failed: No usable result came back.");
   });
 });
 
@@ -102,13 +105,13 @@ describe("withChatMessage", () => {
 
 describe("applyDistillOutcome", () => {
   it("replaces the highlights and appends the reply", () => {
-    const next = applyDistillOutcome(draft, distillOutcome(succeeded));
+    const next = applyDistillOutcome(draft, distillOutcome(succeeded, t));
     expect(next.highlights).toEqual([highlight]);
     expect(next.chatHistory.at(-1)).toEqual({ role: "assistant", content: "第 1 条缺少数字。" });
   });
 
   it("leaves the highlights alone after a failed turn", () => {
-    expect(applyDistillOutcome(draft, distillOutcome(failed)).highlights).toBe(draft.highlights);
+    expect(applyDistillOutcome(draft, distillOutcome(failed, t)).highlights).toBe(draft.highlights);
   });
 });
 
@@ -152,7 +155,7 @@ describe("EXTRACT_ACTIVITY", () => {
     const view = { ...initialRunView, phase: "running" as const, tasks: [
       { index: 1, title: "t", skill: "s", generated: false, status: "running" as const, entries: [] },
     ] };
-    expect(liveStatusLine(view, EXTRACT_ACTIVITY)).toBe("正在提取 Highlights…");
+    expect(liveStatusLine(view, EXTRACT_ACTIVITY, t)).toBe("正在提炼亮点…");
   });
 });
 

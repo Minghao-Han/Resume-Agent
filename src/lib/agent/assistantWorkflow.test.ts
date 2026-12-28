@@ -16,7 +16,7 @@ function run(over: Partial<RunResult> = {}): RunResult {
   };
 }
 
-const input: AssistantInput = { message: "把 analyze-jd 改成快档模型", mentionedSkills: ["analyze-jd"] };
+const input: AssistantInput = { message: "把 analyze-jd 改成快档模型", mentionedSkills: ["analyze-jd"], language: "English" };
 
 describe("runAssistant", () => {
   it("runs the fixed assistant skill as a single task with the history", async () => {
@@ -34,13 +34,13 @@ describe("runAssistant", () => {
   });
 
   it("passes on the error of a failed run", async () => {
-    const failed = run({ status: "failed", output: undefined, error: "模型调用失败:401" });
+    const failed = run({ status: "failed", output: undefined, error: { code: "MODEL_CALL_FAILED", params: { detail: "401" } } });
     const result = await runAssistant(input, [], { runtime: { runSingleTask: async () => failed } });
-    expect(result).toMatchObject({ status: "failed", error: "模型调用失败:401" });
+    expect(result).toMatchObject({ status: "failed", error: { code: "MODEL_CALL_FAILED", params: { detail: "401" } } });
   });
 
   it("fails instead of using an output without a reply", async () => {
     const result = await runAssistant(input, [], { runtime: { runSingleTask: async () => run({ output: { text: "x" } }) } });
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("格式") });
+    expect(result).toMatchObject({ status: "failed", error: { code: "ASSISTANT_OUTPUT_INVALID" } });
   });
 });
