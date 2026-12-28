@@ -1,3 +1,5 @@
+import type { ErrorInfo } from "../errors";
+
 export type ModelTier = "fast" | "standard" | "strong";
 export type JsonSchema = Record<string, unknown>;
 export type Usage = { inputTokens: number; outputTokens: number };
@@ -7,7 +9,8 @@ export type TaskResult = {
   title: string;
   skill: string;
   output?: unknown;
-  error?: string;
+  /** Why the task failed or was skipped: a code for the page to turn into text. */
+  error?: ErrorInfo;
   durationMs: number;
   inputTokens: number;
   outputTokens: number;

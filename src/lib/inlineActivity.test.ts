@@ -1,19 +1,23 @@
 import { describe, it, expect } from "vitest";
 import { ASSISTANT_ACTIVITY } from "./assistantChat";
 import type { AssistantResult } from "./assistantResult";
+import type { ErrorInfo } from "./errors";
+import { createTranslator } from "./i18n/translate";
 import {
   activityRows as rowsWith, activitySummary, liveStatusLine as lineWith, prettyArgs, skillNameArg, type ActivityPhrases,
 } from "./inlineActivity";
 import { initialRunView, type RunView, type StepEntry, type TaskView } from "./runView";
 
 const usage = { durationMs: 12_300, inputTokens: 1, outputTokens: 1 };
+const t = createTranslator("zh");
+const MODEL_ERROR: ErrorInfo = { code: "MODEL_CALL_FAILED", params: { detail: "401" } };
 const succeeded: AssistantResult = { status: "succeeded", reply: "好", usage, tasks: [] };
-const failed: AssistantResult = { status: "failed", error: "模型报错", usage, tasks: [] };
+const failed: AssistantResult = { status: "failed", error: MODEL_ERROR, usage, tasks: [] };
 
 // The drawer's phrases: the mapping the owner asked for.
 const phrases: ActivityPhrases = ASSISTANT_ACTIVITY;
-const liveStatusLine = (view: RunView<AssistantResult>) => lineWith(view, phrases);
-const activityRows = (view: RunView<AssistantResult>) => rowsWith(view, phrases);
+const liveStatusLine = (view: RunView<AssistantResult>) => lineWith(view, phrases, t);
+const activityRows = (view: RunView<AssistantResult>) => rowsWith(view, phrases, t);
 
 let seq = 0;
 function tool(name: string, args = ""): StepEntry {
@@ -79,16 +83,16 @@ describe("liveStatusLine", () => {
   });
 
   it("names the skill being read", () => {
-    expect(liveStatusLine(running([tool("read_skill", '{"name":"generate-resume"}')]))).toBe("正在读取 skill:generate-resume…");
+    expect(liveStatusLine(running([tool("read_skill", '{"name":"generate-resume"}')]))).toBe("正在读取 skill：generate-resume…");
   });
 
   it("names the skill being written", () => {
     expect(liveStatusLine(running([tool("write_skill", '{"name":"select-highlights","skillMd":"x"}')])))
-      .toBe("正在写入 skill:select-highlights…");
+      .toBe("正在写入 skill：select-highlights…");
   });
 
   it("names the skill being deleted", () => {
-    expect(liveStatusLine(running([tool("delete_skill", '{"name":"old-one"}')]))).toBe("正在删除 skill:old-one…");
+    expect(liveStatusLine(running([tool("delete_skill", '{"name":"old-one"}')]))).toBe("正在删除 skill：old-one…");
   });
 
   it("leaves out the skill name when it cannot be read", () => {
@@ -108,11 +112,11 @@ describe("liveStatusLine", () => {
   });
 
   it("uses the page's own line before the first step", () => {
-    expect(lineWith(running([]), { start: "正在提炼亮点…", tools: {} })).toBe("正在提炼亮点…");
+    expect(lineWith(running([]), { start: "experience.distill.extracting", tools: {} }, t)).toBe("正在提炼亮点…");
   });
 
   it("says it is putting the result together when it submits again", () => {
-    expect(lineWith(running([tool("submit_result", "{}")]), { start: "x", tools: {} })).toBe("正在整理结果…");
+    expect(lineWith(running([tool("submit_result", "{}")]), { start: "chat.activity.thinking", tools: {} }, t)).toBe("正在整理结果…");
   });
 });
 
@@ -162,38 +166,49 @@ describe("activitySummary", () => {
     const counted: AssistantResult = {
       ...succeeded, tasks: [{ index: 1, title: "t", skill: "s", status: "succeeded", durationMs: 1, inputTokens: 1, outputTokens: 1, steps: 4 }],
     };
-    expect(activitySummary(done([], counted), false).text).toBe("已完成 · 4 步 · 12 秒");
+    expect(activitySummary(done([], counted), false, t).text).toBe("已完成 · 4 步 · 12 秒");
   });
 
   it("counts the tool calls and the seconds when the result has no tasks", () => {
     const view = done([tool("list_skills", "{}"), obs("list_skills"), tool("read_skill", "{}"), obs("read_skill")], succeeded);
-    expect(activitySummary(view, false)).toEqual({ text: "已完成 · 2 步 · 12 秒", failed: false, error: null });
+    expect(activitySummary(view, false, t)).toEqual({ text: "已完成 · 2 步 · 12 秒", failed: false, error: null });
   });
 
   it("does not count the model's thoughts as steps", () => {
-    expect(activitySummary(done([thinking("嗯")], succeeded), false).text).toBe("已完成 · 12 秒");
+    expect(activitySummary(done([thinking("嗯")], succeeded), false, t).text).toBe("已完成 · 12 秒");
   });
 
   it("takes the task's duration when the run has no result", () => {
-    expect(activitySummary(done([], null), false).text).toContain("9 秒");
+    expect(activitySummary(done([], null), false, t).text).toContain("9 秒");
   });
 
   it("shows at least one second for a very short run", () => {
     const quick: AssistantResult = { ...succeeded, usage: { ...usage, durationMs: 200 } };
-    expect(activitySummary(done([], quick), false).text).toBe("已完成 · 1 秒");
+    expect(activitySummary(done([], quick), false, t).text).toBe("已完成 · 1 秒");
   });
 
   it("reports a failed run with its error", () => {
-    expect(activitySummary(done([], failed), false)).toEqual({ text: "失败 · 12 秒", failed: true, error: "模型报错" });
+    expect(activitySummary(done([], failed), false, t)).toEqual({ text: "失败 · 12 秒", failed: true, error: MODEL_ERROR });
   });
 
   it("reports a run that finished without a usable result as failed", () => {
-    expect(activitySummary(done([], null), false)).toMatchObject({ failed: true, error: null });
+    expect(activitySummary(done([], null), false, t)).toMatchObject({ failed: true, error: null });
+  });
+
+  it("words the summary in English with plural steps", () => {
+    const en = createTranslator("en");
+    const one = done([tool("list_skills", "{}"), obs("list_skills")], succeeded);
+    const two = done([tool("list_skills", "{}"), obs("list_skills"), tool("read_skill", "{}"), obs("read_skill")], succeeded);
+    expect([activitySummary(one, false, en).text, activitySummary(two, false, en).text]).toEqual(["Done · 1 step · 12 s", "Done · 2 steps · 12 s"]);
+  });
+
+  it("names the skill in the English live line", () => {
+    expect(lineWith(running([tool("read_skill", '{"name":"generate-resume"}')]), phrases, createTranslator("en"))).toBe("Reading skill generate-resume…");
   });
 
   it("reports a broken connection", () => {
     const view = running([tool("list_skills", "{}")]);
-    expect(activitySummary(view, true)).toEqual({ text: "连接中断 · 1 步", failed: true, error: null });
+    expect(activitySummary(view, true, t)).toEqual({ text: "连接中断 · 1 步", failed: true, error: null });
   });
 });
 

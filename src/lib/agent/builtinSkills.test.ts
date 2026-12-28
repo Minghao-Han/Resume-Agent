@@ -9,7 +9,7 @@ import { createSkillFs, onlySkill, withoutSkill } from "./runtime";
 import { ASSISTANT_SKILL } from "./skillCatalog";
 import { buildResumeTools, type ResumeToolDeps } from "./tools";
 import { buildAssistantTools, nodeSkillDirFs, SKILL_TOOL_NAMES } from "./tools/skillAdminTools";
-import { failureMessage, NOT_A_JD_ERROR } from "./resumeWorkflow";
+import { failureError } from "./resumeWorkflow";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import type { TypstEngine } from "./typstCheck";
 
@@ -292,6 +292,42 @@ describe("built-in skills", () => {
     }
   });
 
+  it("names no fixed language for user-visible text: every skill that writes some reads the run's `language`", async () => {
+    const set = await load();
+    for (const skill of [set.planning!, ...set.plans.values(), ...set.steps.values(), ...set.knowledge.values()]) {
+      expect(skill.prompt, skill.name).not.toMatch(/\bChinese\b/);
+    }
+    expect(set.planning!.prompt).toContain("the language named by `language` in the planning input");
+    for (const name of ["analyze-jd", "select-highlights", "generate-resume", "review-resume", "refine-resume", "extract-highlights"]) {
+      expect(set.steps.get(name)!.prompt, name).toContain("the language named by the run input's `language`");
+    }
+    expect(set.steps.get(ASSISTANT_SKILL)!.prompt).toContain("the language named by `language`");
+    for (const name of ["generate-resume", "refine-resume"]) {
+      expect(set.steps.get(name)!.prompt, name).toContain("`language` applies to `explanation` only, never to the resume source.");
+    }
+  });
+
+  it.each(["Chinese", "English"])("shows the %s interface language to the planner and to every task of the built-in plan", async (language) => {
+    const set = await load();
+    const scripted = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+      "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: [] }),
+      "select-highlights": submit({ selections: [] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, set);
+    const requests: LlmRequest[] = [];
+    const llm: LlmClient = { complete: async (request) => { requests.push(request); return scripted.complete(request); } };
+    const input = { jdText: "x", jdIsUrl: false, templateId: "t1", language };
+    const result = await makeRuntime(llm).runPlan("resume-generation", input, { planningInput: { language } });
+    expect(result.status).toBe("succeeded");
+    const lastUserText = (r: LlmRequest) => r.messages.filter((m) => m.role === "user").at(-1)!.content;
+    const [planning, resolution, ...tasks] = requests.map(lastUserText);
+    expect(planning).toContain(`Planning input:\n{\n  "language": "${language}"\n}`);
+    expect(resolution).not.toContain("Planning input");
+    expect(tasks).toHaveLength(4);
+    for (const text of tasks) expect(text).toContain(`"language": "${language}"`);
+  });
+
   it("runs the whole built-in plan with a scripted model", async () => {
     const set = await load();
     const llm = scriptedLlm([
@@ -330,7 +366,7 @@ describe("built-in skills", () => {
     }, set);
     const input = { jdText: "Log in to continue", jdIsUrl: false, templateId: "t1" };
     const run = await makeRuntime(llm).runPlan("resume-generation", input);
-    expect(failureMessage(run.error, run.resultMap, input)).toBe(NOT_A_JD_ERROR);
+    expect(failureError(run.error, run.resultMap, input)).toEqual({ code: "JD_NOT_RECOGNIZED" });
   });
 
   it.each([

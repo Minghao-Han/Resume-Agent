@@ -1,6 +1,7 @@
 // Guard: with English skills and inputs, nothing the framework itself writes to the model may be Chinese.
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
+import { errorInfo } from "../errors";
 import { EventBus } from "./events";
 import type { LlmClient, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
 import { PlanCache, type CacheFs } from "./planCache";
@@ -116,8 +117,11 @@ function script(): LlmResponse[] {
       generated: [generated({ name: "Bad Name", tools: ["nope", "big", "secret"], maxSteps: 99, references: ["missing"], output: { type: "string" } })],
     })]),
     res([tc("submit_resolution", { bindings: binding("gather-notes"), generated: [generated()] })]),
-    // task 1: refusal, truncation, bad arguments, a failing tool; invalid submission; no tool call; forced submission
-    res([tc("secret", {}), tc("big", { size: 30000 }), tc("big", { size: "many" }), tc("boom", {})]),
+    // task 1: refusal, truncation, bad arguments, a failing tool, unreadable arguments; invalid submission; no tool call; forced submission
+    res([
+      tc("secret", {}), tc("big", { size: 30000 }), tc("big", { size: "many" }), tc("boom", {}),
+      { ...tc("big", undefined), argsError: errorInfo("TOOL_ARGUMENTS_NOT_JSON", { detail: "Unexpected end of JSON input" }) },
+    ]),
     res([tc("submit_result", { notes: 42 })]),
     res([]),
     res([tc("submit_result", { notes: "Three notes." })]),
@@ -151,7 +155,7 @@ describe("prompts sent to the model", () => {
       "Make a plan", "cycle", "Call only submit_plan", "Did not call submit_plan",
       "wrong format", "invalid name", "maxSteps", "does not exist", "output schema", "together with", "tagged",
       "Run input", "Result of task 1 (gather)", "## style",
-      "not among the tools", "[Truncated", "Invalid tool arguments", "Tool call failed", "does not match the required format",
+      "not among the tools", "[Truncated", "Invalid tool arguments", "Tool call failed", "are not valid JSON", "does not match the required format",
       "Call a tool to continue", "step limit",
     ]) {
       expect(all, marker).toContain(marker);

@@ -6,6 +6,7 @@ import {
   SkillStore,
   type KnowledgeSkill, type PlanningSkill, type PlanSkill, type SkillFs, type SkillSet, type StepSkill, type Tool,
 } from "@/lib/framework";
+import { errorInfoSchema, type ErrorInfo } from "@/lib/errors";
 
 /** The assistant drawer's step skill. It is the only skill that uses the skill tools, and only its runs see it. */
 export const ASSISTANT_SKILL = "assistant";
@@ -59,6 +60,25 @@ function singleFolderFs(fs: SkillFs, root: string, name: string, generated: bool
 
 type Loaded = { skill: AnySkill } | { loadError: string };
 
+function firstDetail(info: ErrorInfo): string | undefined {
+  const detail = info.params?.detail;
+  if (typeof detail === "string" && detail !== "") return detail;
+  for (const cause of info.causes ?? []) {
+    const found = firstDetail(cause);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The untranslated technical text (the zod message) of a framework load error: the `detail` parameter of
+ * the error's code, or of the first cause that has one. Undefined for an error that carries no code.
+ */
+function technicalDetail(err: unknown): string | undefined {
+  const parsed = errorInfoSchema.safeParse((err as { info?: unknown } | null)?.info);
+  return parsed.success ? firstDetail(parsed.data) : undefined;
+}
+
 /** The framework's loader decides; JSON and SKILL.md are read first only so that the reason can be told in English. */
 async function loadFolder(fs: SkillFs, root: string, name: string, generated: boolean): Promise<Loaded | null> {
   const folder = generated ? `${root}/${GENERATED_DIR}/${name}` : `${root}/${name}`;
@@ -78,9 +98,8 @@ async function loadFolder(fs: SkillFs, root: string, name: string, generated: bo
     const skill = onlySkillIn(await new SkillStore([root], singleFolderFs(fs, root, name, generated)).load());
     return skill ? { skill } : null;
   } catch (err) {
-    // The framework's message is "<path> 格式不正确:<zod message>"; only the zod part is English.
-    const zodPart = errorMessage(err).split("格式不正确:")[1];
-    return { loadError: `skill.json does not match the skill format${zodPart ? `: ${zodPart}` : ""}` };
+    const detail = technicalDetail(err);
+    return { loadError: `skill.json does not match the skill format${detail ? `: ${detail}` : ""}` };
   }
 }
 

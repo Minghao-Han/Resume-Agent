@@ -124,7 +124,8 @@ describe("loadCatalog", () => {
 
   it("reports a skill.json that does not match the skill format as a load error in English", async () => {
     const { entries } = await catalog({ "/b/alpha/skill.json": JSON.stringify({ kind: "step", name: "alpha" }), "/b/alpha/SKILL.md": "x" });
-    expect(entries[0].loadError).toMatch(/^skill\.json does not match the skill format/);
+    // The zod message the framework gives as the `detail` of its error follows the fixed part.
+    expect(entries[0].loadError).toMatch(/^skill\.json does not match the skill format: \S/);
     expect(CJK.test(entries[0].loadError ?? "")).toBe(false);
   });
 
@@ -207,9 +208,8 @@ describe("loadCatalog problems", () => {
       bus: new EventBus({ capacity: 10 }), flags: { maxConcurrency: 1, forceReplan: true, logResultMap: false, eventQueueCapacity: 10 },
       log: () => {},
     });
-    const framework = (await runtime.runSingleTask("alpha", {})).error ?? "";
-    const frameworkCount = framework.replace(/^[^:]*:/, "").split(";").length;
-    expect((await catalog(files)).problems).toHaveLength(frameworkCount);
+    const frameworkCount = (await runtime.runSingleTask("alpha", {})).error?.causes?.length;
+    expect((await catalog(files)).problems).toHaveLength(frameworkCount ?? 0);
   });
 
   it("writes every problem in English", async () => {

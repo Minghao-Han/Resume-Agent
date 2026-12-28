@@ -4,7 +4,8 @@ import {
   applyMigrations, databaseSource, isApplicationTable, MigrationError, migrationChecksum, planMigrations, readMigrationFiles,
   selectDatabase, selectionKey, splitSqlStatements, type MigrationFile, type MigrationRow, type SqlExecutor, type SqlStatement,
 } from "./core.mjs";
-import { tursoUrlProblem } from "./url.mjs";
+import { englishErrorText, errorInfo } from "@/lib/errors";
+import { TURSO_URL_PROBLEMS, tursoUrlProblem, type TursoUrlProblem } from "./url.mjs";
 
 const TOKEN = "eyJ-turso-token-secret-0042";
 
@@ -70,15 +71,21 @@ describe("tursoUrlProblem", () => {
   });
 
   it.each(["http://db.turso.io", "ws://db.turso.io", "file:./dev.db", "postgres://db"])("refuses the scheme of %s", (url) => {
-    expect(tursoUrlProblem(url)).toBe("数据库地址只支持 libsql://、https:// 或 wss:// 开头。");
+    expect(tursoUrlProblem(url)).toBe("TURSO_URL_SCHEME");
   });
 
   it("refuses text that is not a URL", () => {
-    expect(tursoUrlProblem("db-me.turso.io")).toContain("格式不正确");
+    expect(tursoUrlProblem("db-me.turso.io")).toBe("TURSO_URL_MALFORMED");
   });
 
   it("refuses a token carried in the query string", () => {
-    expect(tursoUrlProblem(`libsql://db.turso.io?authToken=${TOKEN}`)).toContain("令牌请填在令牌框里");
+    expect(tursoUrlProblem(`libsql://db.turso.io?authToken=${TOKEN}`)).toBe("TURSO_URL_EXTRAS");
+  });
+
+  it("gives the command line the same English text as the app's English messages", () => {
+    for (const code of Object.keys(TURSO_URL_PROBLEMS) as TursoUrlProblem[]) {
+      expect(TURSO_URL_PROBLEMS[code]).toBe(englishErrorText(errorInfo(code)));
+    }
   });
 
   it("never repeats the URL in its message", () => {
@@ -245,7 +252,17 @@ describe("applyMigrations", () => {
     const fake = fakeDb({ failOn: "\"2_b\"" });
     const error = await applyMigrations(fake.db, [file("1_a"), file("2_b"), file("3_c")]).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MigrationError);
-    expect((error as Error).message).toContain("应用迁移 2_b 失败:table already exists");
+    const { code, params, message } = error as MigrationError;
+    expect({ code, params }).toEqual({ code: "MIGRATION_APPLY_FAILED_AFTER", params: { name: "2_b", applied: "1_a", detail: "table already exists" } });
+    // The English message the command line prints is the app's English text of the same code.
+    expect(message).toBe(englishErrorText(errorInfo(code, params)));
+  });
+
+  it("says so when the very first migration fails", async () => {
+    const fake = fakeDb({ failOn: "\"1_a\"" });
+    const { code, params, message } = (await applyMigrations(fake.db, [file("1_a"), file("2_b")]).catch((e: unknown) => e)) as MigrationError;
+    expect({ code, params }).toEqual({ code: "MIGRATION_APPLY_FAILED", params: { name: "1_a", detail: "table already exists" } });
+    expect(message).toBe(englishErrorText(errorInfo(code, params)));
   });
 
   it("does not run the migrations after a failure", async () => {
@@ -262,7 +279,9 @@ describe("applyMigrations", () => {
 
   it("refuses to run anything while a failed migration is recorded", async () => {
     const fake = fakeDb({ tables: ["_prisma_migrations"], rows: [row("1_a", { finished_at: null })] });
-    await expect(applyMigrations(fake.db, [file("1_a"), file("2_b")])).rejects.toThrow("未完成的迁移记录(1_a)");
+    const { code, params, message } = (await applyMigrations(fake.db, [file("1_a"), file("2_b")]).catch((e: unknown) => e)) as MigrationError;
+    expect({ code, params }).toEqual({ code: "MIGRATION_RECORDS_FAILED", params: { names: "1_a" } });
+    expect(message).toBe(englishErrorText(errorInfo(code, params)));
     expect(fake.migrateCalls).toHaveLength(0);
   });
 

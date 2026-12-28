@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { computeCacheKey, PlanCache, type CacheFs } from "./planCache";
+import { computeCacheKey, InvalidPlanNameError, PlanCache, type CacheFs } from "./planCache";
 import type { SkillSet, StepSkill } from "./skill";
 import type { Tool } from "./tool";
 
@@ -108,6 +108,13 @@ describe("computeCacheKey", () => {
     const b = withStepField(set, "toolArgs", { read_a: { mode: "y" } });
     expect(computeCacheKey("resume", a, tools)).not.toBe(computeCacheKey("resume", b, tools));
   });
+  it("separates plans made for different planning inputs", () => {
+    const zh = computeCacheKey("resume", set, tools, { language: "Chinese" });
+    const en = computeCacheKey("resume", set, tools, { language: "English" });
+    expect(zh).not.toBe(en);
+    expect(computeCacheKey("resume", cloneOf(set), tools, { language: "English" })).toBe(en);
+    expect(computeCacheKey("resume", set, tools)).not.toBe(en);
+  });
   it("works without a planning skill or plan skill", () => {
     const c = cloneOf(set);
     c.planning = null;
@@ -148,8 +155,8 @@ describe("PlanCache", () => {
     const fs = memoryCacheFs();
     const cache = new PlanCache("/cache", fs);
     const value = { key: "k", plan: { tasks: [task(1)] }, bindings: {} };
-    await expect(cache.set("../evil", value)).rejects.toThrow();
-    await expect(cache.get("a/b", "k")).rejects.toThrow();
+    await expect(cache.set("../evil", value)).rejects.toMatchObject({ info: { code: "PLAN_NAME_INVALID", params: { plan: "../evil" } } });
+    await expect(cache.get("a/b", "k")).rejects.toBeInstanceOf(InvalidPlanNameError);
     expect(fs.files).toEqual({});
   });
 });

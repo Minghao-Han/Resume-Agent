@@ -1,21 +1,24 @@
 // Browser client of the streamed agent runs (POST /api/resume/generate, POST /api/experience/distill):
 // sends the request and delivers the validated SSE events.
 import { z } from "zod";
+import { englishErrorText, errorInfo, errorInfoSchema, type ErrorInfo } from "./errors";
 import { wireEventSchema, type WireEvent } from "./generationEvents";
 import { createSseParser } from "./sseClient";
 
 const ENDPOINT = "/api/resume/generate";
-const CONNECTION_LOST = "连接中断,没有收到最终结果。请重试。";
-const UNREACHABLE = "无法连接服务器,请确认应用正在运行后重试。";
 
+/** A streamed run that could not start or broke off. `info` is the error to show; `message` is its English text. */
 export class GenerateError extends Error {
+  readonly info: ErrorInfo;
   status: number;
+  /** The names of the missing model settings, when the server refused the run for that. */
   missing: string[];
 
   /** `status` is 0 when no HTTP error response was involved (e.g. the stream broke off). */
-  constructor(message: string, status = 0, missing: string[] = []) {
-    super(message);
+  constructor(info: ErrorInfo, status = 0, missing: string[] = []) {
+    super(englishErrorText(info));
     this.name = "GenerateError";
+    this.info = info;
     this.status = status;
     this.missing = missing;
   }
@@ -26,7 +29,7 @@ export type GenerateRequest = {
   refine?: { currentTypstSource: string; message: string; history: { role: "user" | "assistant"; content: string }[] };
 };
 
-const errorBodySchema = z.object({ error: z.string(), missing: z.array(z.string()).optional() });
+const errorBodySchema = z.object({ error: errorInfoSchema, missing: z.array(z.string()).optional() });
 
 function isAbort(err: unknown, signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true || (err instanceof Error && err.name === "AbortError");
@@ -40,7 +43,7 @@ async function errorFromResponse(res: Response): Promise<GenerateError> {
     body = undefined;
   }
   const parsed = errorBodySchema.safeParse(body);
-  if (!parsed.success) return new GenerateError(`请求失败(状态码 ${res.status})。`, res.status);
+  if (!parsed.success) return new GenerateError(errorInfo("REQUEST_FAILED", { status: res.status }), res.status);
   return new GenerateError(parsed.data.error, res.status, parsed.data.missing ?? []);
 }
 
@@ -72,7 +75,7 @@ export async function streamRun(
     });
   } catch (err) {
     if (isAbort(err, signal)) throw err;
-    throw new GenerateError(UNREACHABLE);
+    throw new GenerateError(errorInfo("NETWORK_ERROR"));
   }
 
   const contentType = res.headers.get("Content-Type") ?? "";
@@ -88,7 +91,7 @@ export async function streamRun(
         chunk = await reader.read();
       } catch (err) {
         if (isAbort(err, signal)) throw err;
-        throw new GenerateError(CONNECTION_LOST);
+        throw new GenerateError(errorInfo("STREAM_CONNECTION_LOST"));
       }
       const text = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
       for (const frame of parser.feed(text)) {
@@ -97,7 +100,7 @@ export async function streamRun(
         onEvent(event);
         if (event.type === "RUN_FINISHED") return;
       }
-      if (chunk.done) throw new GenerateError(CONNECTION_LOST);
+      if (chunk.done) throw new GenerateError(errorInfo("STREAM_CONNECTION_LOST"));
     }
   } finally {
     // Stops reading once RUN_FINISHED arrived (or on error); a stream that is already closed ignores this.

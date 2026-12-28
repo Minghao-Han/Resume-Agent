@@ -1,7 +1,10 @@
-// Browser-side helpers for the "数据库" section of /settings. Imports only zod, types and the
-// dependency-free URL check, so nothing server-only reaches the client bundle.
+// Browser-side helpers for the database section of /settings. Imports only zod, types, the shared error
+// and message helpers and the dependency-free URL check, so nothing server-only reaches the client bundle.
 import { z } from "zod";
+import { ApiError } from "@/lib/apiClient";
 import { tursoUrlProblem } from "@/lib/database/url.mjs";
+import { errorInfo, errorInfoSchema, errorText, type ErrorInfo } from "@/lib/errors";
+import type { Translate } from "@/lib/i18n/translate";
 import type { RemoteStatus, TableCount } from "@/lib/database/remote";
 import type { DatabaseSettingsInput, DatabaseSettingsView } from "./databaseSettings";
 
@@ -13,12 +16,12 @@ const viewSchema: z.ZodType<DatabaseSettingsView> = z.object({
   authTokenLast4: z.string(),
   active: z.enum(["local", "turso", "invalid"]),
   localUrl: z.string(),
-  configError: z.string(),
+  configError: errorInfoSchema.nullable(),
 });
 
 const tableCountSchema: z.ZodType<TableCount> = z.object({ name: z.string(), rows: z.number() });
 
-export type DatabaseTestResult = ({ ok: true } & RemoteStatus) | { ok: false; error: string };
+export type DatabaseTestResult = ({ ok: true } & RemoteStatus) | { ok: false; error: ErrorInfo };
 
 const testResultSchema: z.ZodType<DatabaseTestResult> = z.union([
   z.object({
@@ -28,7 +31,7 @@ const testResultSchema: z.ZodType<DatabaseTestResult> = z.union([
     pending: z.array(z.string()),
     failed: z.array(z.string()),
   }),
-  z.object({ ok: z.literal(false), error: z.string() }),
+  z.object({ ok: z.literal(false), error: errorInfoSchema }),
 ]);
 
 export type MigrateResult = { applied: string[]; alreadyApplied: string[]; checksumMismatch: string[] };
@@ -72,29 +75,23 @@ export function databaseChangedFields(form: DatabaseForm, view: DatabaseSettings
   return (Object.keys(saved) as (keyof DatabaseForm)[]).filter((field) => form[field] !== saved[field]);
 }
 
-export function tokenPlaceholder(view: Pick<DatabaseSettingsView, "authTokenSet" | "authTokenLast4">): string {
-  if (!view.authTokenSet) return "请输入 Turso 令牌";
-  return view.authTokenLast4 === "" ? "已设置,留空表示不修改" : `已设置(末四位 ••••${view.authTokenLast4}),留空表示不修改`;
+export function tokenPlaceholder(t: Translate, view: Pick<DatabaseSettingsView, "authTokenSet" | "authTokenLast4">): string {
+  if (!view.authTokenSet) return t("settings.database.token.placeholder");
+  return view.authTokenLast4 === "" ? t("settings.secret.set") : t("settings.secret.setLast4", { last4: view.authTokenLast4 });
 }
 
 /** The server refuses a new URL without the token, so say so before the user saves (until a token is typed). */
-export function tokenReentryHint(form: DatabaseForm, view: DatabaseSettingsView): string | null {
+export function tokenReentryHint(t: Translate, form: DatabaseForm, view: DatabaseSettingsView): string | null {
   if (form.authToken.trim() !== "") return null;
   const url = form.tursoUrl.trim();
-  return view.authTokenSet && url !== "" && url !== view.tursoUrl ? "更换数据库地址需要重新输入令牌" : null;
+  return view.authTokenSet && url !== "" && url !== view.tursoUrl ? t("settings.database.token.reentry") : null;
 }
 
 /** Why the typed URL will be refused; null while it is empty or usable. */
-export function tursoUrlHint(form: DatabaseForm): string | null {
+export function tursoUrlHint(t: Translate, form: DatabaseForm): string | null {
   const url = form.tursoUrl.trim();
-  return url === "" ? null : tursoUrlProblem(url);
-}
-
-/** The line that says which database the app uses now. */
-export function activeDatabaseText(view: DatabaseSettingsView): { tone: "ok" | "warn"; text: string } {
-  if (view.active === "turso") return { tone: "ok", text: `当前使用:Turso(${view.tursoUrl})` };
-  if (view.active === "invalid") return { tone: "warn", text: `已保存的 Turso 地址不可用:${view.configError}应用暂时无法读写数据库。` };
-  return { tone: "ok", text: `当前使用:本地文件(${view.localUrl})` };
+  const problem = url === "" ? null : tursoUrlProblem(url);
+  return problem === null ? null : errorText(t, errorInfo(problem));
 }
 
 /** Test, schema and copy act on the saved Turso database, so they need a clean form and a usable saved URL. */
@@ -103,44 +100,79 @@ export function canUseRemoteActions(form: DatabaseForm, view: DatabaseSettingsVi
 }
 
 /** Why the remote actions are disabled, or null when they are enabled. */
-export function remoteActionsNote(form: DatabaseForm, view: DatabaseSettingsView): string | null {
+export function remoteActionsNote(t: Translate, form: DatabaseForm, view: DatabaseSettingsView): string | null {
   if (canUseRemoteActions(form, view)) return null;
-  if (databaseChangedFields(form, view).length > 0) return "请先保存";
-  return view.active === "invalid" ? "请先改正 Turso 地址" : "保存 Turso 地址后可用";
+  if (databaseChangedFields(form, view).length > 0) return t("settings.database.maintenance.saveFirst");
+  return view.active === "invalid" ? t("settings.database.maintenance.fixUrlFirst") : t("settings.database.maintenance.needsTurso");
 }
 
 export type ResultLine = { ok: boolean; text: string };
 
-export function databaseTestLines(result: DatabaseTestResult): ResultLine[] {
-  if (!result.ok) return [{ ok: false, text: `连接失败 — ${result.error}` }];
-  const lines: ResultLine[] = [{ ok: true, text: "连接成功" }];
+export function databaseTestLines(t: Translate, result: DatabaseTestResult): ResultLine[] {
+  if (!result.ok) return [{ ok: false, text: errorText(t, result.error) }];
+  const separator = t("common.listSeparator");
+  const lines: ResultLine[] = [{ ok: true, text: t("settings.database.result.connected") }];
   lines.push(result.tables.length === 0
-    ? { ok: true, text: "还没有任何数据表" }
-    : { ok: true, text: `数据表 ${result.tables.length} 个:${result.tables.map((t) => `${t.name}(${t.rows} 行)`).join("、")}` });
+    ? { ok: true, text: t("settings.database.result.noTables") }
+    : {
+      ok: true,
+      text: t("settings.database.result.tables", {
+        count: result.tables.length,
+        tables: result.tables.map((table) => t("settings.database.result.tableRows", { name: table.name, count: table.rows })).join(separator),
+      }),
+    });
   if (result.failed.length > 0) {
-    lines.push({ ok: false, text: `有未完成的迁移记录:${result.failed.join("、")},需要先手动处理` });
+    lines.push({ ok: false, text: t("settings.database.result.failedMigrations", { names: result.failed.join(separator) }) });
   } else if (result.pending.length > 0) {
-    lines.push({ ok: false, text: `有 ${result.pending.length} 个迁移未应用,请点「应用数据库结构」` });
+    lines.push({ ok: false, text: t("settings.database.result.pendingMigrations", { count: result.pending.length }) });
   } else {
-    lines.push({ ok: true, text: "数据库结构已是最新" });
+    lines.push({ ok: true, text: t("settings.database.result.schemaCurrent") });
   }
   return lines;
 }
 
-export function migrateResultLines(result: MigrateResult): ResultLine[] {
+export function migrateResultLines(t: Translate, result: MigrateResult): ResultLine[] {
+  const separator = t("common.listSeparator");
   const lines: ResultLine[] = [result.applied.length === 0
-    ? { ok: true, text: "数据库结构已是最新,没有需要应用的迁移" }
-    : { ok: true, text: `已应用 ${result.applied.length} 个迁移:${result.applied.join("、")}` }];
+    ? { ok: true, text: t("settings.database.result.nothingToApply") }
+    : { ok: true, text: t("settings.database.result.applied", { count: result.applied.length, names: result.applied.join(separator) }) }];
   if (result.checksumMismatch.length > 0) {
-    lines.push({ ok: false, text: `这些已应用的迁移文件和记录不一致(未重新执行):${result.checksumMismatch.join("、")}` });
+    lines.push({ ok: false, text: t("settings.database.result.checksumMismatch", { names: result.checksumMismatch.join(separator) }) });
   }
   return lines;
 }
 
-export function copyResultLines(tables: TableCount[]): ResultLine[] {
+export function copyResultLines(t: Translate, tables: TableCount[]): ResultLine[] {
   const total = tables.reduce((sum, table) => sum + table.rows, 0);
   return [
-    { ok: true, text: `已复制 ${total} 行数据` },
-    ...tables.map((table) => ({ ok: true, text: `${table.name}:${table.rows} 行` })),
+    { ok: true, text: t("settings.database.result.copied", { count: total }) },
+    ...tables.map((table) => ({ ok: true, text: t("settings.database.result.copiedTable", { name: table.name, count: table.rows }) })),
   ];
+}
+
+/** What one of the three maintenance actions came back with; kept as data so its lines follow the interface language. */
+export type ActionOutcome =
+  | { action: "test"; result: DatabaseTestResult }
+  | { action: "migrate"; result: MigrateResult }
+  | { action: "copy"; tables: TableCount[] }
+  | { action: "failed"; error: unknown };
+
+/** Validates the response of `POST /api/settings/database/<action>`; throws when it is malformed. */
+export function parseActionOutcome(action: "test" | "migrate" | "copy", data: unknown): ActionOutcome {
+  if (action === "test") return { action, result: parseDatabaseTestResult(data) };
+  if (action === "migrate") return { action, result: parseMigrateResult(data) };
+  return { action, tables: parseCopyResult(data) };
+}
+
+/** The lines shown under the maintenance buttons. A failure shows the server's error code, or that nothing readable came back. */
+export function actionOutcomeLines(t: Translate, outcome: ActionOutcome): ResultLine[] {
+  switch (outcome.action) {
+    case "test": return databaseTestLines(t, outcome.result);
+    case "migrate": return migrateResultLines(t, outcome.result);
+    case "copy": return copyResultLines(t, outcome.tables);
+    case "failed": {
+      const { error } = outcome;
+      return [{ ok: false, text: error instanceof ApiError ? errorText(t, error.info) : t("settings.database.maintenance.noResponse") }];
+    }
+  }
 }

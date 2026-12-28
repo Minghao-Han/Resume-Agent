@@ -32,7 +32,7 @@ describe("handleGetLlmSettings", () => {
   it("answers a store failure with a JSON 500", async () => {
     const res = await handleGetLlmSettings(new Request("http://localhost/api/settings/llm", { headers: { host: "localhost:3000" } }), { view: async () => { throw new Error("disk gone"); }, save: vi.fn(), source: vi.fn() });
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "disk gone" });
+    expect((await res.json()).error).toEqual({ code: "INTERNAL_ERROR", params: { detail: "disk gone" } });
   });
 });
 
@@ -49,7 +49,7 @@ describe("handlePutLlmSettings", () => {
   it("rejects a body that is not an object", async () => {
     const save = vi.fn();
     const res = await handlePutLlmSettings(jsonRequest("PUT", "[1]"), { view: saved, save, source: vi.fn() });
-    expect(await res.json()).toEqual({ error: "请求内容不合法。", issues: ["body"] });
+    expect(await res.json()).toMatchObject({ error: { code: "INVALID_REQUEST" }, issues: ["body"] });
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -58,7 +58,7 @@ describe("handlePutLlmSettings", () => {
     const body = { baseUrl: "https://other.example/v1", apiKey: "", modelFast: "f", modelStandard: "s", modelStrong: "g" };
     const res = await handlePutLlmSettings(jsonRequest("PUT", body), { view: saved, save, source: vi.fn() });
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "请求内容不合法。", issues: ["apiKey"] });
+    expect(await res.json()).toMatchObject({ error: { code: "INVALID_REQUEST" }, issues: ["apiKey"] });
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -93,7 +93,7 @@ describe("handlePutLlmSettings", () => {
     const body = { baseUrl: "", apiKey: "sk-leak me-4321", modelFast: "f", modelStandard: "s", modelStrong: "g" };
     const res = await handlePutLlmSettings(jsonRequest("PUT", body), { view: vi.fn(), save: vi.fn(), source: vi.fn() });
     const text = await res.text();
-    expect(JSON.parse(text)).toEqual({ error: "请求内容不合法。", issues: ["apiKey"] });
+    expect(JSON.parse(text)).toMatchObject({ error: { code: "INVALID_REQUEST" }, issues: ["apiKey"] });
     expect(text).not.toContain("leak");
   });
 
@@ -121,7 +121,9 @@ describe("handlePutLlmSettings", () => {
     const body = { baseUrl: "", apiKey: "sk-new-key-0001", modelFast: "f", modelStandard: "s", modelStrong: "g" };
     const res = await handlePutLlmSettings(jsonRequest("PUT", body), { view: saved, save, source: vi.fn() });
     expect(res.status).toBe(500);
-    expect(await res.text()).not.toContain("sk-new-key-0001");
+    const text = await res.text();
+    expect(text).not.toContain("sk-new-key-0001");
+    expect(JSON.parse(text).error).toEqual({ code: "INTERNAL_ERROR", params: { detail: "failed writing ***" } });
   });
 });
 
@@ -138,7 +140,7 @@ describe("handleTestLlm", () => {
     const makeClient = vi.fn();
     const res = await handleTestLlm(jsonRequest("POST", {}), { view: vi.fn(), save: vi.fn(), source: async () => ({}) }, makeClient);
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ missing: expect.arrayContaining(["LLM_API_KEY"]) });
+    expect(await res.json()).toMatchObject({ error: { code: "LLM_SETTINGS_INCOMPLETE" }, missing: expect.arrayContaining(["LLM_API_KEY"]) });
     expect(makeClient).not.toHaveBeenCalled();
   });
 

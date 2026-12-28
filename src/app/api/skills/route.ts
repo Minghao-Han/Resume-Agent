@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { errorResponse } from "@/lib/apiError";
+import { errorCodeResponse, errorResponse } from "@/lib/apiError";
 
 const createSkillSchema = z.object({
   name: z.string().min(1),
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     const body = createSkillSchema.parse(await request.json());
     const name = body.name.trim();
     if (!name) {
-      return NextResponse.json({ error: "name is required" }, { status: 400 });
+      return errorCodeResponse("INVALID_REQUEST", 400);
     }
 
     // Case-insensitive dedup: a manual "add" that matches an existing skill

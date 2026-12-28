@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AppError, errorInfo, type ErrorInfo } from "../errors";
 import {
   dependencyInputsOf, findGeneratedToolProblems, findTaintedDependencyProblems, type GeneratedSkillPolicy,
 } from "./generatedPolicy";
@@ -16,9 +17,10 @@ export type ResolveInput = {
   plan: Plan; skills: SkillSet; tools: Tool[]; outputSkill: string; policy?: GeneratedSkillPolicy;
 };
 
-export class ResolutionError extends Error {
-  constructor(public readonly problems: string[]) {
-    super(`解析 skill 失败:${problems.join(";")}`);
+/** Skill resolution failed; `problems` (the error's causes) are what was wrong with the last submission. */
+export class ResolutionError extends AppError {
+  constructor(public readonly problems: ErrorInfo[]) {
+    super("RESOLUTION_FAILED", { detail: "" }, { causes: problems });
     this.name = "ResolutionError";
   }
 }
@@ -33,25 +35,25 @@ const submissionSchema = z.object({
 });
 
 /** Returns every problem found; empty when the resolution may be used. Trusts nothing in it. */
-export function validateResolution(resolution: Resolution, input: ResolveInput): string[] {
+export function validateResolution(resolution: Resolution, input: ResolveInput): ErrorInfo[] {
   const { plan, skills, tools, outputSkill, policy } = input;
-  const problems: string[] = [];
+  const problems: ErrorInfo[] = [];
   const generatedNames = new Set(resolution.generated.map((s) => s.name));
   const taskIndexes = new Set(plan.tasks.map((t) => t.index));
   const bindings = Object.entries(resolution.bindings).map(([index, skill]) => ({ index: Number(index), skill }));
 
   for (const task of plan.tasks) {
-    if (resolution.bindings[task.index] === undefined) problems.push(`Task ${task.index} is not bound to a skill`);
+    if (resolution.bindings[task.index] === undefined) problems.push(errorInfo("RESOLUTION_TASK_UNBOUND", { index: task.index }));
   }
   for (const { index, skill } of bindings) {
-    if (!taskIndexes.has(index)) problems.push(`A binding names task ${index}, which does not exist`);
+    if (!taskIndexes.has(index)) problems.push(errorInfo("RESOLUTION_BINDING_UNKNOWN_TASK", { index }));
     if (!skills.steps.has(skill) && !generatedNames.has(skill)) {
-      problems.push(`Task ${index} is bound to skill "${skill}", which does not exist`);
+      problems.push(errorInfo("RESOLUTION_BINDING_UNKNOWN_SKILL", { index, skill }));
     }
   }
   const outputCount = bindings.filter((b) => b.skill === outputSkill).length;
   if (outputCount !== 1) {
-    problems.push(`Exactly one task must be bound to "${outputSkill}"; there are ${outputCount}`);
+    problems.push(errorInfo("RESOLUTION_OUTPUT_SKILL_COUNT", { skill: outputSkill, count: outputCount }));
   }
 
   // Lower-cased: on a case-insensitive file system names differing only in case share a directory.
@@ -65,28 +67,29 @@ export function validateResolution(resolution: Resolution, input: ResolveInput):
   const boundNames = new Set(bindings.map((b) => b.skill));
   const seenGenerated = new Set<string>();
   for (const skill of resolution.generated) {
-    const label = `Generated skill "${skill.name}"`;
-    if (!GENERATED_NAME_PATTERN.test(skill.name)) {
-      problems.push(`${label} has an invalid name: use only lower-case letters, digits, underscores and hyphens, at most 64 characters`);
-    }
-    if (takenNames.has(skill.name.toLowerCase())) problems.push(`${label} has the same name as an existing skill`);
-    if (seenGenerated.has(skill.name)) problems.push(`${label} is generated more than once`);
+    const named = { skill: skill.name };
+    if (!GENERATED_NAME_PATTERN.test(skill.name)) problems.push(errorInfo("GENERATED_SKILL_NAME_INVALID", named));
+    if (takenNames.has(skill.name.toLowerCase())) problems.push(errorInfo("GENERATED_SKILL_NAME_TAKEN", named));
+    if (seenGenerated.has(skill.name)) problems.push(errorInfo("GENERATED_SKILL_DUPLICATED", named));
     seenGenerated.add(skill.name);
-    if (skill.kind !== "step" || skill.generated !== true) problems.push(`${label} must be a generated step skill`);
+    if (skill.kind !== "step" || skill.generated !== true) problems.push(errorInfo("GENERATED_SKILL_NOT_STEP", named));
     for (const name of skill.tools) {
-      if (!toolNames.has(name)) problems.push(`${label} refers to tool "${name}", which does not exist`);
+      if (!toolNames.has(name)) problems.push(errorInfo("GENERATED_SKILL_UNKNOWN_TOOL", { ...named, tool: name }));
     }
     problems.push(...findGeneratedToolProblems(skill, tools, policy));
     if (!Number.isInteger(skill.maxSteps) || skill.maxSteps < 1 || skill.maxSteps > GENERATED_MAX_STEPS) {
-      problems.push(`${label} must have maxSteps between 1 and ${GENERATED_MAX_STEPS}; it is ${skill.maxSteps}`);
+      problems.push(errorInfo("GENERATED_SKILL_MAX_STEPS_OUT_OF_RANGE", { ...named, max: GENERATED_MAX_STEPS, maxSteps: skill.maxSteps }));
     }
     for (const ref of skill.references) {
-      if (!skills.knowledge.has(ref)) problems.push(`${label} refers to knowledge skill "${ref}", which does not exist`);
+      if (!skills.knowledge.has(ref)) problems.push(errorInfo("GENERATED_SKILL_UNKNOWN_KNOWLEDGE", { ...named, knowledge: ref }));
     }
     // Same check the loader applies: a generated skill that fails it would break every later load.
     const outputProblem = findOutputSchemaProblem(skill.output);
-    if (outputProblem) problems.push(`${label}: its output schema ${outputProblem}`);
-    if (!boundNames.has(skill.name)) problems.push(`${label} is not used by any task`);
+    if (outputProblem?.kind === "notObject") problems.push(errorInfo("GENERATED_SKILL_OUTPUT_NOT_OBJECT", named));
+    if (outputProblem?.kind === "invalid") {
+      problems.push(errorInfo("GENERATED_SKILL_OUTPUT_INVALID", { ...named, detail: outputProblem.detail }));
+    }
+    if (!boundNames.has(skill.name)) problems.push(errorInfo("GENERATED_SKILL_UNUSED", named));
   }
 
   // Skills saved by earlier runs are generated too, and bound by the same policy.
@@ -104,13 +107,15 @@ function parseSubmission(args: unknown, input: ResolveInput): ParseResult<Resolu
   if (!parsed.success) {
     return {
       ok: false,
-      problems: parsed.error.issues.map((issue) => `The arguments have the wrong format: ${issue.path.join(".") || "(root)"} ${issue.message}`),
+      problems: parsed.error.issues.map((issue) =>
+        errorInfo("RESOLUTION_FORMAT_INVALID", { path: issue.path.join(".") || "(root)", detail: issue.message }),
+      ),
     };
   }
-  const problems: string[] = [];
+  const problems: ErrorInfo[] = [];
   const bindings: Record<number, string> = {};
   for (const { index, skill } of parsed.data.bindings) {
-    if (bindings[index] !== undefined) problems.push(`Task ${index} is bound more than once`);
+    if (bindings[index] !== undefined) problems.push(errorInfo("RESOLUTION_TASK_BOUND_TWICE", { index }));
     bindings[index] = skill;
   }
   const generated: StepSkill[] = parsed.data.generated.map((g) => ({ ...g, kind: "step", generated: true }));

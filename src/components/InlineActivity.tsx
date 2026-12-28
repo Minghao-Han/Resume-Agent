@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { cn } from "cn";
 import { ChevronRight } from "lucide-react";
+import { useT } from "@/components/I18nProvider";
+import { errorText, type ErrorInfo } from "@/lib/errors";
 import {
   activityRows, activitySummary, liveStatusLine, prettyArgs, type ActivityPhrases, type ActivityRow, type ActivityStatus,
 } from "@/lib/inlineActivity";
 import type { RunOutcome, RunView } from "@/lib/runView";
 
-const STAY_HINT = "请留在这个页面";
-
-type SummaryView = RunView<RunOutcome & { error?: string; usage?: { durationMs: number }; tasks?: Array<{ steps: number }> }>;
+type SummaryView = RunView<RunOutcome & { error?: ErrorInfo; usage?: { durationMs: number }; tasks?: Array<{ steps: number }> }>;
 
 type Props = {
   view: SummaryView;
@@ -47,6 +47,7 @@ function Dot({ status, live }: { status: ActivityStatus | "thinking"; live: bool
 }
 
 function ToolRow({ row, live }: { row: Extract<ActivityRow, { kind: "tool" }>; live: boolean }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <li className="relative min-w-0">
@@ -60,7 +61,7 @@ function ToolRow({ row, live }: { row: Extract<ActivityRow, { kind: "tool" }>; l
         <span className="min-w-0 flex-1 wrap-anywhere">
           {row.label}
           {row.arg !== null && <code className="ml-1 font-mono text-muted-foreground">{row.arg}</code>}
-          {row.status === "failed" && <span className="ml-1 text-destructive">· 出错</span>}
+          {row.status === "failed" && <span className="ml-1 text-destructive">{t("chat.activity.toolFailed")}</span>}
         </span>
         <Chevron open={open} />
       </button>
@@ -68,19 +69,19 @@ function ToolRow({ row, live }: { row: Extract<ActivityRow, { kind: "tool" }>; l
         <div className="mt-1 max-h-40 overflow-y-auto overflow-x-hidden rounded-md bg-muted px-2 py-1.5 font-mono text-[11px] leading-snug text-muted-foreground">
           {row.args !== "" && (
             <>
-              <div className="text-muted-foreground/70">参数</div>
+              <div className="text-muted-foreground/70">{t("chat.activity.args")}</div>
               <pre className="whitespace-pre-wrap wrap-anywhere">{prettyArgs(row.args)}</pre>
             </>
           )}
           {row.result !== null && (
             <>
-              <div className={cn("text-muted-foreground/70", row.args !== "" && "mt-1")}>结果</div>
+              <div className={cn("text-muted-foreground/70", row.args !== "" && "mt-1")}>{t("chat.activity.result")}</div>
               <pre className={cn("whitespace-pre-wrap wrap-anywhere", row.status === "failed" && "text-destructive")}>
-                {row.result === "" ? "(空)" : row.result}
+                {row.result === "" ? t("chat.activity.emptyResult") : row.result}
               </pre>
             </>
           )}
-          {row.args === "" && row.result === null && <div className="text-muted-foreground/70">(无参数)</div>}
+          {row.args === "" && row.result === null && <div className="text-muted-foreground/70">{t("chat.activity.noArgs")}</div>}
         </div>
       )}
     </li>
@@ -89,9 +90,10 @@ function ToolRow({ row, live }: { row: Extract<ActivityRow, { kind: "tool" }>; l
 
 /** A run's steps inline in a chat, Claude-web style: one quiet line that expands into a timeline. */
 export function InlineActivity({ view, phrases, live, connectionLost = false }: Props) {
+  const t = useT();
   const [open, setOpen] = useState(false);
-  const rows = activityRows(view, phrases);
-  const summary = live ? null : activitySummary(view, connectionLost);
+  const rows = activityRows(view, phrases, t);
+  const summary = live ? null : activitySummary(view, connectionLost, t);
 
   return (
     <div className="w-full min-w-0 text-sm">
@@ -109,15 +111,15 @@ export function InlineActivity({ view, phrases, live, connectionLost = false }: 
             <span aria-hidden className="size-2 shrink-0 self-center rounded-full bg-primary motion-safe:animate-pulse" />
           )}
           <span aria-live={live ? "polite" : undefined} className="min-w-0 wrap-anywhere">
-            {live ? liveStatusLine(view, phrases) : summary?.text}
+            {live ? liveStatusLine(view, phrases, t) : summary?.text}
           </span>
           <Chevron open={open} />
         </button>
-        {live && <span className="shrink-0 text-xs text-muted-foreground/70">{STAY_HINT}</span>}
+        {live && <span className="shrink-0 text-xs text-muted-foreground/70">{t("chat.activity.stayHint")}</span>}
       </div>
       {open && (
         <ol className="ml-1 mt-2 flex min-w-0 flex-col gap-2 border-l pl-4 text-xs">
-          {rows.length === 0 && <li className="text-muted-foreground">还没有步骤</li>}
+          {rows.length === 0 && <li className="text-muted-foreground">{t("chat.activity.noSteps")}</li>}
           {rows.map((row) =>
             row.kind === "thinking" ? (
               <li key={row.key} className="relative min-w-0 whitespace-pre-wrap wrap-anywhere text-muted-foreground italic">
@@ -131,7 +133,7 @@ export function InlineActivity({ view, phrases, live, connectionLost = false }: 
           {summary?.error && (
             <li className="relative min-w-0 wrap-anywhere text-destructive">
               <Dot status="failed" live={false} />
-              {summary.error}
+              {errorText(t, summary.error)}
             </li>
           )}
         </ol>

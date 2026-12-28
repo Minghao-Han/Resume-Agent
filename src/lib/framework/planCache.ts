@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { AppError } from "../errors";
 import { planSchema } from "./plan";
 import type { SkillSet } from "./skill";
 import type { Tool } from "./tool";
@@ -13,9 +14,9 @@ export interface CacheFs {
 }
 
 /** The plan name cannot be used as a cache file name. A configuration error, not an I/O failure. */
-export class InvalidPlanNameError extends Error {
+export class InvalidPlanNameError extends AppError {
   constructor(planName: string) {
-    super(`plan 名称不合法:${planName}`);
+    super("PLAN_NAME_INVALID", { plan: planName });
     this.name = "InvalidPlanNameError";
   }
 }
@@ -36,8 +37,13 @@ function byName<T extends { name: string }>(items: Iterable<T>): T[] {
   return [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-export function computeCacheKey(planName: string, skills: SkillSet, tools: Tool[]): string {
+/**
+ * `planningInput` is the data the planner was given besides the skills (see `createPlan`): a plan made
+ * for one value is not served for another. Leaving it out gives the same key as before it existed.
+ */
+export function computeCacheKey(planName: string, skills: SkillSet, tools: Tool[], planningInput?: unknown): string {
   const material = {
+    planningInput,
     planning: skills.planning?.prompt ?? null,
     plan: skills.plans.get(planName) ?? null,
     steps: byName(skills.steps.values()),

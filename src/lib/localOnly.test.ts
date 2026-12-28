@@ -18,7 +18,7 @@ describe("localOnlyError", () => {
   it("rejects a LAN address", async () => {
     const res = localOnlyError(request({ host: "192.168.1.20:3000" }));
     expect(res?.status).toBe(403);
-    expect(await res?.json()).toEqual({ error: "只允许从本机访问。" });
+    expect(await res?.json()).toMatchObject({ error: { code: "LOCAL_ONLY" } });
   });
 
   it("rejects an arbitrary domain (DNS rebinding)", () => {

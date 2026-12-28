@@ -4,6 +4,7 @@ import { Fragment, useEffect, useImperativeHandle, useRef, useState } from "reac
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
 import { cn } from "cn";
 import { SendHorizontal } from "lucide-react";
+import { useT } from "@/components/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -28,7 +29,7 @@ type Props = {
   isHidden?: (message: ChatMessage, index: number) => boolean;
   /** Rendered directly above message `index` (e.g. the run activity of an assistant reply). */
   beforeMessage?: (index: number) => ReactNode;
-  /** Shown at the end of the list while sending, instead of the default "正在思考…" line. */
+  /** Shown at the end of the list while sending, instead of the default "thinking" line. */
   pending?: ReactNode;
   /** Changes of this value also scroll the list to the bottom (e.g. a live status line updating). */
   scrollKey?: unknown;
@@ -53,6 +54,7 @@ function detectMention(value: string, cursor: number): ActiveMention | null {
 export function ChatPanel({
   messages, onSend, sending, placeholder, className, mentionables, isHidden, beforeMessage, pending, scrollKey, emptyHint, ref,
 }: Props) {
+  const t = useT();
   const [input, setInput] = useState("");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
@@ -146,7 +148,7 @@ export function ChatPanel({
     <div className={cn("flex min-h-0 flex-col", className)}>
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-4">
         {shown.length === 0 && !(sending && pending !== undefined) && (
-          emptyHint ?? <p className="mt-6 px-4 text-center text-sm text-muted-foreground">{placeholder ?? "说点什么开始对话…"}</p>
+          emptyHint ?? <p className="mt-6 px-4 text-center text-sm text-muted-foreground">{placeholder ?? t("chat.panel.empty")}</p>
         )}
         {shown.map(({ m, i }) => (
           <Fragment key={i}>
@@ -161,7 +163,7 @@ export function ChatPanel({
             </div>
           </Fragment>
         ))}
-        {sending && (pending ?? <div className="text-sm text-muted-foreground">正在思考…请留在这个页面</div>)}
+        {sending && (pending ?? <div className="text-sm text-muted-foreground">{t("chat.panel.pending")}</div>)}
       </div>
       <div className="relative flex shrink-0 items-end gap-2 border-t p-4">
         {pickerOpen && (
@@ -191,12 +193,16 @@ export function ChatPanel({
           className="max-h-40 min-h-16 flex-1 resize-none bg-card"
           rows={2}
           value={input}
-          placeholder={mentionables ? `${placeholder ?? ""}（输入 @ 可指定操作对象）` : placeholder}
-          aria-label="消息"
+          placeholder={
+            !mentionables ? placeholder
+            : placeholder ? t("chat.panel.mentionPlaceholder", { placeholder })
+            : t("chat.panel.mentionOnlyPlaceholder")
+          }
+          aria-label={t("chat.panel.inputLabel")}
           onChange={(e) => handleChange(e.target.value, e.target.selectionStart)}
           onKeyDown={handleKeyDown}
         />
-        <Button type="button" size="icon" onClick={handleSend} disabled={sending || input.trim() === ""} aria-label="发送">
+        <Button type="button" size="icon" onClick={handleSend} disabled={sending || input.trim() === ""} aria-label={t("chat.panel.send")}>
           <SendHorizontal />
         </Button>
       </div>

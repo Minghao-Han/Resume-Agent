@@ -1,13 +1,18 @@
 // Pure logic of the run activity shown inline in a chat (docs/design/frontend.md 8.2 and 9.2): the live status
 // line, the step rows and the finished summary line, from the run view of a single-task run. Each page passes
 // its own phrases.
+import type { ErrorInfo } from "./errors";
+import type { MessageKey, Translate } from "./i18n/translate";
 import type { RunOutcome, RunView, StepEntry } from "./runView";
 
-/** How one tool appears: its row label, its live phrase (without the trailing "…"), and how to read its key argument. */
-export type ToolPhrase = { label: string; live: string; arg?: (args: string) => string | null };
+/**
+ * How one tool appears, as message keys: its row label, its live line, and, for a tool with a key argument,
+ * how to read it (`arg`) and the live line that names it (`liveArg`, with an `{arg}` placeholder).
+ */
+export type ToolPhrase = { label: MessageKey; live: MessageKey; liveArg?: MessageKey; arg?: (args: string) => string | null };
 
-/** A page's wording: the live line before the first step, and its tools. */
-export type ActivityPhrases = { start: string; tools: Record<string, ToolPhrase> };
+/** A page's wording, as message keys: the live line before the first step, and its tools. */
+export type ActivityPhrases = { start: MessageKey; tools: Record<string, ToolPhrase> };
 
 /** A finished run kept beside the assistant message it produced. `connectionLost`: the stream broke off. */
 export type ChatActivity<R extends RunOutcome = RunOutcome> = { view: RunView<R>; connectionLost: boolean };
@@ -18,7 +23,7 @@ export type ActivityRow =
   | { kind: "thinking"; key: number; text: string }
   | {
     kind: "tool"; key: number; tool: string;
-    /** A short human label, e.g. "读取 skill". */
+    /** A short human label in the interface language, e.g. "Read skill". */
     label: string;
     /** The key argument (e.g. the skill name), or null when there is none or it cannot be read. */
     arg: string | null;
@@ -29,15 +34,15 @@ export type ActivityRow =
     result: string | null;
   };
 
-export type ActivitySummary = { text: string; failed: boolean; error: string | null };
+export type ActivitySummary = { text: string; failed: boolean; error: ErrorInfo | null };
 
-type SummaryResult = RunOutcome & { error?: string; usage?: { durationMs: number }; tasks?: Array<{ steps: number }> };
+type SummaryResult = RunOutcome & { error?: ErrorInfo; usage?: { durationMs: number }; tasks?: Array<{ steps: number }> };
 
-export const THINKING_LINE = "正在思考…";
-const STARTING_LINE = "正在启动…";
+export const THINKING_LINE: MessageKey = "chat.activity.thinking";
+const STARTING_LINE: MessageKey = "chat.activity.starting";
 /** The framework's own tool: it only shows up when a submission was rejected and the model has to fix it. */
 const FRAMEWORK_TOOLS: Record<string, ToolPhrase> = {
-  submit_result: { label: "提交结果", live: "正在整理结果" },
+  submit_result: { label: "chat.activity.submitResult", live: "chat.activity.submitResultLive" },
 };
 
 // A complete `"name": "<string>"` member; a cut-off string does not match because the closing quote is missing.
@@ -69,10 +74,13 @@ export function prettyArgs(args: string): string {
   }
 }
 
-function describeTool(tool: string, args: string, phrases: ActivityPhrases): { label: string; live: string; arg: string | null } {
+/** `live` is the whole live line, with the argument when the tool has one and it can be read. */
+function describeTool(tool: string, args: string, phrases: ActivityPhrases, t: Translate): { label: string; live: string; arg: string | null } {
   const phrase = phrases.tools[tool] ?? FRAMEWORK_TOOLS[tool];
-  if (!phrase) return { label: `调用 ${tool}`, live: `正在调用 ${tool}`, arg: null };
-  return { label: phrase.label, live: phrase.live, arg: phrase.arg ? phrase.arg(args) : null };
+  if (!phrase) return { label: t("chat.activity.tool", { tool }), live: t("chat.activity.toolLive", { tool }), arg: null };
+  const arg = phrase.arg ? phrase.arg(args) : null;
+  const live = arg !== null && phrase.liveArg ? t(phrase.liveArg, { arg }) : t(phrase.live);
+  return { label: t(phrase.label), live, arg };
 }
 
 /** The steps of the run's task (these runs have exactly one). */
@@ -81,7 +89,7 @@ function entriesOf(view: RunView<RunOutcome>): StepEntry[] {
 }
 
 /** One row per thought and per tool call; a tool call and the result that follows it share a row. */
-export function activityRows(view: RunView<RunOutcome>, phrases: ActivityPhrases): ActivityRow[] {
+export function activityRows(view: RunView<RunOutcome>, phrases: ActivityPhrases, t: Translate): ActivityRow[] {
   const rows: ActivityRow[] = [];
   for (const entry of entriesOf(view)) {
     if (entry.kind === "thinking") {
@@ -96,7 +104,7 @@ export function activityRows(view: RunView<RunOutcome>, phrases: ActivityPhrases
       continue;
     }
     const args = entry.kind === "tool" ? entry.text : "";
-    const { label, arg } = describeTool(tool, args, phrases);
+    const { label, arg } = describeTool(tool, args, phrases, t);
     const result = entry.kind === "observation" ? entry.text : null;
     const status: ActivityStatus = result === null ? "running" : entry.isError ? "failed" : "succeeded";
     rows.push({ kind: "tool", key: entry.seq, tool, label, arg, status, args, result });
@@ -105,14 +113,13 @@ export function activityRows(view: RunView<RunOutcome>, phrases: ActivityPhrases
 }
 
 /** The one-line description of what the running run is doing right now. */
-export function liveStatusLine(view: RunView<RunOutcome>, phrases: ActivityPhrases): string {
-  if (view.phase === "idle") return STARTING_LINE;
+export function liveStatusLine(view: RunView<RunOutcome>, phrases: ActivityPhrases, t: Translate): string {
+  if (view.phase === "idle") return t(STARTING_LINE);
   const entries = entriesOf(view);
   const last = entries.at(-1);
-  if (!last) return phrases.start;
-  if (last.kind !== "tool") return THINKING_LINE;
-  const { live, arg } = describeTool(last.tool ?? "", last.text, phrases);
-  return arg === null ? `${live}…` : `${live}:${arg}…`;
+  if (!last) return t(phrases.start);
+  if (last.kind !== "tool") return t(THINKING_LINE);
+  return describeTool(last.tool ?? "", last.text, phrases, t).live;
 }
 
 /** The step count of the summary: the framework's model rounds from the result, else the tool calls seen. */
@@ -122,15 +129,15 @@ function stepCount(view: RunView<SummaryResult>): number {
   return entriesOf(view).filter((entry) => entry.kind === "tool").length;
 }
 
-/** The collapsed line of a finished run, e.g. "已完成 · 3 步 · 12 秒". */
-export function activitySummary(view: RunView<SummaryResult>, connectionLost: boolean): ActivitySummary {
+/** The collapsed line of a finished run, e.g. "Done · 3 steps · 12 s"; `error` is for the caller to word. */
+export function activitySummary(view: RunView<SummaryResult>, connectionLost: boolean, t: Translate): ActivitySummary {
   const steps = stepCount(view);
   const failed = connectionLost || view.result?.status !== "succeeded";
-  const status = connectionLost ? "连接中断" : failed ? "失败" : "已完成";
+  const status = t(connectionLost ? "chat.activity.summary.connectionLost" : failed ? "chat.activity.summary.failed" : "chat.activity.summary.succeeded");
   const ms = view.result?.usage?.durationMs ?? view.tasks.at(-1)?.durationMs;
   const parts = [status];
-  if (steps > 0) parts.push(`${steps} 步`);
-  if (ms !== undefined && !connectionLost) parts.push(`${Math.max(1, Math.round(ms / 1000))} 秒`);
+  if (steps > 0) parts.push(t("chat.activity.summary.steps", { count: steps }));
+  if (ms !== undefined && !connectionLost) parts.push(t("chat.activity.summary.seconds", { count: Math.max(1, Math.round(ms / 1000)) }));
   const error = !connectionLost && failed ? view.result?.error ?? null : null;
   return { text: parts.join(" · "), failed, error };
 }

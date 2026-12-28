@@ -1,5 +1,6 @@
 // Shared by server and browser: the result of one highlight-extraction turn on /experience.
 import { z } from "zod";
+import { errorInfoSchema, type ErrorInfo } from "./errors";
 import { taskSummarySchema, type TaskSummary } from "./generationEvents";
 
 /** One STAR-Q highlight as the extract-highlights skill submits it; field names match the saved Highlight. */
@@ -22,7 +23,7 @@ export const highlightResultSchema: z.ZodType<HighlightResult> = z.object({
 
 /** The RUN_FINISHED data of POST /api/experience/distill. A succeeded turn always has `reply` and `highlights`. */
 export type DistillResult = {
-  status: "succeeded" | "failed"; error?: string;
+  status: "succeeded" | "failed"; error?: ErrorInfo;
   reply?: string; highlights?: HighlightResult[];
   usage: { durationMs: number; inputTokens: number; outputTokens: number };
   tasks: TaskSummary[];
@@ -30,7 +31,7 @@ export type DistillResult = {
 
 export const distillResultSchema: z.ZodType<DistillResult> = z.object({
   status: z.enum(["succeeded", "failed"]),
-  error: z.string().optional(),
+  error: errorInfoSchema.optional(),
   reply: z.string().optional(),
   highlights: z.array(highlightResultSchema).optional(),
   usage: z.object({ durationMs: z.number(), inputTokens: z.number(), outputTokens: z.number() }),

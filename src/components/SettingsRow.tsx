@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { useT } from "@/components/I18nProvider";
 
 type Props = {
   label: string;
@@ -15,15 +16,16 @@ type Props = {
 };
 
 /**
- * One labelled field of a settings card, with its hint or error and the "已改动" mark.
+ * One labelled field of a settings card, with its hint or error and the "changed" mark.
  * The whole row is a <label>, so the text is tied to the input inside it without an id.
  */
 export function SettingsRow({ label, hint, hintTone = "muted", error, changed, className, children }: Props) {
+  const t = useT();
   return (
     <label className={cn("block space-y-2 text-sm", className)}>
       <span className="flex items-center gap-2 leading-none font-medium">
         {label}
-        {changed && <span className="text-xs font-normal text-warning">已改动</span>}
+        {changed && <span className="text-xs font-normal text-warning">{t("settings.changed")}</span>}
       </span>
       {children}
       {error ? (

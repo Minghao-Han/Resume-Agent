@@ -4,9 +4,11 @@ import { z } from "zod";
 import type { AgentFlags, ChatMessage, EventSubscriber, LlmConfig } from "@/lib/framework";
 import type { AssistantResult } from "@/lib/assistantResult";
 import { errorResponse } from "@/lib/apiError";
+import type { ErrorInfo } from "@/lib/errors";
 import { localOnlyError } from "@/lib/localOnly";
 import type { LlmSettingsStore } from "@/lib/settings/llmSettings";
 import { runAssistant, type AssistantDeps } from "./assistantWorkflow";
+import { interfaceLanguage } from "./interfaceLanguage";
 import { SKILL_NAME_PATTERN } from "./skillCatalog";
 import { checkRunRequest, streamRunResponse } from "./streamedRun";
 
@@ -15,7 +17,6 @@ const MAX_MESSAGE = 20_000;
 const MAX_HISTORY = 50;
 const MAX_HISTORY_TEXT = 20_000;
 const MAX_MENTIONS = 20;
-const INVALID_BODY = "请求内容不合法。";
 
 const chatMessageSchema = z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(MAX_HISTORY_TEXT) });
 
@@ -30,16 +31,16 @@ export type AssistantHandlerDeps = {
   startRun(args: { config: LlmConfig; flags: AgentFlags; subscribers: EventSubscriber[] }): AssistantDeps;
 };
 
-function failedResult(error: string): AssistantResult {
+function failedResult(error: ErrorInfo): AssistantResult {
   return { status: "failed", error, usage: { durationMs: 0, inputTokens: 0, outputTokens: 0 }, tasks: [] };
 }
 
 export async function handleAssistant(request: Request, deps: AssistantHandlerDeps): Promise<Response> {
-  const checked = await checkRunRequest(request, assistantBodySchema, deps.settings, () => INVALID_BODY);
+  const checked = await checkRunRequest(request, assistantBodySchema, deps.settings, () => "INVALID_REQUEST");
   if (!checked.ok) return checked.response;
   const { body, config, flags } = checked;
   const history: ChatMessage[] = body.history;
-  const input = { message: body.message, mentionedSkills: [...new Set(body.mentionedSkills)] };
+  const input = { message: body.message, mentionedSkills: [...new Set(body.mentionedSkills)], language: interfaceLanguage(request) };
   return streamRunResponse<AssistantResult>({
     secret: config.apiKey,
     failed: failedResult,

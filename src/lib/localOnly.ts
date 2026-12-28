@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { errorCodeResponse } from "@/lib/apiError";
 
 // Exactly a loopback name or address, with an optional port; anything else (a LAN address, or a
 // domain that a DNS-rebinding page points at 127.0.0.1) is refused.
@@ -20,5 +20,5 @@ export function localOnlyError(request: Request): Response | null {
   const host = request.headers.get("host")?.trim() ?? "";
   const origin = request.headers.get("origin");
   const local = LOCAL_HOST.test(host) && (origin === null || originHost(origin) === host.toLowerCase());
-  return local ? null : NextResponse.json({ error: "只允许从本机访问。" }, { status: 403 });
+  return local ? null : errorCodeResponse("LOCAL_ONLY", 403);
 }

@@ -2,13 +2,14 @@
 // bin/resume-agent.js runs the same code at launch, before the Next.js server exists; the app's
 // TypeScript imports it directly. Only Node built-ins: no package is imported here.
 import { createHash, randomUUID } from "node:crypto";
-import { tursoUrlProblem } from "./url.mjs";
+import { TURSO_URL_PROBLEMS, tursoUrlProblem } from "./url.mjs";
 
 /** @typedef {Record<string, string | undefined>} EnvSource */
 /**
  * @typedef {{ kind: "local", url: string }
  *   | { kind: "turso", url: string, authToken: string }
- *   | { kind: "invalid", error: string }} DatabaseSelection
+ *   | { kind: "invalid", code: import("./url.mjs").TursoUrlProblem, error: string }} DatabaseSelection
+ * For "invalid", `code` is the error code of the URL's problem and `error` its English text.
  */
 /** @typedef {null | string | number | bigint | ArrayBuffer | Uint8Array | boolean} SqlValue */
 /** @typedef {{ sql: string, args?: SqlValue[] }} SqlStatement */
@@ -70,7 +71,7 @@ export function selectDatabase(source) {
   const url = (source.TURSO_DATABASE_URL ?? "").trim();
   if (url === "") return { kind: "local", url: source.DATABASE_URL ?? DEFAULT_LOCAL_URL };
   const problem = tursoUrlProblem(url);
-  if (problem !== null) return { kind: "invalid", error: problem };
+  if (problem !== null) return { kind: "invalid", code: problem, error: TURSO_URL_PROBLEMS[problem] };
   return { kind: "turso", url, authToken: (source.TURSO_AUTH_TOKEN ?? "").trim() };
 }
 
@@ -82,7 +83,7 @@ export function selectDatabase(source) {
 export function selectionKey(selection) {
   const parts = selection.kind === "turso"
     ? [selection.kind, selection.url, createHash("sha256").update(selection.authToken).digest("hex")]
-    : selection.kind === "local" ? [selection.kind, selection.url] : [selection.kind, selection.error];
+    : selection.kind === "local" ? [selection.kind, selection.url] : [selection.kind, selection.code];
   return JSON.stringify(parts);
 }
 
@@ -238,14 +239,24 @@ export function planMigrations(files, rows) {
   };
 }
 
+/** @typedef {"MIGRATION_RECORDS_FAILED" | "MIGRATION_APPLY_FAILED" | "MIGRATION_APPLY_FAILED_AFTER"} MigrationErrorCode */
+
+/**
+ * A migration run that stopped. `code` and `params` are the error code the app shows in the interface
+ * language (src/lib/i18n/messages, errors.database); `message` is the same in English, for the command line.
+ */
 export class MigrationError extends Error {
   /**
+   * @param {MigrationErrorCode} code
+   * @param {Record<string, string>} params
    * @param {string} message
    * @param {string[]} applied migrations this run applied before stopping
    */
-  constructor(message, applied) {
+  constructor(code, params, message, applied) {
     super(message);
     this.name = "MigrationError";
+    this.code = code;
+    this.params = params;
     this.applied = applied;
   }
 }
@@ -265,8 +276,12 @@ export async function applyMigrations(db, files, options = {}) {
   await db.query(PRISMA_MIGRATIONS_DDL);
   const plan = planMigrations(files, (await readMigrationRows(db)) ?? []);
   if (plan.failed.length > 0) {
+    const names = plan.failed.join(", ");
     throw new MigrationError(
-      `数据库里有未完成的迁移记录(${plan.failed.join("、")}),需要先手动处理,本次没有应用任何迁移。`, [],
+      "MIGRATION_RECORDS_FAILED",
+      { names },
+      `The database has unfinished migration records (${names}). Resolve them by hand first. No migration was applied this time.`,
+      [],
     );
   }
   /** @type {string[]} */
@@ -279,9 +294,22 @@ export async function applyMigrations(db, files, options = {}) {
     try {
       await db.migrate(statements);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const before = applied.length > 0 ? `本次已应用 ${applied.join("、")};` : "";
-      throw new MigrationError(`应用迁移 ${file.name} 失败:${reason}。${before}这一个迁移没有留下任何改动,后面的迁移没有执行。`, applied);
+      const detail = error instanceof Error ? error.message : String(error);
+      if (applied.length === 0) {
+        throw new MigrationError(
+          "MIGRATION_APPLY_FAILED",
+          { name: file.name, detail },
+          `Migration ${file.name} failed. It left no changes behind, and the migrations after it weren't run. Reason: ${detail}`,
+          applied,
+        );
+      }
+      const before = applied.join(", ");
+      throw new MigrationError(
+        "MIGRATION_APPLY_FAILED_AFTER",
+        { name: file.name, applied: before, detail },
+        `Migration ${file.name} failed. Applied before it: ${before}. The failed migration left no changes behind, and the migrations after it weren't run. Reason: ${detail}`,
+        applied,
+      );
     }
     applied.push(file.name);
   }

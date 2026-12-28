@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from "react";
 import { cn } from "cn";
 import { Minus, Plus, RotateCcw } from "lucide-react";
+import { useT } from "@/components/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compileTypstSvg } from "@/lib/typstClient";
@@ -36,6 +37,7 @@ const MIN_SCALE = 0.25;
 const MAX_SCALE = 4;
 
 export function TypstPreview({ source, className, onCompiled, debounceMs = 300, centered = false, toolbarEnd }: Props) {
+  const t = useT();
   const [svg, setSvg] = useState("");
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [error, setError] = useState<string | null>(null);
@@ -117,7 +119,7 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="缩小"
+          aria-label={t("preview.zoomOut")}
           disabled={scale <= MIN_SCALE}
           onClick={() => setScale((s) => Math.max(MIN_SCALE, s * 0.8))}
         >
@@ -128,17 +130,17 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="放大"
+          aria-label={t("preview.zoomIn")}
           disabled={scale >= MAX_SCALE}
           onClick={() => setScale((s) => Math.min(MAX_SCALE, s * 1.2))}
         >
           <Plus />
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={resetView}>
-          <RotateCcw /> 重置视图
+          <RotateCcw /> {t("preview.resetView")}
         </Button>
         <span className="ml-auto min-w-0 truncate pl-2 text-xs text-muted-foreground">
-          滚轮翻页 · ⌘/Ctrl+滚轮缩放 · 拖动平移
+          {t("preview.hint")}
         </span>
         {toolbarEnd}
       </div>
@@ -149,10 +151,10 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
           role="alert"
           className="mx-4 mt-4 max-h-48 shrink-0 overflow-auto rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
         >
-          <div className="font-medium text-destructive">这份源码编译不过</div>
+          <div className="font-medium text-destructive">{t("preview.error.title")}</div>
           <pre className="mt-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{error}</pre>
           <p className="mt-2 text-muted-foreground">
-            {hasPage ? "改好之后预览会自动恢复；下面是上一次能编译的样子。" : "改好之后预览会自动出现。"}
+            {hasPage ? t("preview.error.hintWithPage") : t("preview.error.hint")}
           </p>
         </div>
       )}
@@ -184,7 +186,7 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
           </div>
         ) : (
           !error && (
-            <div className="w-full max-w-xl p-4" role="status" aria-label="正在排版预览">
+            <div className="w-full max-w-xl p-4" role="status" aria-label={t("preview.loading")}>
               <div className="aspect-[210/297] w-full space-y-6 rounded-sm bg-white p-10 shadow-md ring-1 ring-border/60 [&_[data-slot=skeleton]]:bg-stone-200">
                 <Skeleton className="mx-auto h-6 w-40" />
                 <Skeleton className="mx-auto h-3 w-64" />

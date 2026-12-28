@@ -4,8 +4,10 @@ import {
   assistantOutcome, assistantRequest, mentionedSkills, parseMentionables, readStoredMessages, reduceAssistantRunView,
   storedState, streamAssistant, type ChatMessage,
 } from "./assistantChat";
+import { createTranslator } from "./i18n/translate";
 import { initialRunView } from "./runView";
 
+const t = createTranslator("zh");
 const usage = { durationMs: 1, inputTokens: 1, outputTokens: 1 };
 const succeeded: AssistantResult = { status: "succeeded", reply: "已修改 analyze-jd。", usage, tasks: [] };
 const mentionables = [{ id: "analyze-jd", label: "analyze-jd" }, { id: "planning", label: "planning" }];
@@ -70,16 +72,16 @@ describe("assistantRequest", () => {
 
 describe("assistantOutcome", () => {
   it("shows the reply of a succeeded turn", () => {
-    expect(assistantOutcome(succeeded)).toEqual({ message: "已修改 analyze-jd。", toast: null });
+    expect(assistantOutcome(succeeded, t)).toEqual({ message: "已修改 analyze-jd。", toast: null });
   });
 
   it("shows the error of a failed turn and toasts it", () => {
-    const outcome = assistantOutcome({ status: "failed", error: "模型调用失败:401", usage, tasks: [] });
-    expect(outcome).toEqual({ message: "⚠️ 运行失败:模型调用失败:401", toast: "运行失败:模型调用失败:401" });
+    const outcome = assistantOutcome({ status: "failed", error: { code: "MODEL_CALL_FAILED", params: { detail: "401" } }, usage, tasks: [] }, t);
+    expect(outcome).toEqual({ message: "⚠️ 运行失败：模型调用失败：401", toast: "运行失败：模型调用失败：401" });
   });
 
   it("reports a missing result", () => {
-    expect(assistantOutcome(null).toast).toBe("运行失败:没有收到有效的回复");
+    expect(assistantOutcome(null, t).toast).toBe("运行失败：没有收到有效的回复。");
   });
 });
 

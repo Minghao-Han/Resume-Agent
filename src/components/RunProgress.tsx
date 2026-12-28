@@ -3,30 +3,35 @@
 import { useId, useState } from "react";
 import { cn } from "cn";
 import { Check, ChevronDown, Loader2, Minus, X } from "lucide-react";
+import { useT } from "@/components/I18nProvider";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { phaseLabel, type RunOutcome, type RunView, type StepEntry, type TaskView } from "@/lib/runView";
 import {
   isTaskExpanded, modelTierLabel, runInProgress, taskProgress, taskStatusLabel, taskUsageText,
 } from "@/lib/generatePageView";
-
-const STAY_HINT = "请勿离开页面（离开不会停止运行，但本次结果会丢失）";
-const LOST_NOTE = "连接中断，以下是中断前的进度";
+import { errorText } from "@/lib/errors";
+import { taskTitle } from "@/lib/runProgressView";
 
 function Entry({ entry }: { entry: StepEntry }) {
+  const t = useT();
   if (entry.kind === "thinking") {
     return (
       <div className="whitespace-pre-wrap text-muted-foreground">
-        <span className="mr-1 opacity-70">思考</span>
+        <span className="mr-1 opacity-70">{t("run.entry.thinking")}</span>
         {entry.text}
       </div>
     );
   }
   if (entry.kind === "tool") {
+    // One sentence with the tool's name in the middle: the message marks its place with {tool}.
+    const [beforeTool, afterTool = ""] = t("run.entry.toolCall", { tool: "\n" }).split("\n");
     return (
       <div>
         <div>
-          调用 <code className="rounded bg-muted px-1 font-mono">{entry.tool}</code>
+          {beforeTool}
+          <code className="rounded bg-muted px-1 font-mono">{entry.tool}</code>
+          {afterTool}
         </div>
         {entry.text && <pre className="whitespace-pre-wrap break-all font-mono text-muted-foreground">{entry.text}</pre>}
       </div>
@@ -34,7 +39,7 @@ function Entry({ entry }: { entry: StepEntry }) {
   }
   return (
     <div className={entry.isError ? "text-destructive" : "text-muted-foreground"}>
-      <span className="mr-1 opacity-70">结果</span>
+      <span className="mr-1 opacity-70">{t("run.entry.result")}</span>
       <pre className="inline whitespace-pre-wrap break-all font-mono">{entry.text}</pre>
     </div>
   );
@@ -42,6 +47,7 @@ function Entry({ entry }: { entry: StepEntry }) {
 
 /** The round marker in front of a task: check when done, spinner while active, number while waiting. */
 function StatusMark({ task, live }: { task: TaskView; live: boolean }) {
+  const t = useT();
   const { status } = task;
   return (
     <span
@@ -59,13 +65,14 @@ function StatusMark({ task, live }: { task: TaskView; live: boolean }) {
       {/* A run whose connection dropped is no longer advancing, so its active task stops spinning. */}
       {status === "running" && (live ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <span aria-hidden>{task.index}</span>)}
       {status === "pending" && <span aria-hidden>{task.index}</span>}
-      <span className="sr-only">{taskStatusLabel(status)}</span>
+      <span className="sr-only">{taskStatusLabel(status, t)}</span>
     </span>
   );
 }
 
 function TaskRow({ task, expanded, live, onToggle }: { task: TaskView; expanded: boolean; live: boolean; onToggle: () => void }) {
-  const usage = taskUsageText(task);
+  const t = useT();
+  const usage = taskUsageText(task, t);
   const detailsId = useId();
   const hasEntries = task.entries.length > 0;
   const hasMeta = Boolean(task.skill || task.modelTier || task.generated || usage);
@@ -88,14 +95,14 @@ function TaskRow({ task, expanded, live, onToggle }: { task: TaskView; expanded:
               task.status === "skipped" && "text-muted-foreground line-through",
             )}
           >
-            {task.title}
+            {taskTitle(task, t)}
           </span>
           {hasMeta && (
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
               {task.skill && <span className="font-mono">{task.skill}</span>}
-              {task.modelTier && <span>{modelTierLabel(task.modelTier)}</span>}
+              {task.modelTier && <span>{modelTierLabel(task.modelTier, t)}</span>}
               {task.generated && (
-                <Badge variant="outline" className="border-warning/50 px-1.5 py-0 text-warning">新生成</Badge>
+                <Badge variant="outline" className="border-warning/50 px-1.5 py-0 text-warning">{t("run.panel.generatedSkill")}</Badge>
               )}
               {usage && <span className="tabular-nums">{usage}</span>}
             </span>
@@ -110,7 +117,7 @@ function TaskRow({ task, expanded, live, onToggle }: { task: TaskView; expanded:
       </button>
       {task.error && (
         <div className={cn("ml-8 text-xs", task.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
-          {task.error}
+          {errorText(t, task.error)}
         </div>
       )}
       {expanded && hasEntries && (
@@ -128,6 +135,7 @@ function TaskRow({ task, expanded, live, onToggle }: { task: TaskView; expanded:
 export function RunProgress({ view, connectionLost = false }: { view: RunView<RunOutcome>; connectionLost?: boolean }) {
   // Only the tasks the user expanded or collapsed by hand; the page remounts this per run.
   const [userChoice, setUserChoice] = useState<Record<number, boolean>>({});
+  const t = useT();
   if (view.phase === "idle") return null;
   const live = runInProgress(view) && !connectionLost;
   const failed = view.phase === "done" && view.result?.status !== "succeeded";
@@ -136,11 +144,11 @@ export function RunProgress({ view, connectionLost = false }: { view: RunView<Ru
   return (
     <div className="max-h-[50%] shrink-0 overflow-y-auto rounded-lg border bg-card p-4 text-sm">
       <div className="flex items-center gap-2">
-        <span className={cn("font-medium", failed && "text-destructive")} aria-live="polite">{phaseLabel(view)}</span>
-        {view.fromCache && <Badge variant="secondary" className="font-normal">流程来自缓存</Badge>}
+        <span className={cn("font-medium", failed && "text-destructive")} aria-live="polite">{phaseLabel(view, t)}</span>
+        {view.fromCache && <Badge variant="secondary" className="font-normal">{t("run.panel.fromCache")}</Badge>}
         {progress && (
           <span className="ml-auto text-muted-foreground tabular-nums">
-            {progress.finished} / {progress.total}
+            {t("run.panel.progress", { finished: progress.finished, total: progress.total })}
           </span>
         )}
       </div>
@@ -148,11 +156,11 @@ export function RunProgress({ view, connectionLost = false }: { view: RunView<Ru
         <Progress
           value={(progress.finished / progress.total) * 100}
           className="mt-3 h-1.5"
-          aria-label="任务进度"
+          aria-label={t("run.panel.progressLabel")}
         />
       )}
-      {live && <div className="mt-2 text-xs text-muted-foreground">{STAY_HINT}</div>}
-      {connectionLost && <div className="mt-2 text-xs text-destructive">{LOST_NOTE}</div>}
+      {live && <div className="mt-2 text-xs text-muted-foreground">{t("run.panel.stayHint")}</div>}
+      {connectionLost && <div className="mt-2 text-xs text-destructive">{t("run.panel.connectionLost")}</div>}
       {view.tasks.length > 0 && (
         <ol className="mt-3 space-y-1">
           {view.tasks.map((task) => (

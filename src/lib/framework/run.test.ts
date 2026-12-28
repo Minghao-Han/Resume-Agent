@@ -210,11 +210,58 @@ describe("AgentRuntime.runPlan", () => {
     expect(result.resultMap.get(0)?.output).toMatchObject({ fromCache: true });
   });
 
+  it("plans again for a different planning input and reuses the plan for the same one", async () => {
+    const zh = { planningInput: { language: "Chinese" } };
+    const en = { planningInput: { language: "English" } };
+    const first = makeRuntime({ llm: scriptedLlm(fullRunScript("final")) });
+    await first.runtime.runPlan("flow", {}, zh);
+
+    const other = scriptedLlm(fullRunScript("fresh"));
+    const second = makeRuntime({ llm: other, cacheFs: first.cacheFs });
+    const replanned = await second.runtime.runPlan("flow", {}, en);
+    expect(replanned.resultMap.get(0)?.output).toMatchObject({ fromCache: false });
+    expect(other.requests[0]).toMatchObject({ forceTool: "submit_plan" });
+    expect(JSON.stringify(other.requests[0].messages)).toContain("English");
+
+    const same = scriptedLlm([submit({ text: "jd" }), submit({ doc: "again" })]);
+    const third = makeRuntime({ llm: same, cacheFs: first.cacheFs });
+    const reused = await third.runtime.runPlan("flow", {}, en);
+    expect(reused.resultMap.get(0)?.output).toMatchObject({ fromCache: true });
+    expect(same.requests).toHaveLength(2);
+  });
+
   // Review Focus 2
   it("returns a failed run instead of rejecting when planning cannot reach the model", async () => {
     const { runtime } = makeRuntime({ llm: { complete: vi.fn().mockRejectedValue(new Error("ECONNREFUSED")) } });
     const result = await runtime.runPlan("flow", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("ECONNREFUSED") });
+    expect(result).toMatchObject({ status: "failed", error: { code: "PLANNING_FAILED", params: { detail: "ECONNREFUSED" } } });
+  });
+
+  it("reports the last rejected plan's problems as the causes of the failure, on the run and on entry 0", async () => {
+    const cyclic = planCall([
+      { index: 1, title: "read", instruction: "r", dependsOn: [2] },
+      { index: 2, title: "write", instruction: "w", dependsOn: [1] },
+    ]);
+    const { runtime } = makeRuntime({ llm: scriptedLlm([cyclic, cyclic, cyclic]) });
+    const result = await runtime.runPlan("flow", {});
+    const error = {
+      code: "PLANNING_FAILED", params: { detail: "" }, causes: [{ code: "PLAN_DEPENDENCY_CYCLE", params: { tasks: "1, 2" } }],
+    };
+    expect(result).toMatchObject({ status: "failed", error });
+    expect(result.resultMap.get(0)).toMatchObject({ status: "failed", skill: "resolver", error });
+  });
+
+  it("keeps the reason a skill file could not be loaded as the cause of the failure", async () => {
+    const llm = { complete: vi.fn() };
+    const { runtime } = makeRuntime({ llm, extraSkillFiles: { "/skills/bad/skill.json": "{ not json", "/skills/bad/SKILL.md": "x" } });
+    expect(await runtime.runPlan("flow", {})).toMatchObject({
+      status: "failed",
+      error: {
+        code: "SKILL_LOAD_FAILED", params: { detail: "" },
+        causes: [{ code: "SKILL_CONFIG_UNPARSABLE", params: { path: "/skills/bad/skill.json" } }],
+      },
+    });
+    expect(llm.complete).not.toHaveBeenCalled();
   });
 
   // Review Focus 5
@@ -222,7 +269,8 @@ describe("AgentRuntime.runPlan", () => {
     const llm = { complete: vi.fn() };
     const { runtime } = makeRuntime({ llm, stepOverrides: { read: { tools: ["no_such_tool"] } } });
     const result = await runtime.runPlan("flow", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("no_such_tool") });
+    expect(result).toMatchObject({ status: "failed", error: { code: "SKILL_CONFIG_PROBLEMS", causes: [{ code: "SKILL_UNKNOWN_TOOL", params: { skill: "read", tool: "no_such_tool" } }] },
+    });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
@@ -230,7 +278,11 @@ describe("AgentRuntime.runPlan", () => {
     const llm = { complete: vi.fn() };
     const { runtime } = makeRuntime({ llm, stepOverrides: { read: { toolArgs: { echo: { volume: 11 } } } } });
     const result = await runtime.runPlan("flow", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/read.*echo.*volume/) });
+    expect(result).toMatchObject({ status: "failed", error: {
+        code: "SKILL_CONFIG_PROBLEMS",
+        causes: [{ code: "SKILL_PINS_UNKNOWN_ARG", params: { skill: "read", tool: "echo", arg: "volume" } }],
+      },
+    });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
@@ -247,7 +299,8 @@ describe("AgentRuntime.runPlan", () => {
       },
     });
     const result = await runtime.runPlan("flow", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("sneaky") });
+    expect(result).toMatchObject({ status: "failed", error: { code: "SKILL_CONFIG_PROBLEMS", causes: [{ code: "GENERATED_SKILL_WRITE_TOOL", params: { skill: "sneaky", tool: "save" } }] },
+    });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
@@ -258,7 +311,11 @@ describe("AgentRuntime.runPlan", () => {
       extraSkillFiles: generatedSkillFiles("mixer", ["outbound", "inbound"]),
     });
     const result = await runtime.runPlan("flow", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/mixer.*sink-tag.*source-tag/) });
+    expect(result).toMatchObject({ status: "failed", error: {
+        code: "SKILL_CONFIG_PROBLEMS",
+        causes: [{ code: "GENERATED_SKILL_ISOLATED_TOOLS_TOGETHER", params: { skill: "mixer", sink: "sink-tag", source: "source-tag" } }],
+      },
+    });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
@@ -294,7 +351,7 @@ describe("AgentRuntime.runPlan", () => {
     const pending = runtime.runPlan("flow", {});
     await vi.advanceTimersByTimeAsync(DEFAULT_TASK_TIMEOUT_MS);
     const result = await pending;
-    expect(result).toMatchObject({ status: "failed", error: "规划超时。" });
+    expect(result).toMatchObject({ status: "failed", error: { code: "PLANNING_TIMED_OUT" } });
     expect(count(events, "RUN_COMPLETED")).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -306,7 +363,7 @@ describe("AgentRuntime.runPlan", () => {
     const pending = runtime.runPlan("flow", {});
     await vi.advanceTimersByTimeAsync(DEFAULT_TASK_TIMEOUT_MS);
     const result = await pending;
-    expect(result).toMatchObject({ status: "failed", error: "解析 skill 超时。" });
+    expect(result).toMatchObject({ status: "failed", error: { code: "RESOLUTION_TIMED_OUT" } });
     expect(count(events, "RUN_COMPLETED")).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -345,7 +402,11 @@ describe("AgentRuntime.runPlan", () => {
     };
     const { runtime } = makeRuntime({ llm, extraSkillFiles });
     const result = await runtime.runPlan("bad name", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("plan 名称不合法") });
+    expect(result).toMatchObject({ status: "failed", error: {
+        code: "PLAN_CACHE_READ_FAILED", params: { detail: "" },
+        causes: [{ code: "PLAN_NAME_INVALID", params: { plan: "bad name" } }],
+      },
+    });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
@@ -383,10 +444,13 @@ describe("AgentRuntime.runPlan", () => {
     const llm = scriptedLlm(fullRunScript("final").slice(0, 2)); // task 1's model call then fails
     const { runtime, published } = makeRuntime({ llm });
     const result = await runtime.runPlan("flow", {});
-    expect(result).toMatchObject({ status: "failed", error: "因任务 1 失败而跳过。" });
+    const skipped = { code: "TASK_SKIPPED", params: { index: 1 } };
+    expect(result).toMatchObject({ status: "failed", error: skipped });
+    expect(result.resultMap.get(1)?.error).toMatchObject({ code: "MODEL_CALL_FAILED" });
     expect(published).toContainEqual(
-      expect.objectContaining({ type: "TASK_COMPLETED", taskIndex: 2, data: expect.objectContaining({ status: "skipped" }) }),
+      expect.objectContaining({ type: "TASK_COMPLETED", taskIndex: 2, data: expect.objectContaining({ status: "skipped", error: skipped }) }),
     );
+    expect(published.find((e) => e.type === "RUN_COMPLETED")?.data).toMatchObject({ status: "failed", error: skipped });
   });
 
   it("plans again despite a valid cache entry when forceReplan is set", async () => {
@@ -415,7 +479,11 @@ describe("AgentRuntime.runSingleTask", () => {
     const llm = { complete: vi.fn() };
     const { runtime } = makeRuntime({ llm, stepOverrides: { read: { toolArgs: { echo: { volume: 11 } } } } });
     const result = await runtime.runSingleTask("read", {});
-    expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/read.*echo.*volume/) });
+    expect(result).toMatchObject({ status: "failed", error: {
+        code: "SKILL_CONFIG_PROBLEMS",
+        causes: [{ code: "SKILL_PINS_UNKNOWN_ARG", params: { skill: "read", tool: "echo", arg: "volume" } }],
+      },
+    });
     expect(llm.complete).not.toHaveBeenCalled();
   });
 

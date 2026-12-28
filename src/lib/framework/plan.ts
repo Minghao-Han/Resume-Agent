@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorInfo, type ErrorInfo } from "../errors";
 import type { Plan } from "./types";
 
 export const MAX_PLAN_TASKS = 12;
@@ -17,35 +18,35 @@ export const planSchema: z.ZodType<Plan> = z.object({
 });
 
 /** Returns all problems of the first failing check group; empty when valid. */
-export function validatePlan(plan: Plan): string[] {
+export function validatePlan(plan: Plan): ErrorInfo[] {
   const { tasks } = plan;
   const n = tasks.length;
 
   if (n < 1 || n > MAX_PLAN_TASKS) {
-    return [`The number of tasks must be between 1 and ${MAX_PLAN_TASKS}; it is ${n}`];
+    return [errorInfo("PLAN_TASK_COUNT_OUT_OF_RANGE", { max: MAX_PLAN_TASKS, count: n })];
   }
 
-  const indexErrors: string[] = [];
+  const indexErrors: ErrorInfo[] = [];
   const seen = new Set<number>();
   for (const t of tasks) {
-    if (seen.has(t.index)) indexErrors.push(`Task index ${t.index} is duplicated`);
+    if (seen.has(t.index)) indexErrors.push(errorInfo("PLAN_TASK_INDEX_DUPLICATED", { index: t.index }));
     seen.add(t.index);
   }
   for (let i = 1; i <= n; i++) {
-    if (!seen.has(i)) indexErrors.push(`Task indexes must be exactly 1 to ${n}; ${i} is missing`);
+    if (!seen.has(i)) indexErrors.push(errorInfo("PLAN_TASK_INDEX_MISSING", { total: n, index: i }));
   }
   for (const t of tasks) {
-    if (t.index < 1 || t.index > n) indexErrors.push(`Task index ${t.index} is outside the range 1 to ${n}`);
+    if (t.index < 1 || t.index > n) indexErrors.push(errorInfo("PLAN_TASK_INDEX_OUT_OF_RANGE", { index: t.index, total: n }));
   }
   if (indexErrors.length > 0) return indexErrors;
 
-  const depErrors: string[] = [];
+  const depErrors: ErrorInfo[] = [];
   for (const t of tasks) {
     const deps = new Set<number>();
     for (const d of t.dependsOn) {
-      if (d === t.index) depErrors.push(`Task ${t.index} cannot depend on itself`);
-      else if (!seen.has(d)) depErrors.push(`Task ${t.index} depends on task ${d}, which does not exist`);
-      if (deps.has(d)) depErrors.push(`Task ${t.index} depends on task ${d} more than once`);
+      if (d === t.index) depErrors.push(errorInfo("PLAN_TASK_DEPENDS_ON_ITSELF", { index: t.index }));
+      else if (!seen.has(d)) depErrors.push(errorInfo("PLAN_TASK_DEPENDS_ON_MISSING_TASK", { index: t.index, dependency: d }));
+      if (deps.has(d)) depErrors.push(errorInfo("PLAN_TASK_DEPENDENCY_REPEATED", { index: t.index, dependency: d }));
       deps.add(d);
     }
   }
@@ -66,7 +67,7 @@ export function validatePlan(plan: Plan): string[] {
   }
   if (remaining.size > 0) {
     const left = [...remaining.keys()].sort((a, b) => a - b).join(", ");
-    return [`The task dependencies contain a cycle involving tasks ${left}`];
+    return [errorInfo("PLAN_DEPENDENCY_CYCLE", { tasks: left })];
   }
   return [];
 }

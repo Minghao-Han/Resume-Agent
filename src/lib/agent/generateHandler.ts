@@ -1,18 +1,16 @@
 // Request handler of the resume generation endpoint: validates, then streams the run over SSE.
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { AgentFlags, ChatMessage, EventSubscriber, LlmConfig } from "@/lib/framework";
-import { errorResponse } from "@/lib/apiError";
+import { errorCodeResponse, errorResponse } from "@/lib/apiError";
+import type { ErrorInfo } from "@/lib/errors";
 import type { GenerationResult } from "@/lib/generationEvents";
 import type { LlmSettingsStore } from "@/lib/settings/llmSettings";
+import { interfaceLanguage } from "./interfaceLanguage";
 import { runGeneration, runRefine, type WorkflowDeps } from "./resumeWorkflow";
 import { checkRunRequest, streamRunResponse } from "./streamedRun";
 
 /** The request may carry a long chat; the framework itself only sends the last HISTORY_LIMIT messages. */
 const MAX_HISTORY = 200;
-const INVALID_BODY = "请求内容不合法。";
-const EMPTY_JD = "JD 内容为空,请粘贴 JD 文本或链接。";
-const NO_TEMPLATE = "模板不存在。";
 
 export type GenerateBody = {
   jdText: string; jdIsUrl: boolean; templateId: string;
@@ -32,7 +30,7 @@ export const generateBodySchema: z.ZodType<GenerateBody> = z.object({
   }).optional(),
 }).superRefine((body, ctx) => {
   if (body.refine === undefined && body.jdText.length === 0) {
-    ctx.addIssue({ code: "custom", path: ["jdText"], message: EMPTY_JD });
+    ctx.addIssue({ code: "custom", path: ["jdText"], message: "jdText must not be empty" });
   }
 });
 
@@ -42,7 +40,7 @@ export type GenerateDeps = {
   startRun(args: { config: LlmConfig; flags: AgentFlags; subscribers: EventSubscriber[] }): WorkflowDeps;
 };
 
-function failedResult(error: string): GenerationResult {
+function failedResult(error: ErrorInfo): GenerationResult {
   return {
     status: "failed", error, pageCount: null, fillRatio: null,
     usage: { durationMs: 0, inputTokens: 0, outputTokens: 0 }, tasks: [],
@@ -51,16 +49,16 @@ function failedResult(error: string): GenerationResult {
 
 export async function handleGenerate(request: Request, deps: GenerateDeps): Promise<Response> {
   const checked = await checkRunRequest(request, generateBodySchema, deps.settings,
-    (fields) => (fields.includes("jdText") ? EMPTY_JD : INVALID_BODY));
+    (fields) => (fields.includes("jdText") ? "JD_EMPTY" : "INVALID_REQUEST"));
   if (!checked.ok) return checked.response;
   const { body, config, flags } = checked;
   try {
-    if (!(await deps.templateExists(body.templateId))) return NextResponse.json({ error: NO_TEMPLATE }, { status: 404 });
+    if (!(await deps.templateExists(body.templateId))) return errorCodeResponse("GENERATE_TEMPLATE_NOT_FOUND", 404);
   } catch (err) {
     return errorResponse(err);
   }
 
-  const input = { jdText: body.jdText, jdIsUrl: body.jdIsUrl, templateId: body.templateId };
+  const input = { jdText: body.jdText, jdIsUrl: body.jdIsUrl, templateId: body.templateId, language: interfaceLanguage(request) };
   return streamRunResponse<GenerationResult>({
     secret: config.apiKey,
     failed: failedResult,

@@ -5,18 +5,18 @@ import { cn } from "cn";
 import { CircleCheck, CircleX, Database, HardDrive, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { useT } from "@/components/I18nProvider";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError, apiGet, apiPost, apiPut } from "@/lib/apiClient";
+import { apiGet, apiPost, apiPut } from "@/lib/apiClient";
 import type { DatabaseSettingsView } from "@/lib/settings/databaseSettings";
 import {
-  canUseRemoteActions, copyResultLines, databaseChangedFields, databaseFormFromView, databaseTestLines,
-  migrateResultLines, parseCopyResult, parseDatabaseSettingsView, parseDatabaseTestResult, parseMigrateResult, remoteActionsNote, tokenPlaceholder,
-  tokenReentryHint, tursoUrlHint, type DatabaseForm, type ResultLine,
+  actionOutcomeLines, canUseRemoteActions, databaseChangedFields, databaseFormFromView, parseActionOutcome, parseDatabaseSettingsView,
+  remoteActionsNote, tokenPlaceholder, tokenReentryHint, tursoUrlHint, type ActionOutcome, type DatabaseForm,
 } from "@/lib/settings/databaseView";
 import { databaseNotice, databaseSectionStatus, loadErrorText, saveErrorText, type SectionStatus } from "@/lib/settings/settingsView";
 import { SettingsRow } from "./SettingsRow";
@@ -31,19 +31,17 @@ type Props = {
   onStatusChange?: (status: SectionStatus) => void;
 };
 
-function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof ApiError ? err.message : fallback;
-}
-
-/** The "数据存在哪" section of /settings; reports its unsaved state and its status line to the page. */
+/** The database section of /settings; reports its unsaved state and its status line to the page. */
 export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
+  const t = useT();
   const confirm = useConfirm();
   const [view, setView] = useState<DatabaseSettingsView | null>(null);
   const [form, setForm] = useState<DatabaseForm | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // What the load threw, kept as is so its text follows the interface language.
+  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState<Action | null>(null);
-  const [results, setResults] = useState<ResultLine[]>([]);
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   // Bumped when a save starts: an action that began before it reports on an old configuration.
   const saveCount = useRef(0);
   const tokenInput = useRef<HTMLInputElement>(null);
@@ -52,7 +50,7 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
   const dirty = changed.length > 0;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  const status = loadError ? { attention: true, text: "读取失败" } : view ? databaseSectionStatus(view, dirty) : null;
+  const status = loadError ? { attention: true, text: t("settings.status.failed") } : view ? databaseSectionStatus(t, view, dirty) : null;
   const statusText = status?.text ?? null;
   const statusAttention = status?.attention ?? false;
   useEffect(() => {
@@ -66,15 +64,15 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
         setView(loaded);
         setForm(databaseFormFromView(loaded));
       })
-      .catch((err: unknown) => setLoadError(loadErrorText(err)));
+      .catch((error: unknown) => setLoadError({ error }));
   }, []);
 
   const header = (
     <CardHeader>
       <CardTitle className="flex items-center gap-2">
-        <Database className="size-4 text-primary" /> 数据存在哪
+        <Database className="size-4 text-primary" /> {t("settings.sections.database")}
       </CardTitle>
-      <CardDescription>默认存在本机的一个文件里；也可以改用 Turso 云数据库，方便多台电脑共用。</CardDescription>
+      <CardDescription>{t("settings.database.description")}</CardDescription>
     </CardHeader>
   );
 
@@ -85,8 +83,8 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
         <CardContent>
           <Alert variant="destructive">
             <CircleX />
-            <AlertTitle>没读到数据库设置</AlertTitle>
-            <AlertDescription>{loadError}</AlertDescription>
+            <AlertTitle>{t("settings.database.loadFailedTitle")}</AlertTitle>
+            <AlertDescription>{loadErrorText(t, loadError.error)}</AlertDescription>
           </Alert>
         </CardContent>
       </Card>
@@ -109,11 +107,12 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
   }
 
   const usable = canUseRemoteActions(form, view);
-  const note = remoteActionsNote(form, view);
-  const notice = databaseNotice(view);
+  const note = remoteActionsNote(t, form, view);
+  const notice = databaseNotice(t, view);
   const busy = saving || running !== null;
-  const urlError = tursoUrlHint(form);
-  const tokenHint = tokenReentryHint(form, view);
+  const urlError = tursoUrlHint(t, form);
+  const tokenHint = tokenReentryHint(t, form, view);
+  const results = outcome ? actionOutcomeLines(t, outcome) : [];
 
   async function put(next: DatabaseForm, savedTitle: string, savedDescription: string) {
     saveCount.current += 1;
@@ -122,10 +121,10 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
       const saved = parseDatabaseSettingsView(await apiPut<unknown>(DATABASE_PATH, next));
       setView(saved);
       setForm(databaseFormFromView(saved));
-      setResults([]);
+      setOutcome(null);
       toast.success(savedTitle, { description: savedDescription });
     } catch (err) {
-      toast.error(saveErrorText(err), { description: tokenHint ?? undefined });
+      toast.error(saveErrorText(t, err), { description: tokenHint ?? undefined });
     } finally {
       setSaving(false);
     }
@@ -134,39 +133,36 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
   async function save() {
     if (!form) return;
     if (urlError) {
-      toast.error("没有保存：Turso 地址需要先改", { description: "输入框下面写了原因。" });
+      toast.error(t("settings.database.toast.invalidTitle"), { description: t("settings.database.toast.invalidDescription") });
       return;
     }
     await put(
       form,
-      "数据库设置已保存",
-      form.tursoUrl.trim() === "" ? "现在使用本机文件。" : "现在使用 Turso。可以点「测试连接」确认能连上。",
+      t("settings.database.toast.savedTitle"),
+      form.tursoUrl.trim() === "" ? t("settings.database.toast.nowLocal") : t("settings.database.toast.nowTurso"),
     );
   }
 
   // Saving an empty URL is the documented way back to the local file; the server clears the token with it.
   async function switchToLocal() {
     const ok = await confirm({
-      title: "切回本机文件？",
-      description: "会清掉已保存的 Turso 地址和令牌，应用改为读写本机文件。Turso 上的数据不会被删除，之后可以再填回来。",
-      confirmLabel: "切回本机文件",
-      cancelLabel: "保持现状",
+      title: t("settings.database.switchConfirm.title"),
+      description: t("settings.database.switchConfirm.description"),
+      confirmLabel: t("settings.database.switchConfirm.confirm"),
+      cancelLabel: t("settings.database.switchConfirm.cancel"),
     });
     if (!ok) return;
-    await put({ tursoUrl: "", authToken: "" }, "已切回本机文件", "本机文件里的数据原样还在。");
+    await put({ tursoUrl: "", authToken: "" }, t("settings.database.toast.switchedTitle"), t("settings.database.toast.switchedDescription"));
   }
 
   async function run(action: Action) {
     const startedAt = saveCount.current;
     setRunning(action);
     try {
-      const data = await apiPost<unknown>(`${DATABASE_PATH}/${action}`, {});
-      const lines = action === "test" ? databaseTestLines(parseDatabaseTestResult(data))
-        : action === "migrate" ? migrateResultLines(parseMigrateResult(data))
-          : copyResultLines(parseCopyResult(data));
-      if (saveCount.current === startedAt) setResults(lines);
-    } catch (err) {
-      if (saveCount.current === startedAt) setResults([{ ok: false, text: errorMessage(err, "操作没有完成：服务器没有响应。可以再试一次。") }]);
+      const next = parseActionOutcome(action, await apiPost<unknown>(`${DATABASE_PATH}/${action}`, {}));
+      if (saveCount.current === startedAt) setOutcome(next);
+    } catch (error) {
+      if (saveCount.current === startedAt) setOutcome({ action: "failed", error });
     } finally {
       setRunning(null);
     }
@@ -179,11 +175,11 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
       {header}
       <CardContent className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-2">
-          <SourceTile icon={<HardDrive className="size-4" />} name="本机文件" detail={view.localUrl} active={view.active === "local"} />
+          <SourceTile icon={<HardDrive className="size-4" />} name={t("settings.database.source.local")} detail={view.localUrl} active={view.active === "local"} />
           <SourceTile
             icon={<Database className="size-4" />}
-            name="Turso"
-            detail={view.tursoUrl || "还没有设置"}
+            name={t("settings.database.source.turso")}
+            detail={view.tursoUrl || t("settings.database.source.notSet")}
             active={view.active === "turso"}
             unusable={view.active === "invalid"}
           />
@@ -197,23 +193,23 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
               {notice.description}
               <div className="mt-2 flex flex-wrap gap-2">
                 {notice.kind === "token" && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => tokenInput.current?.focus()}>填写令牌</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => tokenInput.current?.focus()}>{t("settings.database.notice.fillToken")}</Button>
                 )}
-                <Button type="button" size="sm" variant="outline" onClick={switchToLocal} disabled={busy}>先切回本机文件</Button>
+                <Button type="button" size="sm" variant="outline" onClick={switchToLocal} disabled={busy}>{t("settings.database.notice.switchToLocal")}</Button>
               </div>
             </AlertDescription>
           </Alert>
         )}
 
         <SettingsRow
-          label="Turso 地址"
+          label={t("settings.database.url.label")}
           changed={changed.includes("tursoUrl")}
           error={urlError ?? undefined}
-          hint="留空则使用本机文件。形如 libsql://<数据库名>.turso.io"
+          hint={t("settings.database.url.hint")}
         >
           <Input
             className="font-mono text-xs"
-            placeholder="留空则使用本机文件"
+            placeholder={t("settings.database.url.placeholder")}
             value={form.tursoUrl}
             disabled={saving}
             aria-invalid={urlError !== null}
@@ -221,16 +217,16 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
           />
         </SettingsRow>
         <SettingsRow
-          label="访问令牌"
+          label={t("settings.database.token.label")}
           changed={changed.includes("authToken")}
-          hint={tokenHint ?? "保存后只显示末四位，不会再完整展示。"}
+          hint={tokenHint ?? t("settings.secret.hint")}
           hintTone={tokenHint ? "warning" : "muted"}
         >
           <Input
             ref={tokenInput}
             type="password"
             autoComplete="new-password"
-            placeholder={tokenPlaceholder(view)}
+            placeholder={tokenPlaceholder(t, view)}
             value={form.authToken}
             disabled={saving}
             onChange={(e) => setForm({ ...form, authToken: e.target.value })}
@@ -238,20 +234,20 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
         </SettingsRow>
 
         <div className="space-y-2 border-t pt-5">
-          <div className="text-sm font-medium">Turso 数据库维护</div>
+          <div className="text-sm font-medium">{t("settings.database.maintenance.title")}</div>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => run("test")} disabled={busy || !usable}>
-              {running === "test" && spinner} {running === "test" ? "测试中…" : "测试连接"}
+              {running === "test" && spinner} {running === "test" ? t("settings.actions.testing") : t("settings.actions.testConnection")}
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={() => run("migrate")} disabled={busy || !usable}>
-              {running === "migrate" && spinner} {running === "migrate" ? "应用中…" : "应用数据库结构"}
+              {running === "migrate" && spinner} {running === "migrate" ? t("settings.database.maintenance.applying") : t("settings.database.maintenance.applySchema")}
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={() => run("copy")} disabled={busy || !usable}>
-              {running === "copy" && spinner} {running === "copy" ? "复制中…" : "把本地数据复制到 Turso"}
+              {running === "copy" && spinner} {running === "copy" ? t("settings.database.maintenance.copying") : t("settings.database.maintenance.copy")}
             </Button>
             {note && <span className="text-xs text-muted-foreground">{note}</span>}
           </div>
-          <p className="text-xs text-muted-foreground">复制只在 Turso 的所有表都为空时进行，不会覆盖已有数据，也不会改动本机文件。</p>
+          <p className="text-xs text-muted-foreground">{t("settings.database.maintenance.copyNote")}</p>
           <ul className="space-y-1 text-sm empty:hidden" aria-live="polite">
             {results.map((line) => (
               <li key={line.text} className={cn("flex items-start gap-1.5", line.ok ? "text-success" : "text-destructive")}>
@@ -263,9 +259,9 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
         </div>
       </CardContent>
       <CardFooter className="justify-end gap-3 border-t">
-        <span className="text-sm text-muted-foreground">{dirty ? "有未保存的修改" : "所有修改已保存"}</span>
+        <span className="text-sm text-muted-foreground">{dirty ? t("settings.status.unsaved") : t("settings.status.allSaved")}</span>
         <Button type="button" onClick={save} disabled={busy || !dirty}>
-          {saving && spinner} {saving ? "保存中…" : "保存"}
+          {saving && spinner} {saving ? t("settings.actions.saving") : t("settings.actions.save")}
         </Button>
       </CardFooter>
     </Card>
@@ -276,12 +272,13 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
 function SourceTile({ icon, name, detail, active, unusable = false }: {
   icon: React.ReactNode; name: string; detail: string; active: boolean; unusable?: boolean;
 }) {
+  const t = useT();
   return (
     <div className={cn("rounded-lg border p-4", active && "border-primary/40 bg-accent/40", unusable && "border-warning/40")}>
       <div className="flex items-center gap-2 text-sm font-medium">
         {icon} {name}
-        {active && <Badge className="ml-auto">当前使用</Badge>}
-        {unusable && <Badge variant="outline" className="ml-auto border-warning/40 text-warning">地址不可用</Badge>}
+        {active && <Badge className="ml-auto">{t("settings.database.source.active")}</Badge>}
+        {unusable && <Badge variant="outline" className="ml-auto border-warning/40 text-warning">{t("settings.database.source.unusable")}</Badge>}
       </div>
       <p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={detail}>{detail}</p>
     </div>

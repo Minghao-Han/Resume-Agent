@@ -68,7 +68,7 @@
 
 经历页点"提炼亮点"(已有亮点时是"重新提炼")或在对话里发消息时,应用总是跑 `extract-highlights` 这一个 skill(名字写在代码里),不经过规划。
 
-- **换模型档位**:改 `extract-highlights/skill.json` 的 `modelTier`(`fast`、`standard`、`strong`,对应设置页的快/中/强档模型)。默认是 `strong`。
+- **换模型档位**:改 `extract-highlights/skill.json` 的 `modelTier`(`fast`、`standard`、`strong`,对应设置页的快速 / 标准 / 强模型)。默认是 `strong`。
 - **步数**:`maxSteps` 默认 3。这个 skill 没有工具,一次合格的提交一步就结束,多出的步数只用来在提交格式不合格时重试。
 - **提取的规矩**(怎么拆亮点、怎么量化、怎么写技能名):改 `star-q-extraction/SKILL.md` 和 `resume-highlight-extraction/SKILL.md`;bullet 的写法在 `resume-bullet-writing/SKILL.md`,它同时影响生成简历。
 - **每轮的做法和回复的内容**:改 `extract-highlights/SKILL.md`。
@@ -82,7 +82,7 @@
 
 ## 助手抽屉(`assistant`)
 
-助手抽屉(点导航栏的"助手"按钮打开)每一轮都跑 `assistant` 这一个 skill(名字写在代码里),用「设置」页的强档模型。它是**唯一**能改 skill 文件的地方:它有四个只属于它的工具(列出、读取、写入、删除 skill),生成、修改、经历提取的运行里没有这些工具,生成的 skill 也用不了。
+助手抽屉(点导航栏的"助手"按钮打开)每一轮都跑 `assistant` 这一个 skill(名字写在代码里),用「设置」页的强模型。它是**唯一**能改 skill 文件的地方:它有四个只属于它的工具(列出、读取、写入、删除 skill),生成、修改、经历提取的运行里没有这些工具,生成的 skill 也用不了。
 
 - **写到哪**:从源码运行且没有设置数据目录时,直接改这个目录;安装版写到数据目录的 `skills/`,改内置 skill 时在那里放一份同名副本(取代内置的那份,内置文件不动),删掉副本就恢复内置版本。
 - **写入前的检查**:skill 名只能用小写字母、数字、`-`、`_`(最长 64 个字符,不能叫 `generated`);`skill.json` 的 `name` 必须等于目录名;拼出的 skill 必须能被加载(格式、结果格式是 object、工具存在、`toolArgs` 合法、引用的 knowledge 存在),并且不能弄坏别的 skill。不通过就什么都不写。`SKILL.md` 最多 14000 字符,`skill.json` 最多 4000 字符。

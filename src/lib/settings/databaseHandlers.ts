@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { jsonContentTypeError } from "@/lib/apiError";
+import { errorCodeResponse, errorInfoResponse, jsonContentTypeError } from "@/lib/apiError";
+import { AppError } from "@/lib/errors";
 import { localOnlyError } from "@/lib/localOnly";
 import { MigrationError, selectDatabase } from "@/lib/database/core.mjs";
-import { DatabaseActionError, type RemoteStatus, type TableCount } from "@/lib/database/remote";
-import { databaseSettingsInputSchema, TURSO_URL_ERROR, type DatabaseSettingsStore } from "./databaseSettings";
+import { databaseErrorInfo, type RemoteStatus, type TableCount } from "@/lib/database/remote";
+import { databaseSettingsInputSchema, type DatabaseSettingsStore } from "./databaseSettings";
 import { invalidBody, maskedErrorResponse, readJson } from "./handlers";
+import { maskErrorInfo } from "./llmSettings";
 
 type Store = Pick<DatabaseSettingsStore, "view" | "save" | "source">;
 
@@ -23,14 +25,6 @@ export const DATABASE_TEST_TIMEOUT_MS = 20000;
 // The actions always use the saved configuration, so their body carries nothing.
 const emptyBodySchema = z.object({}).strict();
 
-function mask(message: string, secret: string): string {
-  return secret === "" ? message : message.split(secret).join("***");
-}
-
-function errorText(err: unknown, secret: string): string {
-  return mask(err instanceof Error ? err.message : String(err), secret);
-}
-
 /** Guard, content type and the empty body shared by the three actions; a Response when refused. */
 async function actionPreamble(request: Request): Promise<Response | null> {
   const notLocal = localOnlyError(request);
@@ -44,8 +38,8 @@ async function actionPreamble(request: Request): Promise<Response | null> {
 /** The saved Turso target, or the 400 that explains why there is none. */
 async function savedTarget(store: Store): Promise<TursoTarget | Response> {
   const selection = selectDatabase(await store.source());
-  if (selection.kind === "local") return NextResponse.json({ error: "还没有保存 Turso 数据库地址。" }, { status: 400 });
-  if (selection.kind === "invalid") return NextResponse.json({ error: selection.error }, { status: 400 });
+  if (selection.kind === "local") return errorCodeResponse("TURSO_NOT_CONFIGURED", 400);
+  if (selection.kind === "invalid") return errorCodeResponse(selection.code, 400);
   return { url: selection.url, authToken: selection.authToken };
 }
 
@@ -66,9 +60,9 @@ export async function handlePutDatabaseSettings(request: Request, store: Store):
   if (contentTypeError) return contentTypeError;
   const parsed = databaseSettingsInputSchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    // Name the URL problem in words (generic, never the submitted value); anything else lists field names only.
+    // Name the URL problem with its own code (generic, never the submitted value); anything else lists field names only.
     if (parsed.error.issues.some((issue) => issue.path[0] === "tursoUrl")) {
-      return NextResponse.json({ error: TURSO_URL_ERROR, issues: ["tursoUrl"] }, { status: 400 });
+      return errorCodeResponse("TURSO_URL_INVALID", 400, undefined, { issues: ["tursoUrl"] });
     }
     return invalidBody(parsed.error.issues);
   }
@@ -78,7 +72,7 @@ export async function handlePutDatabaseSettings(request: Request, store: Store):
     const saved = await store.view();
     const { tursoUrl, authToken } = parsed.data;
     if (saved.authTokenSet && authToken === "" && tursoUrl !== "" && tursoUrl !== saved.tursoUrl) {
-      return NextResponse.json({ error: "更换数据库地址需要重新输入令牌。", issues: ["authToken"] }, { status: 400 });
+      return errorCodeResponse("TURSO_TOKEN_REQUIRED", 400, undefined, { issues: ["authToken"] });
     }
     return NextResponse.json(await store.save(parsed.data));
   } catch (err) {
@@ -102,13 +96,13 @@ export async function handleTestDatabase(
   const { authToken } = target;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("连接超时。")), timeoutMs);
+    timer = setTimeout(() => reject(new AppError("DATABASE_TEST_TIMEOUT")), timeoutMs);
   });
   try {
     const status = await Promise.race([services.status(target), timeout]);
     return NextResponse.json({ ok: true, ...status });
   } catch (err) {
-    return NextResponse.json({ ok: false, error: errorText(err, authToken) });
+    return NextResponse.json({ ok: false, error: maskErrorInfo(databaseErrorInfo(err, "DATABASE_CONNECTION_FAILED"), authToken) });
   } finally {
     clearTimeout(timer);
   }
@@ -124,10 +118,9 @@ export async function handleMigrateDatabase(request: Request, store: Store, serv
     authToken = target.authToken;
     return NextResponse.json(await services.migrate(target));
   } catch (err) {
-    if (err instanceof MigrationError) {
-      return NextResponse.json({ error: errorText(err, authToken), applied: err.applied }, { status: 409 });
-    }
-    return NextResponse.json({ error: errorText(err, authToken) }, { status: 500 });
+    const info = maskErrorInfo(databaseErrorInfo(err), authToken);
+    if (err instanceof MigrationError) return errorInfoResponse(info, 409, { applied: err.applied });
+    return errorInfoResponse(info, 500);
   }
 }
 
@@ -141,7 +134,6 @@ export async function handleCopyDatabase(request: Request, store: Store, service
     authToken = target.authToken;
     return NextResponse.json({ tables: await services.copy(target) });
   } catch (err) {
-    const status = err instanceof DatabaseActionError ? err.status : 500;
-    return NextResponse.json({ error: errorText(err, authToken) }, { status });
+    return errorInfoResponse(maskErrorInfo(databaseErrorInfo(err), authToken), err instanceof AppError ? err.status : 500);
   }
 }

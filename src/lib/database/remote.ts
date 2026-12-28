@@ -1,16 +1,32 @@
 // What the settings page can do with the Turso database: check it, set up its schema, and copy the
 // local file's rows into it. Every database is reached through an injected SqlExecutor.
+import { AppError, errorDetail, errorInfo, type ErrorCode, type ErrorInfo, type ErrorParams } from "@/lib/errors";
 import {
-  applyMigrations, isApplicationTable, listTables, planMigrations, readMigrationRows,
+  MigrationError, applyMigrations, isApplicationTable, listTables, planMigrations, readMigrationRows,
   type MigrationFile, type SqlExecutor, type SqlStatement, type SqlValue,
 } from "./core.mjs";
 
-/** A refusal or failure the user can act on; its message is Chinese and safe to show. */
-export class DatabaseActionError extends Error {
-  constructor(message: string, readonly status: 400 | 409 = 409) {
-    super(message);
+/** A refusal or failure the user can act on. */
+export class DatabaseActionError extends AppError {
+  constructor(code: ErrorCode, params?: ErrorParams, status: 400 | 409 = 409) {
+    super(code, params, { status });
     this.name = "DatabaseActionError";
   }
+}
+
+/** Names of tables or migrations as one parameter: identifiers, so they are joined the same way in every language. */
+function nameList(names: string[]): string {
+  return names.join(", ");
+}
+
+/**
+ * The ErrorInfo of anything a database action throws: an AppError's own, a MigrationError's code, and for
+ * anything else (a driver or network error) `fallback` with the raw message as its `detail`.
+ */
+export function databaseErrorInfo(err: unknown, fallback: "DATABASE_ACTION_FAILED" | "DATABASE_CONNECTION_FAILED" = "DATABASE_ACTION_FAILED"): ErrorInfo {
+  if (err instanceof AppError) return err.info;
+  if (err instanceof MigrationError) return errorInfo(err.code, err.params);
+  return errorInfo(fallback, { detail: errorDetail(err) });
 }
 
 export type TableCount = { name: string; rows: number };
@@ -47,7 +63,7 @@ export function dependencyOrder(tables: string[], parents: Record<string, string
   const state = new Map<string, "visiting" | "done">();
   const visit = (table: string) => {
     if (state.get(table) === "done") return;
-    if (state.get(table) === "visiting") throw new DatabaseActionError(`表之间的外键形成了环(${table}),无法确定复制顺序。`, 400);
+    if (state.get(table) === "visiting") throw new DatabaseActionError("FOREIGN_KEY_CYCLE", { table }, 400);
     state.set(table, "visiting");
     for (const parent of parents[table] ?? []) if (parent !== table && tables.includes(parent)) visit(parent);
     state.set(table, "done");
@@ -98,12 +114,12 @@ export async function copyLocalToRemote(
     const remoteTables = (await listTables(tx)).filter(isApplicationTable);
     const missing = tables.map((table) => table.name).filter((name) => !remoteTables.includes(name));
     if (missing.length > 0) {
-      throw new DatabaseActionError(`Turso 数据库缺少这些表:${missing.join("、")}。请先点「应用数据库结构」。`);
+      throw new DatabaseActionError("REMOTE_TABLES_MISSING", { tables: nameList(missing) });
     }
     const nonEmpty: string[] = [];
     for (const name of remoteTables) if ((await countRows(tx, name)) > 0) nonEmpty.push(name);
     if (nonEmpty.length > 0) {
-      throw new DatabaseActionError(`Turso 数据库里已有数据(${nonEmpty.join("、")}),不会覆盖。只有远程所有表都为空时才能复制。`);
+      throw new DatabaseActionError("REMOTE_NOT_EMPTY", { tables: nameList(nonEmpty) });
     }
     for (const table of tables) {
       const statements = insertStatements(table);
@@ -126,10 +142,10 @@ export async function copyWhenReady(
 ): Promise<TableCount[]> {
   const status = await remoteStatus(remote, files);
   if (status.failed.length > 0) {
-    throw new DatabaseActionError(`Turso 数据库里有未完成的迁移记录(${status.failed.join("、")}),需要先手动处理。`);
+    throw new DatabaseActionError("REMOTE_MIGRATIONS_FAILED", { names: nameList(status.failed) });
   }
   if (status.pending.length > 0) {
-    throw new DatabaseActionError(`Turso 数据库的结构还不是最新(${status.pending.length} 个迁移未应用)。请先点「应用数据库结构」。`);
+    throw new DatabaseActionError("REMOTE_SCHEMA_OUTDATED", { count: status.pending.length });
   }
   return copyLocalToRemote(local, remote);
 }

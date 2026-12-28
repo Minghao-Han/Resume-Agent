@@ -7,29 +7,32 @@ import { FileText, Moon, Sun } from "lucide-react";
 import { AssistantDrawer } from "@/components/AssistantDrawer";
 import { UNSAVED_CONFIRM, useConfirm } from "@/components/ConfirmDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useT } from "@/components/I18nProvider";
 import { apiGet } from "@/lib/apiClient";
+import type { MessageKey } from "@/lib/i18n/translate";
 import { LLM_SETTINGS_SAVED_EVENT, needsSettingsReminder } from "@/lib/settings/settingsView";
 import { setDarkMode } from "@/lib/theme";
 import { useUnsavedChanges } from "@/lib/unsavedChanges";
 import { useIsDarkMode } from "@/lib/useIsDarkMode";
 
-const LINKS = [
-  { href: "/experience", label: "经历蒸馏" },
-  { href: "/generate", label: "生成简历" },
-  { href: "/resumes", label: "历史简历" },
-  { href: "/templates", label: "模板编辑" },
-  { href: "/profile", label: "个人信息" },
-  { href: "/settings", label: "设置" },
+const LINKS: { href: string; label: MessageKey }[] = [
+  { href: "/experience", label: "nav.experience" },
+  { href: "/generate", label: "nav.generate" },
+  { href: "/resumes", label: "nav.resumes" },
+  { href: "/templates", label: "nav.templates" },
+  { href: "/profile", label: "nav.profile" },
+  { href: "/settings", label: "nav.settings" },
 ];
 
 const SETTINGS_HREF = "/settings";
-const SETTINGS_REMINDER = "模型设置还没填完，生成简历前需要补上";
 
 export function NavBar() {
   const pathname = usePathname();
   const router = useRouter();
   const confirm = useConfirm();
   const dark = useIsDarkMode();
+  const t = useT();
+  const settingsReminder = t("nav.settingsReminder");
   const { isDirty } = useUnsavedChanges();
   const [settingsIncomplete, setSettingsIncomplete] = useState(false);
 
@@ -81,15 +84,15 @@ export function NavBar() {
                 active && "bg-accent font-medium text-accent-foreground",
               )}
             >
-              {link.label}
-              {reminder && <span aria-label={SETTINGS_REMINDER} className="absolute top-1 right-1 size-1.5 rounded-full bg-warning" />}
+              {t(link.label)}
+              {reminder && <span aria-label={settingsReminder} className="absolute top-1 right-1 size-1.5 rounded-full bg-warning" />}
             </button>
           );
           if (!reminder) return item;
           return (
             <Tooltip key={link.href}>
               <TooltipTrigger asChild>{item}</TooltipTrigger>
-              <TooltipContent>{SETTINGS_REMINDER}</TooltipContent>
+              <TooltipContent>{settingsReminder}</TooltipContent>
             </Tooltip>
           );
         })}
@@ -99,7 +102,7 @@ export function NavBar() {
         <button
           type="button"
           onClick={() => setDarkMode(!dark)}
-          aria-label={dark ? "切换到浅色" : "切换到深色"}
+          aria-label={dark ? t("nav.toLight") : t("nav.toDark")}
           className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}

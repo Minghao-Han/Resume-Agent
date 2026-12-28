@@ -9,7 +9,7 @@
   "output": {
     "type": "object",
     "properties": {
-      "issues": { "type": "array", "items": { "type": "string" }, "description": "Where the source does not follow the template, one sentence each, in Chinese when there is no user message; an empty list when it follows the template" }
+      "issues": { "type": "array", "items": { "type": "string" }, "description": "Where the source does not follow the template, one sentence each, in the language named by the run input's `language` when there is no user message; an empty list when it follows the template" }
     },
     "required": ["issues"],
     "additionalProperties": false

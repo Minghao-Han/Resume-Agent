@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { errorInfo } from "../errors";
 import type { LlmClient, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
 import { createPlan, PlanningError } from "./planner";
 
@@ -45,6 +46,15 @@ describe("createPlan", () => {
     expect(JSON.stringify(llm.requests[0].messages[1])).toContain("WHAT");
   });
 
+  it("shows the planner the planning input after the workflow, and nothing more when there is none", async () => {
+    const llm = scriptedLlm([planCall(valid), planCall(valid)]);
+    await createPlan({ ...input, planningInput: { language: "English" } }, { llm });
+    await createPlan(input, { llm });
+    const [withInput, without] = llm.requests.map((r) => r.messages[1].content);
+    expect(without).toBe("Make a plan for the following workflow:\n\nWHAT");
+    expect(withInput).toBe(`${without}\n\nPlanning input:\n{\n  "language": "English"\n}`);
+  });
+
   it("feeds validation problems back and retries", async () => {
     const llm = scriptedLlm([planCall(cyclic), planCall(valid)]);
     const { plan } = await createPlan(input, { llm });
@@ -54,7 +64,11 @@ describe("createPlan", () => {
 
   it("gives up after the maximum number of attempts", async () => {
     const llm = scriptedLlm([planCall(cyclic), planCall(cyclic), planCall(cyclic)]);
-    await expect(createPlan(input, { llm })).rejects.toBeInstanceOf(PlanningError);
+    const error = await createPlan(input, { llm }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PlanningError);
+    expect((error as PlanningError).info).toEqual({
+      code: "PLANNING_FAILED", params: { detail: "" }, causes: [{ code: "PLAN_DEPENDENCY_CYCLE", params: { tasks: "1, 2" } }],
+    });
     expect(llm.requests).toHaveLength(3);
   });
 
@@ -81,12 +95,12 @@ describe("createPlan", () => {
   it("treats args that fail the plan schema or carry argsError as failed attempts", async () => {
     const llm = scriptedLlm([
       planCall([{ index: 1 }]),
-      res({ toolCalls: [{ id: "x", name: "submit_plan", args: undefined, argsError: "坏 JSON" }] }),
+      res({ toolCalls: [{ id: "x", name: "submit_plan", args: undefined, argsError: errorInfo("TOOL_ARGUMENTS_NOT_JSON", { detail: "Unexpected end" }) }] }),
       planCall(valid),
     ]);
     const { plan } = await createPlan(input, { llm });
     expect(plan.tasks).toEqual(valid);
-    expect(JSON.stringify(llm.requests[2].messages)).toContain("坏 JSON");
+    expect(JSON.stringify(llm.requests[2].messages)).toContain("The tool arguments are not valid JSON: Unexpected end");
   });
 
   it("sums usage over all attempts", async () => {

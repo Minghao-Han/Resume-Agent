@@ -55,4 +55,3 @@ export function useReportDirty(isDirty: boolean) {
   }, [isDirty, setDirty]);
 }
 
-export const UNSAVED_CHANGES_MESSAGE = "有未保存的修改，离开后将会丢失，确定要离开吗？";

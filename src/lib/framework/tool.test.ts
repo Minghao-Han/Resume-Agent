@@ -23,7 +23,9 @@ describe("ToolRegistry", () => {
   it("rejects a duplicate tool name", () => {
     const registry = new ToolRegistry();
     registry.register(echo);
-    expect(() => registry.register(echo)).toThrow(/echo/);
+    expect(() => registry.register(echo)).toThrow(
+      expect.objectContaining({ info: { code: "TOOL_NAME_DUPLICATED", params: { tool: "echo" } } }),
+    );
   });
 });
 

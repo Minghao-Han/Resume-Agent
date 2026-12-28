@@ -92,11 +92,11 @@ describe("handleDistill", () => {
     expect(res.status).toBe(415);
   });
 
-  it("rejects an empty raw text with 400 in Chinese without echoing the submitted values", async () => {
+  it("rejects an empty raw text with 400 and its code without echoing the submitted values", async () => {
     const res = await handleDistill(post({ experience: { ...experience, rawInput: " ", title: "secret-title" } }), fakeDeps());
     expect(res.status).toBe(400);
     const text = await res.text();
-    expect(JSON.parse(text).error).toMatch(/原文/);
+    expect(JSON.parse(text)).toMatchObject({ error: { code: "RAW_INPUT_EMPTY" }, issues: ["experience.rawInput"] });
     expect(text).not.toContain("secret-title");
   });
 
@@ -104,7 +104,9 @@ describe("handleDistill", () => {
     const startRun = vi.fn();
     const res = await handleDistill(post(body), fakeDeps({ settings: { source: async () => ({ LLM_MODEL_FAST: "f" }) }, startRun }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ missing: ["LLM_API_KEY", "LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"] });
+    expect(await res.json()).toMatchObject({
+      error: { code: "LLM_CONFIG_INCOMPLETE" }, missing: ["LLM_API_KEY", "LLM_MODEL_STANDARD", "LLM_MODEL_STRONG"],
+    });
     expect(startRun).not.toHaveBeenCalled();
   });
 
@@ -134,14 +136,25 @@ describe("handleDistill", () => {
     const chat = { experience, message: "改短第 1 条", highlights: [{ id: "h1", ...highlight }], mentionedIndexes: [0], history };
     await readEvents(await handleDistill(post(chat), fakeDeps({ startRun: () => ({ runtime: { runSingleTask } }) })));
     expect(runSingleTask).toHaveBeenCalledWith("extract-highlights", {
-      experience, message: "改短第 1 条", currentHighlights: [{ index: 0, ...highlight }], mentionedIndexes: [0],
+      experience, message: "改短第 1 条", currentHighlights: [{ index: 0, ...highlight }], mentionedIndexes: [0], language: "English",
     }, history);
+  });
+
+  it.each([
+    ["the zh cookie", { cookie: "locale=zh", "accept-language": "en-US" }, "Chinese"],
+    ["the en cookie", { cookie: "locale=en", "accept-language": "zh-CN" }, "English"],
+    ["no cookie and a Chinese browser", { "accept-language": "zh-CN,zh;q=0.9" }, "English"],
+    ["no cookie", {}, "English"],
+  ])("gives the model the interface language of %s", async (_name, headers, language) => {
+    const runSingleTask = vi.fn().mockResolvedValue(succeededRun);
+    await readEvents(await handleDistill(post(body, headers), fakeDeps({ startRun: () => ({ runtime: { runSingleTask } }) })));
+    expect(runSingleTask).toHaveBeenCalledWith("extract-highlights", expect.objectContaining({ message: "", language }), []);
   });
 
   it("ends the stream with a failed RUN_FINISHED when the run throws", async () => {
     const startRun = () => workflow(async () => { throw new Error("boom"); });
     const events = await readEvents(await handleDistill(post(body), fakeDeps({ startRun })));
-    expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED", data: { status: "failed", error: expect.stringContaining("boom") } });
+    expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED", data: { status: "failed", error: { code: "RUN_CRASHED", params: { detail: "boom" } } } });
   });
 
   it("never sends the API key to the browser", async () => {

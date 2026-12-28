@@ -1,6 +1,8 @@
 // Pure reducer from run wire events to the progress view shared by /generate and /experience.
 import { z } from "zod";
+import { errorInfoSchema, type ErrorInfo } from "./errors";
 import { generationResultSchema, type GenerationResult, type WireEvent } from "./generationEvents";
+import type { Translate } from "./i18n/translate";
 
 export type ModelTier = "fast" | "standard" | "strong";
 /** What the progress panel needs from a run's final result; each page has its own full result shape. */
@@ -11,7 +13,7 @@ export type StepEntry = { seq: number; kind: "thinking" | "tool" | "observation"
 export type TaskView = {
   index: number; title: string; skill: string; generated: boolean; modelTier?: ModelTier;
   status: "pending" | "running" | "succeeded" | "failed" | "skipped";
-  error?: string; entries: StepEntry[]; durationMs?: number; inputTokens?: number; outputTokens?: number;
+  error?: ErrorInfo; entries: StepEntry[]; durationMs?: number; inputTokens?: number; outputTokens?: number;
 };
 
 export type RunView<R extends RunOutcome = GenerationResult> = {
@@ -35,7 +37,7 @@ const toolInvokedSchema = z.object({ tool: z.string(), args: z.string().optional
 const toolObservationSchema = z.object({ tool: z.string(), isError: z.boolean(), result: z.string().optional() });
 const taskCompletedSchema = z.object({
   status: z.enum(["succeeded", "failed", "skipped"]),
-  error: z.string().optional(),
+  error: errorInfoSchema.optional(),
   durationMs: z.number(),
   inputTokens: z.number(),
   outputTokens: z.number(),
@@ -144,12 +146,12 @@ export function createRunViewReducer<R extends RunOutcome>(
 export const reduceRunView = createRunViewReducer(generationResultSchema);
 
 /** The status line text of the progress panel (docs/design/frontend.md §3.3). */
-export function phaseLabel(view: RunView<RunOutcome>): string {
+export function phaseLabel(view: RunView<RunOutcome>, t: Translate): string {
   switch (view.phase) {
     case "idle": return "";
-    case "planning": return "正在规划…";
-    case "resolving": return "正在匹配 skill…";
-    case "running": return "执行中";
-    case "done": return view.result?.status === "succeeded" ? "已完成" : "运行失败";
+    case "planning": return t("run.phase.planning");
+    case "resolving": return t("run.phase.resolving");
+    case "running": return t("run.phase.running");
+    case "done": return t(view.result?.status === "succeeded" ? "run.phase.succeeded" : "run.phase.failed");
   }
 }

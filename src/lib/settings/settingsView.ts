@@ -1,8 +1,10 @@
-// Browser-side helpers for the /settings page and the navigation reminder. Imports only zod and types,
-// so nothing server-only reaches the client bundle.
+// Browser-side helpers for the /settings page and the navigation reminder. Imports only zod, the shared
+// error and message helpers, and types, so nothing server-only reaches the client bundle.
 import { z } from "zod";
 import { ApiError } from "@/lib/apiClient";
+import { errorInfoSchema, errorText } from "@/lib/errors";
 import type { ModelTier } from "@/lib/framework";
+import type { MessageKey, Translate } from "@/lib/i18n/translate";
 import type { DatabaseSettingsView } from "./databaseSettings";
 import type { LlmSettingsInput, LlmSettingsView, TierTestResult } from "./llmSettings";
 
@@ -20,7 +22,7 @@ const viewSchema: z.ZodType<LlmSettingsView> = z.object({
 
 const tierResultSchema: z.ZodType<TierTestResult> = z.union([
   z.object({ ok: z.literal(true) }),
-  z.object({ ok: z.literal(false), error: z.string() }),
+  z.object({ ok: z.literal(false), error: errorInfoSchema }),
 ]);
 
 const testResultsSchema = z.object({ fast: tierResultSchema, standard: tierResultSchema, strong: tierResultSchema });
@@ -46,26 +48,30 @@ export function needsSettingsReminder(data: unknown): boolean {
   return parsed.success && parsed.data.missing.length > 0;
 }
 
-/** Only a server-given reason is shown as is; a validation or network error gets a short Chinese reason. */
-export function loadErrorText(err: unknown): string {
-  const reason = err instanceof ApiError ? err.message : "服务器无响应或返回的内容无法识别";
-  return `读取设置失败:${reason.replace(/。$/, "")}。请刷新页面重试。`;
+/** Why a request failed, as a whole sentence: the server's error code, or that nothing readable came back. */
+function reasonText(t: Translate, err: unknown): string {
+  return err instanceof ApiError ? errorText(t, err.info) : t("settings.unreadableResponse");
 }
 
-export function keyPlaceholder(view: Pick<LlmSettingsView, "apiKeySet" | "apiKeyLast4">): string {
-  if (!view.apiKeySet) return "请输入 API 密钥";
-  return view.apiKeyLast4 === "" ? "已设置,留空表示不修改" : `已设置(末四位 ••••${view.apiKeyLast4}),留空表示不修改`;
+export function loadErrorText(t: Translate, err: unknown): string {
+  return t("settings.loadFailed", { reason: reasonText(t, err) });
 }
 
-const MISSING_LABELS: Record<string, string> = {
-  LLM_API_KEY: "API 密钥",
-  LLM_MODEL_FAST: "快速模型",
-  LLM_MODEL_STANDARD: "标准模型",
-  LLM_MODEL_STRONG: "强模型",
+export function keyPlaceholder(t: Translate, view: Pick<LlmSettingsView, "apiKeySet" | "apiKeyLast4">): string {
+  if (!view.apiKeySet) return t("settings.llm.apiKey.placeholder");
+  return view.apiKeyLast4 === "" ? t("settings.secret.set") : t("settings.secret.setLast4", { last4: view.apiKeyLast4 });
+}
+
+const MISSING_LABELS: Record<string, MessageKey> = {
+  LLM_API_KEY: "settings.llm.apiKey.label",
+  LLM_MODEL_FAST: "settings.llm.tiers.fast.label",
+  LLM_MODEL_STANDARD: "settings.llm.tiers.standard.label",
+  LLM_MODEL_STRONG: "settings.llm.tiers.strong.label",
 };
 
-export function missingLabels(missing: string[]): string {
-  return missing.map((name) => (Object.hasOwn(MISSING_LABELS, name) ? MISSING_LABELS[name] : name)).join("、");
+/** The missing settings by the names the settings page gives them, as one inline list. */
+export function missingLabels(t: Translate, missing: string[]): string {
+  return missing.map((name) => (Object.hasOwn(MISSING_LABELS, name) ? t(MISSING_LABELS[name]) : name)).join(t("common.listSeparator"));
 }
 
 /** The form as loaded from the saved view; the key box always starts empty. */
@@ -80,9 +86,9 @@ export function changedFields(form: SettingsForm, view: LlmSettingsView): (keyof
 }
 
 /** The server refuses a new base URL without the key, so say so before the user saves (until a key is typed). */
-export function keyReentryHint(form: SettingsForm, view: LlmSettingsView): string | null {
+export function keyReentryHint(t: Translate, form: SettingsForm, view: LlmSettingsView): string | null {
   if (form.apiKey.trim() !== "") return null;
-  return view.apiKeySet && form.baseUrl.trim() !== view.baseUrl ? "更换接口地址需要重新输入密钥" : null;
+  return view.apiKeySet && form.baseUrl.trim() !== view.baseUrl ? t("settings.llm.apiKey.reentry") : null;
 }
 
 export function isFormDirty(form: SettingsForm, view: LlmSettingsView): boolean {
@@ -97,42 +103,42 @@ export function canTestConnection(form: SettingsForm, view: LlmSettingsView): bo
 type ModelField = "modelFast" | "modelStandard" | "modelStrong";
 
 /** The three model fields of the settings form, in the order they are shown, with what each tier is used for. */
-export const TIER_FIELDS: { tier: ModelTier; field: ModelField; label: string; hint: string }[] = [
-  { tier: "fast", field: "modelFast", label: "快速模型", hint: "读 JD、打标签这类简单步骤" },
-  { tier: "standard", field: "modelStandard", label: "标准模型", hint: "挑选经历、对话修改" },
-  { tier: "strong", field: "modelStrong", label: "强模型", hint: "撰写简历正文" },
+export const TIER_FIELDS: { tier: ModelTier; field: ModelField; label: MessageKey; hint: MessageKey }[] = [
+  { tier: "fast", field: "modelFast", label: "settings.llm.tiers.fast.label", hint: "settings.llm.tiers.fast.hint" },
+  { tier: "standard", field: "modelStandard", label: "settings.llm.tiers.standard.label", hint: "settings.llm.tiers.standard.hint" },
+  { tier: "strong", field: "modelStrong", label: "settings.llm.tiers.strong.label", hint: "settings.llm.tiers.strong.hint" },
 ];
 
 /** `model` is the saved model name the test ran against. */
 export type TierResultLine = { tier: ModelTier; model: string; ok: boolean; text: string };
 
 /** One line per tier, shown under that tier's model field. */
-export function testResultLines(results: TestResults, view: LlmSettingsView): TierResultLine[] {
+export function testResultLines(t: Translate, results: TestResults, view: LlmSettingsView): TierResultLine[] {
   return TIER_FIELDS.map(({ tier, field }) => {
     const result = results[tier];
     const model = view[field];
-    return result.ok ? { tier, model, ok: true, text: "连接正常" } : { tier, model, ok: false, text: `没连上：${result.error}` };
+    return result.ok ? { tier, model, ok: true, text: t("settings.llm.test.ok") } : { tier, model, ok: false, text: errorText(t, result.error) };
   });
 }
 
-/** Why "测试连接" is disabled, or null when it is enabled. */
-export function testDisabledNote(form: SettingsForm, view: LlmSettingsView): string | null {
+/** Why the connection test is disabled, or null when it is enabled. */
+export function testDisabledNote(t: Translate, form: SettingsForm, view: LlmSettingsView): string | null {
   if (canTestConnection(form, view)) return null;
-  return isFormDirty(form, view) ? "先保存，再测试" : "补全并保存后可以测试";
+  return isFormDirty(form, view) ? t("settings.llm.test.saveFirst") : t("settings.llm.test.completeFirst");
 }
 
 /**
  * What the server would refuse, said next to the field before the request is sent. Mirrors
  * `llmSettingsInputSchema`: no quote or control character anywhere, an http(s) base URL, a key without spaces.
  */
-export function formErrors(form: SettingsForm): Partial<Record<keyof SettingsForm, string>> {
+export function formErrors(t: Translate, form: SettingsForm): Partial<Record<keyof SettingsForm, string>> {
   const errors: Partial<Record<keyof SettingsForm, string>> = {};
   for (const field of Object.keys(form) as (keyof SettingsForm)[]) {
-    if (/['\p{Cc}]/u.test(form[field].trim())) errors[field] = "不能包含单引号或换行，请删掉后再保存。";
+    if (/['\p{Cc}]/u.test(form[field].trim())) errors[field] = t("settings.llm.unsafeText");
   }
   const url = form.baseUrl.trim();
-  if (url !== "" && !errors.baseUrl && !isHttpUrl(url)) errors.baseUrl = "地址要以 http:// 或 https:// 开头，如 https://example.com/v1。";
-  if (!errors.apiKey && /\s/.test(form.apiKey.trim())) errors.apiKey = "密钥中间不能有空格，检查一下是不是多粘贴了内容。";
+  if (url !== "" && !errors.baseUrl && !isHttpUrl(url)) errors.baseUrl = t("settings.llm.baseUrl.invalid");
+  if (!errors.apiKey && /\s/.test(form.apiKey.trim())) errors.apiKey = t("settings.llm.apiKey.spaces");
   return errors;
 }
 
@@ -144,55 +150,50 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
-function reasonOf(err: unknown): string {
-  const reason = err instanceof ApiError ? err.message : "服务器无响应或返回的内容无法识别";
-  return reason.replace(/[。.]$/, "");
-}
-
 /** A failed save: what happened, why, and that nothing typed was lost. */
-export function saveErrorText(err: unknown): string {
-  return `没保存上：${reasonOf(err)}。你的修改还在，可以再试一次。`;
+export function saveErrorText(t: Translate, err: unknown): string {
+  return t("settings.saveFailed", { reason: reasonText(t, err) });
 }
 
 /** A connection test that could not run at all (as opposed to a tier that failed). */
-export function testErrorText(err: unknown): string {
-  return `测试没跑成：${reasonOf(err)}。可以再试一次。`;
+export function testErrorText(t: Translate, err: unknown): string {
+  return t("settings.llm.test.failed", { reason: reasonText(t, err) });
 }
 
 /** The one-line status under a section's name in the settings list; `attention` turns it amber. */
 export type SectionStatus = { attention: boolean; text: string };
 
-export function llmSectionStatus(view: LlmSettingsView, dirty: boolean): SectionStatus {
-  if (dirty) return { attention: true, text: "有未保存的修改" };
-  if (view.missing.length > 0) return { attention: true, text: `缺 ${missingLabels(view.missing)}` };
-  return { attention: false, text: "已配置" };
+export function llmSectionStatus(t: Translate, view: LlmSettingsView, dirty: boolean): SectionStatus {
+  if (dirty) return { attention: true, text: t("settings.status.unsaved") };
+  if (view.missing.length > 0) return { attention: true, text: t("settings.status.missing", { missing: missingLabels(t, view.missing) }) };
+  return { attention: false, text: t("settings.status.configured") };
 }
 
-export function databaseSectionStatus(view: DatabaseSettingsView, dirty: boolean): SectionStatus {
-  if (dirty) return { attention: true, text: "有未保存的修改" };
-  if (view.active === "invalid") return { attention: true, text: "Turso 地址不可用" };
+export function databaseSectionStatus(t: Translate, view: DatabaseSettingsView, dirty: boolean): SectionStatus {
+  if (dirty) return { attention: true, text: t("settings.status.unsaved") };
+  if (view.active === "invalid") return { attention: true, text: t("settings.status.tursoInvalid") };
   if (view.active === "turso") {
-    return view.authTokenSet ? { attention: false, text: "Turso 云数据库" } : { attention: true, text: "Turso · 缺访问令牌" };
+    return view.authTokenSet ? { attention: false, text: t("settings.status.turso") } : { attention: true, text: t("settings.status.tursoNoToken") };
   }
-  return { attention: false, text: "本机文件" };
+  return { attention: false, text: t("settings.status.local") };
 }
 
 /** The amber notice of the database section: a saved Turso URL that cannot work as it is. */
 export type DatabaseNotice = { kind: "token" | "invalid"; title: string; description: string };
 
-export function databaseNotice(view: DatabaseSettingsView): DatabaseNotice | null {
+export function databaseNotice(t: Translate, view: DatabaseSettingsView): DatabaseNotice | null {
   if (view.active === "invalid") {
     return {
       kind: "invalid",
-      title: "已保存的 Turso 地址不可用",
-      description: `${view.configError}应用暂时读写不了数据，你的经历和简历暂时看不到。本机文件里的数据没有丢。`,
+      title: t("settings.database.notice.invalidTitle"),
+      description: t("settings.database.notice.invalidDescription", { reason: view.configError ? errorText(t, view.configError) : "" }),
     };
   }
   if (view.active === "turso" && !view.authTokenSet) {
     return {
       kind: "token",
-      title: "Turso 地址已保存，但还缺访问令牌",
-      description: "没有令牌时读写会失败，你的经历和简历暂时看不到。本机文件里的数据没有丢。",
+      title: t("settings.database.notice.tokenTitle"),
+      description: t("settings.database.notice.tokenDescription"),
     };
   }
   return null;

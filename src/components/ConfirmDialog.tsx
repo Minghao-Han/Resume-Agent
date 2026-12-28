@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useT } from "@/components/I18nProvider";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,7 +26,7 @@ export type ConfirmOptions = {
   destructive?: boolean;
 };
 
-type Ask = (options: ConfirmOptions) => Promise<boolean>;
+type Ask = (options: ConfirmOptions | typeof UNSAVED_CONFIRM) => Promise<boolean>;
 
 const ConfirmContext = createContext<Ask>(() => Promise.resolve(false));
 
@@ -34,6 +35,7 @@ const ConfirmContext = createContext<Ask>(() => Promise.resolve(false));
  * picks the action and false when they cancel or dismiss the dialog.
  */
 export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const t = useT();
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
   const [open, setOpen] = useState(false);
   const resolver = useRef<((value: boolean) => void) | null>(null);
@@ -47,12 +49,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const ask = useCallback<Ask>((next) => {
     // A second question while one is open answers the first with "no".
     resolver.current?.(false);
-    setOptions(next);
+    setOptions(next === UNSAVED_CONFIRM
+      ? { title: t("common.unsaved.title"), description: t("common.unsaved.description"), confirmLabel: t("common.unsaved.confirm"), cancelLabel: t("common.unsaved.cancel") }
+      : next);
     setOpen(true);
     return new Promise<boolean>((resolve) => {
       resolver.current = resolve;
     });
-  }, []);
+  }, [t]);
 
   return (
     <ConfirmContext.Provider value={ask}>
@@ -64,7 +68,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {options?.description && <AlertDialogDescription>{options.description}</AlertDialogDescription>}
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => settle(false)}>{options?.cancelLabel ?? "取消"}</AlertDialogCancel>
+            <AlertDialogCancel onClick={() => settle(false)}>{options?.cancelLabel ?? t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant={options?.destructive ? "destructive" : "default"} onClick={() => settle(true)}>
               {options?.confirmLabel}
             </AlertDialogAction>
@@ -80,9 +84,5 @@ export function useConfirm(): Ask {
 }
 
 /** The question asked before leaving a page that has unsaved edits. */
-export const UNSAVED_CONFIRM: ConfirmOptions = {
-  title: "还有修改没保存",
-  description: "现在离开，这些修改会丢失。",
-  confirmLabel: "放弃修改并离开",
-  cancelLabel: "继续编辑",
-};
+/** Pass to `confirm` to ask whether to leave with unsaved changes; the dialog words it in the interface language. */
+export const UNSAVED_CONFIRM = "unsaved" as const;

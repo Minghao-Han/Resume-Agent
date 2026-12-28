@@ -17,7 +17,10 @@ const task = (index: number, dependsOn: number[]) => ({ index, title: `t${index}
 describe("findGeneratedToolProblems", () => {
   it("rejects a generated skill that mixes sink and source tools", () => {
     expect(findGeneratedToolProblems({ name: "leaky", tools: ["fetch", "profile"] }, tools, policy)).toEqual([
-      expect.stringMatching(/leaky.*network.*personal-data/),
+      {
+        code: "GENERATED_SKILL_ISOLATED_TOOLS_TOGETHER",
+        params: { skill: "leaky", sink: "network", sinkTools: "fetch", source: "personal-data", sourceTools: "profile" },
+      },
     ]);
   });
 
@@ -27,7 +30,7 @@ describe("findGeneratedToolProblems", () => {
 
   it("rejects a non-read tool even without a policy", () => {
     expect(findGeneratedToolProblems({ name: "writer", tools: ["save"] }, tools)).toEqual([
-      'Generated skill "writer" may not use the non-read-only tool "save"',
+      { code: "GENERATED_SKILL_WRITE_TOOL", params: { skill: "writer", tool: "save" } },
     ]);
   });
 });
@@ -42,7 +45,12 @@ describe("findTaintedDependencyProblems", () => {
 
   it("rejects a generated sink skill whose task depends indirectly on a source task", () => {
     const problems = findTaintedDependencyProblems({ ...chain, generatedNames: new Set(["research"]) });
-    expect(problems).toEqual([expect.stringMatching(/Task 3.*research.*task 1/)]);
+    expect(problems).toEqual([
+      {
+        code: "GENERATED_SKILL_TAINTED_DEPENDENCY",
+        params: { index: 3, skill: "research", sink: "network", upstream: 1, source: "personal-data" },
+      },
+    ]);
   });
 
   it("does not restrict hand-written skills", () => {

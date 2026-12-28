@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseLlmConfig, type LlmClient, type LlmConfig, type ModelTier } from "@/lib/framework";
+import { AppError, errorDetail, errorInfo, type ErrorInfo } from "@/lib/errors";
 import { parseEnv, updateEnv } from "./envFile";
 
 export interface EnvFileFs {
@@ -79,7 +80,17 @@ export class LlmSettingsStore {
 }
 
 export const TEST_TIMEOUT_MS = 20000;
-export type TierTestResult = { ok: true } | { ok: false; error: string };
+export type TierTestResult = { ok: true } | { ok: false; error: ErrorInfo };
+
+/** `info` with every occurrence of `secret` in its text parameters (and its causes') replaced by ***. */
+export function maskErrorInfo(info: ErrorInfo, secret: string): ErrorInfo {
+  if (secret === "") return info;
+  const params = info.params && Object.fromEntries(
+    Object.entries(info.params).map(([name, value]) => [name, typeof value === "string" ? value.split(secret).join("***") : value]),
+  );
+  const causes = info.causes?.map((cause) => maskErrorInfo(cause, secret));
+  return { code: info.code, ...(params && { params }), ...(causes && { causes }) };
+}
 
 const TIERS: ModelTier[] = ["fast", "standard", "strong"];
 
@@ -90,9 +101,10 @@ export async function testConnection(
   const timeoutMs = deps.timeoutMs ?? TEST_TIMEOUT_MS;
 
   // An error must never carry the key; the client already scrubs it, this is defence in depth.
+  // A coded error keeps its code; any other message (the provider's, the SDK's) is technical detail.
   function failure(error: unknown): TierTestResult {
-    const message = error instanceof Error ? error.message : "连接失败。";
-    return { ok: false, error: config.apiKey === "" ? message : message.split(config.apiKey).join("***") };
+    const info = error instanceof AppError ? error.info : errorInfo("LLM_TEST_FAILED", { detail: errorDetail(error) });
+    return { ok: false, error: maskErrorInfo(info, config.apiKey) };
   }
 
   let client: LlmClient;
@@ -106,7 +118,7 @@ export async function testConnection(
   async function testTier(tier: ModelTier): Promise<TierTestResult> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("连接超时。")), timeoutMs);
+      timer = setTimeout(() => reject(new AppError("LLM_TEST_TIMEOUT")), timeoutMs);
     });
     try {
       await Promise.race([

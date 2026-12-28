@@ -50,18 +50,20 @@ describe("findToolArgProblems", () => {
 
   it("reports pinned arguments for a tool the skill does not list", () => {
     const set = setWith({ tools: [], toolArgs: { search: { columns: ["a"] } } });
-    expect(findToolArgProblems(set, [search])).toEqual([expect.stringMatching(/lookup.*search/)]);
+    expect(findToolArgProblems(set, [search])).toEqual([
+      { code: "SKILL_PINS_ARGS_OF_UNLISTED_TOOL", params: { skill: "lookup", tool: "search" } },
+    ]);
   });
 
   it("reports a pinned key the tool does not have", () => {
     expect(findToolArgProblems(setWith({ toolArgs: { search: { limit: 5 } } }), [search])).toEqual([
-      expect.stringMatching(/lookup.*search.*limit/),
+      { code: "SKILL_PINS_UNKNOWN_ARG", params: { skill: "lookup", tool: "search", arg: "limit" } },
     ]);
   });
 
   it("reports a pinned value of the wrong type", () => {
     expect(findToolArgProblems(setWith({ toolArgs: { search: { columns: ["z"] } } }), [search])).toEqual([
-      expect.stringMatching(/lookup.*search.*columns/),
+      { code: "SKILL_PINS_INVALID_ARG", params: { skill: "lookup", tool: "search", arg: "columns" } },
     ]);
   });
 
@@ -72,7 +74,7 @@ describe("findToolArgProblems", () => {
       execute: async (args) => args,
     });
     expect(findToolArgProblems(setWith({ toolArgs: { search: { tags: ["a", "b", "c"] } } }), [refined])).toEqual([
-      expect.stringMatching(/lookup.*search.*tags/),
+      { code: "SKILL_PINS_INVALID_ARG", params: { skill: "lookup", tool: "search", arg: "tags" } },
     ]);
   });
 
@@ -91,6 +93,6 @@ describe("findToolArgProblems", () => {
 
   it("reports pinned arguments on a generated skill", () => {
     const set = setWith({ generated: true, toolArgs: { search: { columns: ["a"] } } });
-    expect(findToolArgProblems(set, [search])).toEqual([expect.stringMatching(/生成的 skill「lookup」.*固定/)]);
+    expect(findToolArgProblems(set, [search])).toEqual([{ code: "GENERATED_SKILL_PINS_ARGS", params: { skill: "lookup" } }]);
   });
 });

@@ -6,6 +6,7 @@ import { Bot } from "lucide-react";
 import { toast } from "sonner";
 import { ChatPanel, type ChatMessage, type MentionItem } from "./ChatPanel";
 import { InlineActivity } from "./InlineActivity";
+import { useT } from "@/components/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { apiGet } from "@/lib/apiClient";
@@ -14,20 +15,23 @@ import {
   storedState, streamAssistant,
 } from "@/lib/assistantChat";
 import type { AssistantResult } from "@/lib/assistantResult";
+import { errorText } from "@/lib/errors";
 import type { WireEvent } from "@/lib/generationEvents";
 import { generateErrorOutcome } from "@/lib/generatePageView";
+import type { MessageKey } from "@/lib/i18n/translate";
 import type { ChatActivity } from "@/lib/inlineActivity";
 import { initialRunView, type RunView } from "@/lib/runView";
 import { missingLabels } from "@/lib/settings/settingsView";
 
 const STORAGE_KEY = "resume-agent:assistant-drawer";
 // Questions only: a starter runs on one click, so none of them changes a skill.
-const STARTERS = ["现在有哪些 skill？", "简历里每段经历最多写几条？"];
+const STARTERS: MessageKey[] = ["assistant.starters.listSkills", "assistant.starters.bulletLimit"];
 
 /** A chat message plus, for an assistant reply, the run that produced it (local only: never saved or sent). */
 type DrawerMessage = ChatMessage & { activity?: ChatActivity<AssistantResult> };
 
 export function AssistantDrawer() {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<DrawerMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -66,10 +70,10 @@ export function AssistantDrawer() {
     const previous = messages;
     setMessages([]);
     setConfigMissing([]);
-    toast("已清空对话", {
-      description: "已经改过的 skill 不受影响。",
+    toast(t("assistant.toast.cleared"), {
+      description: t("assistant.toast.clearedHint"),
       // Only while the conversation is still empty: a turn started since then must not be overwritten.
-      action: { label: "撤销", onClick: () => setMessages((m) => (m.length === 0 ? previous : m)) },
+      action: { label: t("assistant.toast.undo"), onClick: () => setMessages((m) => (m.length === 0 ? previous : m)) },
     });
   }
 
@@ -92,7 +96,7 @@ export function AssistantDrawer() {
     try {
       await streamAssistant(request, onEvent, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      const outcome = assistantOutcome(view.result);
+      const outcome = assistantOutcome(view.result, t);
       if (outcome.toast) toast.error(outcome.toast);
       const activity = { view, connectionLost: false };
       setMessages((m) => [...m, { role: "assistant", content: outcome.message, activity }]);
@@ -102,20 +106,24 @@ export function AssistantDrawer() {
       if ("missing" in outcome) {
         setConfigMissing(outcome.missing);
       } else {
-        toast.error(outcome.message);
+        const message = errorText(t, outcome.error);
+        toast.error(message);
         const activity = view.phase === "idle" ? undefined : { view, connectionLost: outcome.connectionLost };
-        setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${outcome.message}`, activity }]);
+        setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${message}`, activity }]);
       }
     } finally {
       if (abortRef.current === controller) setSending(false);
     }
   }
 
+  // The notice is one sentence with a link at its end: the message marks the link's place with {settings}.
+  const [beforeLink, afterLink = ""] = t("chat.modelMissing.notice", { missing: missingLabels(t, configMissing), settings: "\n" }).split("\n");
+
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <Button size="sm" variant="outline">
-          <Bot /> 助手
+          <Bot /> {t("assistant.title")}
         </Button>
       </SheetTrigger>
       <SheetContent
@@ -126,15 +134,16 @@ export function AssistantDrawer() {
         }}
       >
         <SheetHeader className="border-b">
-          <SheetTitle className="font-display">助手</SheetTitle>
-          <SheetDescription>查看和修改应用的 skill：生成简历、提炼经历时遵循的规则。</SheetDescription>
+          <SheetTitle className="font-display">{t("assistant.title")}</SheetTitle>
+          <SheetDescription>{t("assistant.description")}</SheetDescription>
         </SheetHeader>
         {configMissing.length > 0 && (
           <p role="status" className="mx-4 mt-3 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm">
-            还没配好模型（缺少：{missingLabels(configMissing)}），这一轮没有运行。
+            {beforeLink}
             <Link href="/settings" className="font-medium underline underline-offset-4" onClick={() => setOpen(false)}>
-              去设置
+              {t("chat.modelMissing.settingsLink")}
             </Link>
+            {afterLink}
           </p>
         )}
         <ChatPanel
@@ -142,12 +151,12 @@ export function AssistantDrawer() {
           messages={messages}
           onSend={handleSend}
           sending={sending}
-          placeholder="想了解或修改哪条规则？"
+          placeholder={t("assistant.placeholder")}
           mentionables={mentionables}
           emptyHint={
             <div className="space-y-3 pt-6">
               <p className="text-center text-sm text-muted-foreground">
-                可以问它规则是什么，也可以让它改；输入 @ 可以点名某个 skill。改动会列出涉及的文件。
+                {t("assistant.emptyHint")}
               </p>
               <div className="flex flex-col items-center gap-2">
                 {STARTERS.map((starter) => (
@@ -155,10 +164,10 @@ export function AssistantDrawer() {
                     key={starter}
                     type="button"
                     disabled={sending}
-                    onClick={() => handleSend(starter)}
+                    onClick={() => handleSend(t(starter))}
                     className="rounded-full border bg-card px-3 py-1.5 text-sm transition-colors hover:bg-accent disabled:opacity-50"
                   >
-                    {starter}
+                    {t(starter)}
                   </button>
                 ))}
               </div>
@@ -181,7 +190,7 @@ export function AssistantDrawer() {
               disabled={sending}
               className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
             >
-              清空对话（不影响已经改过的 skill）
+              {t("assistant.clear")}
             </button>
           </div>
         )}

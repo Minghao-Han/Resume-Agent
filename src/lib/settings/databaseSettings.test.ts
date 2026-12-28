@@ -20,7 +20,7 @@ describe("DatabaseSettingsStore.view", () => {
     const view = await new DatabaseSettingsStore("/d/.env", memoryEnvFs(null), { DATABASE_URL: "file:/home/me/.resume-agent/dev.db" }).view();
     expect(view).toEqual({
       tursoUrl: "", authTokenSet: false, authTokenLast4: "", active: "local",
-      localUrl: "file:/home/me/.resume-agent/dev.db", configError: "",
+      localUrl: "file:/home/me/.resume-agent/dev.db", configError: null,
     });
   });
 
@@ -36,7 +36,7 @@ describe("DatabaseSettingsStore.view", () => {
 
   it("explains an unusable saved URL", async () => {
     const view = await new DatabaseSettingsStore("/d/.env", memoryEnvFs("TURSO_DATABASE_URL='http://db.turso.io'\n"), {}).view();
-    expect(view).toMatchObject({ active: "invalid", configError: "数据库地址只支持 libsql://、https:// 或 wss:// 开头。" });
+    expect(view).toMatchObject({ active: "invalid", configError: { code: "TURSO_URL_SCHEME" } });
   });
 
   it("reads the URL from the process environment when the file has none", async () => {

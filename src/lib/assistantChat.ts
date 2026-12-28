@@ -1,13 +1,14 @@
-// Pure logic of the assistant drawer (docs/design/frontend.md, 助手抽屉) and its stream client.
+// Pure logic of the assistant drawer (docs/design/frontend.md §9) and its stream client.
 import { z } from "zod";
 import { assistantResultSchema, type AssistantResult } from "./assistantResult";
+import { errorInfo, errorText } from "./errors";
 import type { WireEvent } from "./generationEvents";
 import { streamRun, type StreamOptions } from "./generateClient";
+import type { Translate } from "./i18n/translate";
 import { skillNameArg, THINKING_LINE, type ActivityPhrases } from "./inlineActivity";
 import { createRunViewReducer } from "./runView";
 
 const ENDPOINT = "/api/assistant";
-const NO_RESULT = "没有收到有效的回复";
 /** The framework only shows the model the last 20 messages (HISTORY_LIMIT); sending more only risks the size limit. */
 const SENT_HISTORY = 20;
 
@@ -57,9 +58,9 @@ export function assistantRequest(
 }
 
 /** The assistant message a finished turn adds. `null`: RUN_FINISHED arrived without a result of the expected shape. */
-export function assistantOutcome(result: AssistantResult | null): AssistantOutcome {
+export function assistantOutcome(result: AssistantResult | null, t: Translate): AssistantOutcome {
   if (result?.status === "succeeded" && result.reply !== undefined) return { message: result.reply, toast: null };
-  const reason = `运行失败:${result?.error ?? NO_RESULT}`;
+  const reason = t("run.result.failed", { reason: errorText(t, result?.error ?? errorInfo("ASSISTANT_RESULT_MISSING")) });
   return { message: `⚠️ ${reason}`, toast: reason };
 }
 
@@ -76,10 +77,10 @@ export const reduceAssistantRunView = createRunViewReducer(assistantResultSchema
 export const ASSISTANT_ACTIVITY: ActivityPhrases = {
   start: THINKING_LINE,
   tools: {
-    list_skills: { label: "查看 skill 列表", live: "正在查看 skill 列表" },
-    read_skill: { label: "读取 skill", live: "正在读取 skill", arg: skillNameArg },
-    write_skill: { label: "写入 skill", live: "正在写入 skill", arg: skillNameArg },
-    delete_skill: { label: "删除 skill", live: "正在删除 skill", arg: skillNameArg },
+    list_skills: { label: "assistant.activity.listSkills", live: "assistant.activity.listSkillsLive" },
+    read_skill: { label: "assistant.activity.readSkill", live: "assistant.activity.readSkillLive", liveArg: "assistant.activity.readSkillLiveArg", arg: skillNameArg },
+    write_skill: { label: "assistant.activity.writeSkill", live: "assistant.activity.writeSkillLive", liveArg: "assistant.activity.writeSkillLiveArg", arg: skillNameArg },
+    delete_skill: { label: "assistant.activity.deleteSkill", live: "assistant.activity.deleteSkillLive", liveArg: "assistant.activity.deleteSkillLiveArg", arg: skillNameArg },
   },
 };
 

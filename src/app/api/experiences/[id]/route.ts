@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { experienceInputSchema, serializeExperience } from "@/lib/experienceApi";
 import { upsertSkillNames } from "@/lib/skillsApi";
-import { errorResponse } from "@/lib/apiError";
+import { errorCodeResponse, errorResponse } from "@/lib/apiError";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -13,7 +13,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
       where: { id },
       include: { highlights: { orderBy: { sortOrder: "asc" } } },
     });
-    if (!exp) return NextResponse.json({ error: "not found" }, { status: 404 });
+    if (!exp) return errorCodeResponse("NOT_FOUND", 404);
     return NextResponse.json(serializeExperience(exp));
   } catch (err) {
     return errorResponse(err);

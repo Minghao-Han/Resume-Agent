@@ -1,3 +1,6 @@
+import type { Messages } from "@/lib/i18n/messages/zh";
+import type { MessageParams, Translate } from "@/lib/i18n/translate";
+
 /** What the home page needs from the app's data; `null` for a part that could not be loaded. */
 export type HomeData = {
   profile: { name: string; email: string; educationCount: number } | null;
@@ -18,33 +21,35 @@ export type ChecklistItem = {
 };
 
 /**
- * The "准备情况" list: what generating a resume needs, in the order a new user would set it up.
+ * The readiness list: what generating a resume needs, in the order a new user would set it up.
  * A part that failed to load is left out, so the list never claims something is missing when it
  * merely could not be read.
  */
-export function homeChecklist(data: HomeData, missingText: (missing: string[]) => string): ChecklistItem[] {
+export function homeChecklist(data: HomeData, t: Translate, missingText: (missing: string[]) => string): ChecklistItem[] {
+  const c = (key: keyof Messages["home"]["checklist"], params?: MessageParams) => t(`home.checklist.${key}`, params);
   const items: ChecklistItem[] = [];
   if (data.profile) {
     const filled = data.profile.name.trim() !== "" && data.profile.email.trim() !== "";
+    const educations = data.profile.educationCount;
     items.push(filled
-      ? { done: true, text: "个人信息已填写", hint: data.profile.educationCount > 0 ? `${data.profile.educationCount} 段教育经历` : "还没有教育经历" }
-      : { done: false, text: "个人信息还没填完", hint: "至少需要姓名和邮箱", href: "/profile", action: "去填写" });
+      ? { done: true, text: c("profileDone"), hint: educations > 0 ? c("educationCount", { count: educations }) : c("noEducation") }
+      : { done: false, text: c("profileOpen"), hint: c("profileHint"), href: "/profile", action: c("fill") });
   }
   if (data.experiences) {
     const { count, highlightCount } = data.experiences;
     items.push(highlightCount > 0
-      ? { done: true, text: `经历库里有 ${count} 段经历、${highlightCount} 条亮点`, hint: "生成简历时从这里挑选内容" }
-      : { done: false, text: count > 0 ? "经历还没有提炼出亮点" : "经历库还是空的", hint: "简历的内容都来自这里", href: "/experience", action: count > 0 ? "去提炼" : "去添加" });
+      ? { done: true, text: c("experiencesDone", { count, highlights: highlightCount }), hint: c("experiencesHint") }
+      : { done: false, text: count > 0 ? c("noHighlights") : c("noExperiences"), hint: c("experiencesOpenHint"), href: "/experience", action: count > 0 ? c("distill") : c("add") });
   }
   if (data.templateCount !== null) {
     items.push(data.templateCount > 0
-      ? { done: true, text: `有 ${data.templateCount} 个简历模板`, hint: "生成时可以选择" }
-      : { done: false, text: "还没有简历模板", hint: "模板决定简历的版式", href: "/templates", action: "去创建" });
+      ? { done: true, text: c("templatesDone", { count: data.templateCount }), hint: c("templatesHint") }
+      : { done: false, text: c("noTemplates"), hint: c("noTemplatesHint"), href: "/templates", action: c("create") });
   }
   if (data.llmMissing) {
     items.push(data.llmMissing.length === 0
-      ? { done: true, text: "模型已配置", hint: "提炼经历和生成简历都会用到" }
-      : { done: false, text: "模型还没配置完", hint: `缺 ${missingText(data.llmMissing)}`, href: "/settings", action: "去填写" });
+      ? { done: true, text: c("modelDone"), hint: c("modelHint") }
+      : { done: false, text: c("modelOpen"), hint: c("modelMissing", { missing: missingText(data.llmMissing) }), href: "/settings", action: c("fill") });
   }
   return items;
 }

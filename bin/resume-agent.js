@@ -189,7 +189,7 @@ async function runTursoMigrations(dataDir) {
   const selection = core.selectDatabase(core.databaseSource(process.env, fileValues));
   if (selection.kind === 'local') return;
   if (selection.kind === 'invalid') {
-    fail(`TURSO_DATABASE_URL 不可用:${selection.error}请在 ${envPath} 里改正或清空它。`);
+    fail(`TURSO_DATABASE_URL is not usable: ${selection.error} Fix or clear it in ${envPath}.`);
   }
 
   // Only the host is printed; the token is never printed or logged.
@@ -205,7 +205,7 @@ async function runTursoMigrations(dataDir) {
     }
     log('Turso schema up to date.');
   } catch (err) {
-    fail(`Turso 数据库结构更新失败:${mask(err instanceof Error ? err.message : String(err))}`);
+    fail(`Could not update the Turso database schema: ${mask(err instanceof Error ? err.message : String(err))}`);
   } finally {
     db.close();
   }

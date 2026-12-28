@@ -1,3 +1,4 @@
+import { errorInfo, type ErrorInfo } from "../errors";
 import { toJsonSchema } from "./jsonSchema";
 import type { SkillSet } from "./skill";
 import type { Tool } from "./tool";
@@ -42,18 +43,18 @@ function rejectedPinnedKeys(tool: Tool, pinned: Record<string, unknown>): Set<st
 }
 
 /** Problems with every step skill's toolArgs, each naming the skill. */
-export function findToolArgProblems(set: SkillSet, tools: Tool[]): string[] {
-  const problems: string[] = [];
+export function findToolArgProblems(set: SkillSet, tools: Tool[]): ErrorInfo[] {
+  const problems: ErrorInfo[] = [];
   for (const step of set.steps.values()) {
     if (!step.toolArgs) continue;
     // Only a human-written skill file may pin arguments; the resolver never produces them.
     if (step.generated) {
-      problems.push(`生成的 skill「${step.name}」不能固定工具参数`);
+      problems.push(errorInfo("GENERATED_SKILL_PINS_ARGS", { skill: step.name }));
       continue;
     }
     for (const [toolName, pinned] of Object.entries(step.toolArgs)) {
       if (!step.tools.includes(toolName)) {
-        problems.push(`skill「${step.name}」为不在其 tools 里的工具「${toolName}」固定了参数`);
+        problems.push(errorInfo("SKILL_PINS_ARGS_OF_UNLISTED_TOOL", { skill: step.name, tool: toolName }));
         continue;
       }
       const tool = tools.find((t) => t.name === toolName);
@@ -63,9 +64,9 @@ export function findToolArgProblems(set: SkillSet, tools: Tool[]): string[] {
       const rejected = rejectedPinnedKeys(tool, pinned);
       for (const key of Object.keys(pinned)) {
         if (!Object.hasOwn(properties, key)) {
-          problems.push(`skill「${step.name}」为工具「${toolName}」固定了它没有的参数「${key}」`);
+          problems.push(errorInfo("SKILL_PINS_UNKNOWN_ARG", { skill: step.name, tool: toolName, arg: key }));
         } else if (rejected.has(key)) {
-          problems.push(`skill「${step.name}」为工具「${toolName}」固定的参数「${key}」不符合该工具的参数格式`);
+          problems.push(errorInfo("SKILL_PINS_INVALID_ARG", { skill: step.name, tool: toolName, arg: key }));
         }
       }
     }

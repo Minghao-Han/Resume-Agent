@@ -7,6 +7,7 @@ import { AtSign, ChevronDown, Plus, Sparkles, Trash2, TriangleAlert, X } from "l
 import { toast } from "sonner";
 import { ChatPanel, type ChatMessage, type ChatPanelHandle, type MentionItem } from "@/components/ChatPanel";
 import { UNSAVED_CONFIRM, useConfirm } from "@/components/ConfirmDialog";
+import { caughtErrorInfo, caughtErrorText, useT } from "@/components/I18nProvider";
 import { InlineActivity } from "@/components/InlineActivity";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,20 +16,21 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { ApiError, apiGet, apiPost, apiPut, apiDelete } from "@/lib/apiClient";
+import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/apiClient";
 import type { DistillResult, HighlightResult } from "@/lib/distillResult";
+import { errorText, type ErrorInfo } from "@/lib/errors";
 import {
   applyDistillOutcome, CHAT_ACTIVITY, chatRequest, distillOutcome, EXTRACT_ACTIVITY, extractMessage, extractRequest,
   isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillRequest,
 } from "@/lib/experienceDistill";
+import { experienceName, highlightMentionLabel, STARQ_FIELDS, typeLabel, type ExperienceType } from "@/lib/experienceView";
 import type { WireEvent } from "@/lib/generationEvents";
 import { generateErrorOutcome } from "@/lib/generatePageView";
+import type { Translate } from "@/lib/i18n/translate";
 import type { ActivityPhrases, ChatActivity } from "@/lib/inlineActivity";
 import { initialRunView, type RunView } from "@/lib/runView";
 import { missingLabels } from "@/lib/settings/settingsView";
 import { useReportDirty } from "@/lib/unsavedChanges";
-
-type ExperienceType = "intern" | "project";
 
 type ExperienceSummary = {
   id: string;
@@ -77,30 +79,10 @@ const EMPTY: Experience = {
   updatedAt: "",
 };
 
-const TYPE_LABELS: Record<ExperienceType, string> = { intern: "实习", project: "项目" };
-
-type StarQKey = "situation" | "task" | "action" | "result" | "quantify";
-const STARQ: { key: StarQKey; label: string; hint: string }[] = [
-  { key: "situation", label: "情境", hint: "Situation" },
-  { key: "task", label: "任务", hint: "Task" },
-  { key: "action", label: "行动", hint: "Action" },
-  { key: "result", label: "结果", hint: "Result" },
-  { key: "quantify", label: "数字", hint: "Quantify" },
-];
-
-function reasonOf(err: unknown): string {
-  // ApiError messages are already sentences; strip the full stop so they fit inside ours.
-  return err instanceof ApiError ? err.message.replace(/[。.]$/, "") : "网络或服务器出了问题";
-}
-
-function nameOf(experience: { org: string; title: string }): string {
-  return [experience.org, experience.title].filter(Boolean).join(" · ") || "未命名经历";
-}
-
 export default function ExperiencePage() {
   // null while the list has not arrived yet.
   const [list, setList] = useState<ExperienceSummary[] | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<ErrorInfo | null>(null);
   const [current, setCurrent] = useState<Experience>(EMPTY);
   const [savedSnapshot, setSavedSnapshot] = useState<Experience>(EMPTY);
   const [loadingId, setLoadingId] = useState<string | null>(null);
@@ -117,11 +99,12 @@ export default function ExperiencePage() {
   const abortRef = useRef<AbortController | null>(null);
   const chatRef = useRef<ChatPanelHandle>(null);
   // Counts every replacement of the experience being edited (new, open another, delete), so that
-  // something started for one experience (a toast's "撤销", a confirmation) never lands on the next.
+  // something started for one experience (a toast's "undo", a confirmation) never lands on the next.
   const draftRef = useRef(0);
   // Counts loads, so that only the latest one opened is shown.
   const loadRef = useRef(0);
   const confirm = useConfirm();
+  const t = useT();
 
   const isDirty = JSON.stringify(current) !== JSON.stringify(savedSnapshot);
   useReportDirty(isDirty);
@@ -135,7 +118,7 @@ export default function ExperiencePage() {
       setList(await apiGet<ExperienceSummary[]>("/api/experiences"));
       setListError(null);
     } catch (err) {
-      setListError(reasonOf(err));
+      setListError(caughtErrorInfo(err));
     }
   }
 
@@ -180,7 +163,7 @@ export default function ExperiencePage() {
       if (loadRef.current === load) replaceDraft(data);
     } catch (err) {
       // On failure the experience that was open stays open.
-      if (loadRef.current === load) toast.error(`没读出这段经历：${reasonOf(err)}。可以再点一次试试。`);
+      if (loadRef.current === load) toast.error(t("experience.toast.loadFailed", { reason: caughtErrorText(t, err) }));
     } finally {
       if (loadRef.current === load) setLoadingId(null);
     }
@@ -208,7 +191,7 @@ export default function ExperiencePage() {
     try {
       await streamDistill(request, onEvent, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      const outcome = distillOutcome(view.result);
+      const outcome = distillOutcome(view.result, t);
       if (outcome.toast) toast.error(outcome.toast);
       keep({ view, connectionLost: false });
       setCurrent((c) => applyDistillOutcome(c, outcome));
@@ -219,8 +202,9 @@ export default function ExperiencePage() {
         setConfigMissing(outcome.missing);
       } else {
         if (view.phase !== "idle") keep({ view, connectionLost: outcome.connectionLost });
-        toast.error(outcome.message);
-        setCurrent((c) => withChatMessage(c, "assistant", `⚠️ ${outcome.message}`));
+        const message = errorText(t, outcome.error);
+        toast.error(message);
+        setCurrent((c) => withChatMessage(c, "assistant", `⚠️ ${message}`));
       }
     } finally {
       if (abortRef.current === controller) setSending(false);
@@ -241,10 +225,10 @@ export default function ExperiencePage() {
     if (current.chatHistory.length === 0) return;
     const token = draftRef.current;
     const confirmed = await confirm({
-      title: "清空这段对话？",
-      description: "已经提炼出的亮点不会删除，但模型会忘掉之前聊过的内容。",
-      confirmLabel: "清空对话",
-      cancelLabel: "保留",
+      title: t("experience.clearConfirm.title"),
+      description: t("experience.clearConfirm.description"),
+      confirmLabel: t("experience.clearConfirm.confirm"),
+      cancelLabel: t("experience.clearConfirm.cancel"),
     });
     if (!confirmed || draftRef.current !== token) return;
     setCurrent((c) => ({ ...c, chatHistory: [] }));
@@ -272,10 +256,10 @@ export default function ExperiencePage() {
     const token = draftRef.current;
     setCurrent((c) => ({ ...c, highlights: c.highlights.filter((_, i) => i !== index) }));
     setOpenCard(null);
-    toast(`已删除亮点「${removed.title || "未命名"}」`, {
-      description: "保存之后才会真正删除。",
+    toast(t("experience.toast.highlightRemoved", { title: removed.title || t("experience.highlight.unnamedShort") }), {
+      description: t("experience.toast.highlightRemovedHint"),
       action: {
-        label: "撤销",
+        label: t("experience.toast.undo"),
         onClick: () => {
           // Another experience is open by now: putting the highlight back would add it to the wrong one.
           if (draftRef.current !== token) return;
@@ -308,14 +292,14 @@ export default function ExperiencePage() {
         : await apiPost<Experience>("/api/experiences", payload);
       setCurrent(saved);
       setSavedSnapshot(saved);
-      toast.success(`已保存「${nameOf(saved)}」`, {
+      toast.success(t("experience.toast.saved", { name: experienceName(saved, t) }), {
         description: saved.highlights.length > 0
-          ? `${saved.highlights.length} 条亮点，生成简历时可以选用。`
-          : "还没有亮点：贴上原文点「提炼亮点」，或手动添加。",
+          ? t("experience.toast.savedWithHighlights", { count: saved.highlights.length })
+          : t("experience.toast.savedNoHighlights"),
       });
       await refreshList();
     } catch (err) {
-      toast.error(`没保存上：${reasonOf(err)}。你的修改还在，可以再试一次。`);
+      toast.error(t("experience.toast.saveFailed", { reason: caughtErrorText(t, err) }));
     } finally {
       setSaving(false);
     }
@@ -325,43 +309,45 @@ export default function ExperiencePage() {
     const target = current;
     if (!target.id) return;
     const confirmed = await confirm({
-      title: `删除「${nameOf(target)}」？`,
-      description: `这段经历和它的 ${target.highlights.length} 条亮点都会删除，不能恢复。已经生成的简历不受影响。`,
-      confirmLabel: "删除经历",
-      cancelLabel: "保留",
+      title: t("experience.deleteConfirm.title", { name: experienceName(target, t) }),
+      description: t("experience.deleteConfirm.description", { count: target.highlights.length }),
+      confirmLabel: t("experience.deleteConfirm.confirm"),
+      cancelLabel: t("experience.deleteConfirm.cancel"),
       destructive: true,
     });
     if (!confirmed) return;
     try {
       await apiDelete(`/api/experiences/${target.id}`);
     } catch (err) {
-      toast.error(`没删掉：${reasonOf(err)}。这段经历还在，可以再试一次。`);
+      toast.error(t("experience.toast.deleteFailed", { reason: caughtErrorText(t, err) }));
       return;
     }
     loadRef.current += 1;
     setLoadingId(null);
     replaceDraft(EMPTY);
-    toast.success(`已删除「${nameOf(target)}」`);
+    toast.success(t("experience.toast.deleted", { name: experienceName(target, t) }));
     await refreshList();
   }
 
   const missingNumbers = current.highlights.filter((h) => h.quantify.trim() === "").length;
   const hasHighlights = current.highlights.length > 0;
+  // The notice is one sentence with a link at its end: the message marks the link's place with {settings}.
+  const [beforeLink, afterLink = ""] = t("chat.modelMissing.notice", { missing: missingLabels(t, configMissing), settings: "\n" }).split("\n");
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[15rem_minmax(0,1fr)_minmax(20rem,26rem)]">
       <aside className="flex min-h-0 flex-col border-r">
         <div className="flex items-center justify-between p-4">
-          <h1 className="font-display text-lg font-semibold">经历库</h1>
+          <h1 className="font-display text-lg font-semibold">{t("experience.list.title")}</h1>
           <Button size="sm" variant="outline" onClick={startNew}>
-            <Plus /> 新建
+            <Plus /> {t("experience.list.new")}
           </Button>
         </div>
         {listError !== null && (
           <div className="mx-2 mb-2 rounded-md border border-destructive/40 p-3 text-sm">
-            <p className="text-destructive">经历列表没读出来：{listError}。</p>
+            <p className="text-destructive">{t("experience.list.loadFailed", { reason: errorText(t, listError) })}</p>
             <Button size="sm" variant="outline" className="mt-2" onClick={refreshList}>
-              再试一次
+              {t("common.retry")}
             </Button>
           </div>
         )}
@@ -373,7 +359,7 @@ export default function ExperiencePage() {
           </div>
         )}
         {list !== null && list.length === 0 && listError === null && (
-          <p className="px-4 text-sm text-muted-foreground">还没有经历。填好右边的表单并保存，它就会出现在这里。</p>
+          <p className="px-4 text-sm text-muted-foreground">{t("experience.list.empty")}</p>
         )}
         {list !== null && list.length > 0 && (
           <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
@@ -392,11 +378,11 @@ export default function ExperiencePage() {
                     )}
                   >
                     {/* Projects often have no organization: the title then takes the first line. */}
-                    <div className="truncate font-medium">{item.org || item.title || "未命名经历"}</div>
-                    {item.org && <div className="truncate text-xs text-muted-foreground">{item.title || "还没填标题"}</div>}
+                    <div className="truncate font-medium">{item.org || item.title || t("experience.unnamed")}</div>
+                    {item.org && <div className="truncate text-xs text-muted-foreground">{item.title || t("experience.list.noTitle")}</div>}
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Badge variant="outline" className="px-1.5 py-0 text-[10px]">{TYPE_LABELS[item.type]}</Badge>
-                      {count > 0 ? `${count} 条亮点` : "未提炼"}
+                      <Badge variant="outline" className="px-1.5 py-0 text-[10px]">{typeLabel(item.type, t)}</Badge>
+                      {count > 0 ? t("experience.list.highlightCount", { count }) : t("experience.list.notDistilled")}
                     </div>
                   </button>
                 </li>
@@ -408,7 +394,7 @@ export default function ExperiencePage() {
 
       <section className="flex min-h-0 flex-col">
         {loadingId !== null ? (
-          <div className="min-h-0 flex-1 space-y-6 p-6" aria-busy="true" aria-label="正在读取这段经历">
+          <div className="min-h-0 flex-1 space-y-6 p-6" aria-busy="true" aria-label={t("experience.form.loading")}>
             <div className="grid grid-cols-2 gap-3">
               <Skeleton className="h-9" />
               <Skeleton className="h-9" />
@@ -423,71 +409,71 @@ export default function ExperiencePage() {
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-6">
             <div className="grid grid-cols-6 gap-3">
               <div className="col-span-3 space-y-1.5">
-                <Label htmlFor="exp-org">公司 / 项目</Label>
-                <Input id="exp-org" value={current.org} onChange={(e) => update({ org: e.target.value })} placeholder="如：云帆数据" />
+                <Label htmlFor="exp-org">{t("experience.form.org")}</Label>
+                <Input id="exp-org" value={current.org} onChange={(e) => update({ org: e.target.value })} placeholder={t("experience.form.orgPlaceholder")} />
               </div>
               <div className="col-span-3 space-y-1.5">
-                <Label htmlFor="exp-title">职位 / 角色</Label>
-                <Input id="exp-title" value={current.title} onChange={(e) => update({ title: e.target.value })} placeholder="如：前端工程师" />
+                <Label htmlFor="exp-title">{t("experience.form.title")}</Label>
+                <Input id="exp-title" value={current.title} onChange={(e) => update({ title: e.target.value })} placeholder={t("experience.form.titlePlaceholder")} />
               </div>
               <div className="col-span-1 space-y-1.5">
-                <Label htmlFor="exp-type">类型</Label>
+                <Label htmlFor="exp-type">{t("experience.form.type")}</Label>
                 <Select value={current.type} onValueChange={(value) => update({ type: value as ExperienceType })}>
                   <SelectTrigger id="exp-type" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="intern">{TYPE_LABELS.intern}</SelectItem>
-                    <SelectItem value="project">{TYPE_LABELS.project}</SelectItem>
+                    <SelectItem value="intern">{typeLabel("intern", t)}</SelectItem>
+                    <SelectItem value="project">{typeLabel("project", t)}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="col-span-1 space-y-1.5">
-                <Label htmlFor="exp-start">开始</Label>
-                <Input id="exp-start" value={current.startDate} onChange={(e) => update({ startDate: e.target.value })} placeholder="2025-06" />
+                <Label htmlFor="exp-start">{t("experience.form.start")}</Label>
+                <Input id="exp-start" value={current.startDate} onChange={(e) => update({ startDate: e.target.value })} placeholder={t("experience.form.startPlaceholder")} />
               </div>
               <div className="col-span-1 space-y-1.5">
-                <Label htmlFor="exp-end">结束</Label>
-                <Input id="exp-end" value={current.endDate} onChange={(e) => update({ endDate: e.target.value })} placeholder="2025-08" />
+                <Label htmlFor="exp-end">{t("experience.form.end")}</Label>
+                <Input id="exp-end" value={current.endDate} onChange={(e) => update({ endDate: e.target.value })} placeholder={t("experience.form.endPlaceholder")} />
               </div>
               <div className="col-span-3 space-y-1.5">
-                <Label htmlFor="exp-location">地点</Label>
-                <Input id="exp-location" value={current.location} onChange={(e) => update({ location: e.target.value })} placeholder="如：Pittsburgh, PA 或 Wuhan, China" />
+                <Label htmlFor="exp-location">{t("experience.form.location")}</Label>
+                <Input id="exp-location" value={current.location} onChange={(e) => update({ location: e.target.value })} placeholder={t("experience.form.locationPlaceholder")} />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="exp-raw">经历原文</Label>
+              <Label htmlFor="exp-raw">{t("experience.form.raw")}</Label>
               <Textarea
                 id="exp-raw"
                 value={current.rawInput}
                 onChange={(e) => update({ rawInput: e.target.value })}
-                placeholder="想到什么写什么：做了什么、为什么做、结果怎样、有没有数字。一段里可以有好几件事。"
+                placeholder={t("experience.form.rawPlaceholder")}
                 className="h-36 resize-none"
               />
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs text-muted-foreground">
-                  不用整理格式。你已经写好的简历句子会原样保留。{hasHighlights && "重新提炼会替换下面现有的亮点。"}
+                  {t(hasHighlights ? "experience.form.rawHintReplace" : "experience.form.rawHint")}
                 </p>
                 <Button
                   onClick={extract}
                   disabled={sending || current.rawInput.trim() === ""}
                   variant={hasHighlights ? "outline" : "default"}
                 >
-                  <Sparkles /> {sending ? "提炼中…" : hasHighlights ? "重新提炼" : "提炼亮点"}
+                  <Sparkles /> {t(sending ? "experience.form.distilling" : hasHighlights ? "experience.form.distillAgain" : "experience.form.distill")}
                 </Button>
               </div>
             </div>
 
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg font-semibold">亮点</h2>
-                <span className="text-sm text-muted-foreground">{current.highlights.length} 条</span>
+                <h2 className="font-display text-lg font-semibold">{t("experience.highlights.title")}</h2>
+                <span className="text-sm text-muted-foreground">{t("experience.highlights.count", { count: current.highlights.length })}</span>
                 {missingNumbers > 0 && (
                   <Badge variant="outline" className="border-warning/50 text-warning">
-                    <TriangleAlert /> {missingNumbers} 条缺数字
+                    <TriangleAlert /> {t("experience.highlights.missingNumbers", { count: missingNumbers })}
                   </Badge>
                 )}
                 <Button size="sm" variant="ghost" className="ml-auto" onClick={addHighlight}>
-                  <Plus /> 手动添加
+                  <Plus /> {t("experience.highlights.add")}
                 </Button>
               </div>
 
@@ -502,14 +488,14 @@ export default function ExperiencePage() {
                       onToggle={() => setOpenCard(openCard === i ? null : i)}
                       onChange={(patch) => updateHighlight(i, patch)}
                       onRemove={() => removeHighlight(i)}
-                      onMention={() => chatRef.current?.mention(mentionItem(h, i))}
+                      onMention={() => chatRef.current?.mention(mentionItem(h, i, t))}
                     />
                   ))}
                 </div>
               ) : (
                 <div className="mt-3 rounded-lg border border-dashed p-8 text-center">
-                  <div className="font-medium">还没有亮点</div>
-                  <p className="mt-1 text-sm text-muted-foreground">在上面贴好原文，点「提炼亮点」；也可以自己手动添加。</p>
+                  <div className="font-medium">{t("experience.highlights.emptyTitle")}</div>
+                  <p className="mt-1 text-sm text-muted-foreground">{t("experience.highlights.emptyHint")}</p>
                 </div>
               )}
             </div>
@@ -519,21 +505,21 @@ export default function ExperiencePage() {
         <div className="flex shrink-0 items-center gap-3 border-t bg-card/60 px-6 py-3">
           {current.id && (
             <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={deleteCurrent} disabled={saving || loadingId !== null}>
-              <Trash2 /> 删除这段经历
+              <Trash2 /> {t("experience.footer.delete")}
             </Button>
           )}
           <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
-            {isDirty ? "有未保存的修改" : current.id ? "所有修改已保存" : "新经历，还没有内容"}
+            {t(isDirty ? "experience.footer.dirty" : current.id ? "experience.footer.saved" : "experience.footer.fresh")}
           </span>
           <Button onClick={save} disabled={saving || !isDirty || loadingId !== null}>
-            {saving ? "保存中…" : "保存"}
+            {t(saving ? "experience.footer.saving" : "experience.footer.save")}
           </Button>
         </div>
       </section>
 
       <aside className="flex min-h-0 flex-col border-l bg-muted/40">
         <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-          <span className="font-medium">和模型一起改</span>
+          <span className="font-medium">{t("experience.chat.title")}</span>
           {current.chatHistory.length > 0 && (
             <button
               type="button"
@@ -541,16 +527,17 @@ export default function ExperiencePage() {
               disabled={sending}
               className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
             >
-              清空对话
+              {t("experience.chat.clear")}
             </button>
           )}
         </div>
         {configMissing.length > 0 && (
           <p role="status" className="mx-4 mt-3 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm">
-            还没配好模型（缺少：{missingLabels(configMissing)}），这一轮没有运行。
+            {beforeLink}
             <Link href="/settings" className="font-medium underline underline-offset-4">
-              去设置
+              {t("chat.modelMissing.settingsLink")}
             </Link>
+            {afterLink}
           </p>
         )}
         <ChatPanel
@@ -559,13 +546,13 @@ export default function ExperiencePage() {
           messages={current.chatHistory}
           onSend={sendChat}
           sending={sending}
-          placeholder="继续对话，调整提炼结果…"
+          placeholder={t("experience.chat.placeholder")}
           emptyHint={
             <p className="mt-10 px-4 text-center text-sm text-muted-foreground">
-              提炼之后，模型会在这里问你缺的数字和需要确认的地方。你也可以直接让它改某一条亮点。
+              {t("experience.chat.emptyHint")}
             </p>
           }
-          mentionables={current.highlights.map(mentionItem)}
+          mentionables={current.highlights.map((h, i) => mentionItem(h, i, t))}
           isHidden={isExtractMessage}
           beforeMessage={(i) => {
             const activity = activities[i];
@@ -582,8 +569,8 @@ export default function ExperiencePage() {
 }
 
 /** How a highlight is named in the chat's @ list; its id is its position in the list. */
-function mentionItem(highlight: Highlight, index: number): MentionItem {
-  return { id: String(index), label: highlight.title || `亮点 ${index + 1}` };
+function mentionItem(highlight: Highlight, index: number, t: Translate): MentionItem {
+  return { id: String(index), label: highlightMentionLabel(highlight.title, index, t) };
 }
 
 function HighlightCard({
@@ -603,43 +590,44 @@ function HighlightCard({
   onRemove: () => void;
   onMention: () => void;
 }) {
+  const t = useT();
   const [tagInput, setTagInput] = useState("");
   const noNumber = highlight.quantify.trim() === "";
   const bodyId = `highlight-${index}-body`;
 
   function addTag() {
-    const t = tagInput.trim();
-    if (!t) return;
-    if (!highlight.tags.includes(t)) onChange({ tags: [...highlight.tags, t] });
+    const tag = tagInput.trim();
+    if (!tag) return;
+    if (!highlight.tags.includes(tag)) onChange({ tags: [...highlight.tags, tag] });
     setTagInput("");
   }
 
   function removeTag(tag: string) {
-    onChange({ tags: highlight.tags.filter((t) => t !== tag) });
+    onChange({ tags: highlight.tags.filter((other) => other !== tag) });
   }
 
   return (
     <div className="rounded-lg border bg-card">
       <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={bodyId} className="block w-full min-w-0 rounded-lg p-4 text-left">
         <div className="flex items-center gap-2">
-          <span className="min-w-0 truncate font-medium">{highlight.title || "未命名亮点"}</span>
-          {noNumber && <Badge variant="outline" className="border-warning/50 text-warning">缺数字</Badge>}
+          <span className="min-w-0 truncate font-medium">{highlight.title || t("experience.highlight.unnamed")}</span>
+          {noNumber && <Badge variant="outline" className="border-warning/50 text-warning">{t("experience.highlight.noNumbers")}</Badge>}
           <ChevronDown
             aria-hidden
             className={cn("ml-auto size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")}
           />
         </div>
-        {!open && <p className="mt-1 truncate text-sm text-muted-foreground">{highlight.resumeBullet || "还没有简历要点"}</p>}
+        {!open && <p className="mt-1 truncate text-sm text-muted-foreground">{highlight.resumeBullet || t("experience.highlight.noBullet")}</p>}
       </button>
       {open && (
         <div id={bodyId} className="space-y-4 border-t p-4">
           <div className="space-y-1.5">
-            <Label htmlFor={`highlight-${index}-title`}>标题</Label>
+            <Label htmlFor={`highlight-${index}-title`}>{t("experience.highlight.title")}</Label>
             <Input id={`highlight-${index}-title`} value={highlight.title} onChange={(e) => onChange({ title: e.target.value })} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor={`highlight-${index}-bullet`}>
-              简历要点 <span className="font-normal text-muted-foreground">· 会直接写进简历的那句话</span>
+              {t("experience.highlight.bullet")} <span className="font-normal text-muted-foreground">{t("experience.highlight.bulletHint")}</span>
             </Label>
             <Textarea
               id={`highlight-${index}-bullet`}
@@ -649,14 +637,14 @@ function HighlightCard({
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            {STARQ.map((field) => {
+            {STARQ_FIELDS.map((field) => {
               // An empty number is worth a nudge, not an error: amber, and never aria-invalid.
               const empty = field.key === "quantify" && noNumber;
               const id = `highlight-${index}-${field.key}`;
               return (
                 <div key={field.key} className={cn("space-y-1.5", field.key === "quantify" && "col-span-2")}>
                   <Label htmlFor={id}>
-                    {field.label} <span className="font-normal text-muted-foreground">{field.hint}</span>
+                    {t(field.label)} <span className="font-normal text-muted-foreground">{t(field.hint)}</span>
                   </Label>
                   <Textarea
                     id={id}
@@ -670,7 +658,7 @@ function HighlightCard({
                   />
                   {empty && (
                     <p id={`${id}-hint`} className="text-xs text-warning">
-                      这里还没有数字。有的话补上，简历会更有说服力；没有就空着，模型不会替你编。
+                      {t("experience.highlight.numbersHint")}
                     </p>
                   )}
                 </div>
@@ -678,12 +666,12 @@ function HighlightCard({
             })}
           </div>
           <div className="space-y-2">
-            <Label htmlFor={`highlight-${index}-tag`}>标签</Label>
+            <Label htmlFor={`highlight-${index}-tag`}>{t("experience.highlight.tags")}</Label>
             <div className="flex flex-wrap items-center gap-2">
               {highlight.tags.map((tag) => (
                 <Badge key={tag} variant="secondary" className="gap-1">
                   {tag}
-                  <button type="button" aria-label={`移除标签 ${tag}`} onClick={() => removeTag(tag)}>
+                  <button type="button" aria-label={t("experience.highlight.removeTag", { tag })} onClick={() => removeTag(tag)}>
                     <X className="size-3" />
                   </button>
                 </Badge>
@@ -691,7 +679,7 @@ function HighlightCard({
               <Input
                 id={`highlight-${index}-tag`}
                 className="h-7 w-36 text-sm"
-                placeholder="输入后按回车添加"
+                placeholder={t("experience.highlight.tagPlaceholder")}
                 value={tagInput}
                 onChange={(e) => setTagInput(e.target.value)}
                 onBlur={addTag}
@@ -707,10 +695,10 @@ function HighlightCard({
           </div>
           <div className="flex justify-end gap-1">
             <Button size="sm" variant="ghost" onClick={onMention}>
-              <AtSign /> 让模型改这条
+              <AtSign /> {t("experience.highlight.askModel")}
             </Button>
             <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={onRemove}>
-              <Trash2 /> 删除
+              <Trash2 /> {t("experience.highlight.remove")}
             </Button>
           </div>
         </div>

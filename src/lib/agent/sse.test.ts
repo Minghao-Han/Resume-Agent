@@ -7,7 +7,7 @@ const event = (type: AgentEvent["type"], data: Record<string, unknown>, taskInde
   ({ type, runId: "r1", seq: 7, ts: "2026-12-24T00:00:00.000Z", data, ...(taskIndex === undefined ? {} : { taskIndex }) });
 const long = "x".repeat(2000);
 const failedResult: GenerationResult = {
-  status: "failed", error: "运行出错:boom", pageCount: null, fillRatio: null,
+  status: "failed", error: { code: "RUN_CRASHED", params: { detail: "boom" } }, pageCount: null, fillRatio: null,
   usage: { durationMs: 0, inputTokens: 0, outputTokens: 0 }, tasks: [],
 };
 
@@ -75,7 +75,7 @@ describe("createSseChannel", () => {
   it("removes a secret from every frame", async () => {
     const channel = createSseChannel({ secret: "sk-secret" });
     channel.subscriber.handle(event("TOOL_OBSERVATION", { tool: "t", isError: true, result: "bad key sk-secret" }, 1));
-    channel.finish({ ...failedResult, error: "运行出错:sk-secret" });
+    channel.finish({ ...failedResult, error: { code: "RUN_CRASHED", params: { detail: "sk-secret" } } });
     expect(await channel.response.text()).not.toContain("sk-secret");
   });
 

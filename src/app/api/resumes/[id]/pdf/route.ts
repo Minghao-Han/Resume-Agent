@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "@/lib/db";
-import { errorResponse } from "@/lib/apiError";
+import { errorCodeResponse, errorResponse } from "@/lib/apiError";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -15,7 +15,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
     const resume = await prisma.generatedResume.findUnique({ where: { id } });
-    if (!resume) return NextResponse.json({ error: "not found" }, { status: 404 });
+    if (!resume) return errorCodeResponse("NOT_FOUND", 404);
 
     const bytes = new Uint8Array(await request.arrayBuffer());
     await mkdir(STORAGE_DIR, { recursive: true });
@@ -33,7 +33,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
   try {
     const { id } = await params;
     const resume = await prisma.generatedResume.findUnique({ where: { id } });
-    if (!resume?.pdfPath) return NextResponse.json({ error: "not found" }, { status: 404 });
+    if (!resume?.pdfPath) return errorCodeResponse("NOT_FOUND", 404);
 
     const bytes = await readFile(resume.pdfPath);
     // Always a fixed ASCII filename — the label is often Chinese ("简历

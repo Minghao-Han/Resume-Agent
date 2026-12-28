@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { AppError } from "../errors";
 import { toJsonSchema } from "./jsonSchema";
 import type { LlmToolSpec } from "./types";
 
@@ -25,7 +26,7 @@ export class ToolRegistry {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tools of differing arg types share one registry
   register(tool: Tool<any>): void {
     if (this.tools.has(tool.name)) {
-      throw new Error(`工具名称重复:${tool.name}`);
+      throw new AppError("TOOL_NAME_DUPLICATED", { tool: tool.name });
     }
     this.tools.set(tool.name, tool);
   }

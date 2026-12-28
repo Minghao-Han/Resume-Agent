@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import type { GenerationResult, WireEvent } from "./generationEvents";
+import { createTranslator } from "./i18n/translate";
 import { createRunViewReducer, initialRunView, phaseLabel, reduceRunView, type RunView } from "./runView";
+
+const t = createTranslator("zh");
 
 let nextSeq = 0;
 function ev(type: WireEvent["type"], data: object, taskIndex?: number, seq?: number): WireEvent {
@@ -17,7 +20,7 @@ function fold(events: WireEvent[], from: RunView = initialRunView): RunView {
 }
 
 const failedResult: GenerationResult = {
-  status: "failed", error: "规划失败", pageCount: null, fillRatio: null,
+  status: "failed", error: { code: "PLANNING_TIMED_OUT" }, pageCount: null, fillRatio: null,
   usage: { durationMs: 1, inputTokens: 0, outputTokens: 0 }, tasks: [],
 };
 const succeededResult: GenerationResult = { ...failedResult, status: "succeeded", error: undefined };
@@ -35,7 +38,7 @@ describe("reduceRunView", () => {
   // D1: a single-task run has no planning stage.
   it("skips planning when a single-task run starts", () => {
     const view = fold([ev("RUN_STARTED", { skill: "refine-resume" })]);
-    expect(phaseLabel(view)).not.toBe("正在规划…");
+    expect(phaseLabel(view, t)).not.toBe("正在规划…");
   });
 
   it("lists the plan's tasks as pending", () => {
@@ -57,16 +60,16 @@ describe("reduceRunView", () => {
       ev("AGENT_THINKING", { text: "先抓取链接" }, 1),
       ev("TOOL_INVOKED", { tool: "fetch_url", args: '{"url":"https://x"}' }, 1),
       ev("TOOL_OBSERVATION", { tool: "fetch_url", isError: true, result: "内网地址" }, 1),
-      ev("TASK_COMPLETED", { status: "failed", error: "步数用尽", steps: 4, durationMs: 900, inputTokens: 10, outputTokens: 5 }, 1)]);
-    expect(view.tasks[0]).toMatchObject({ status: "failed", error: "步数用尽", durationMs: 900 });
+      ev("TASK_COMPLETED", { status: "failed", error: { code: "TASK_STEPS_EXHAUSTED" }, steps: 4, durationMs: 900, inputTokens: 10, outputTokens: 5 }, 1)]);
+    expect(view.tasks[0]).toMatchObject({ status: "failed", error: { code: "TASK_STEPS_EXHAUSTED" }, durationMs: 900 });
     expect(view.tasks[0].entries.map((e) => [e.kind, e.isError ?? false])).toEqual(
       [["thinking", false], ["tool", false], ["observation", true]]);
   });
 
   it("marks a task that was skipped without ever starting", () => {
     const view = fold([ev("PLAN_READY", { plan, fromCache: false }),
-      ev("TASK_COMPLETED", { status: "skipped", error: "因任务 1 失败而跳过", steps: 0, durationMs: 0, inputTokens: 0, outputTokens: 0 }, 2)]);
-    expect(view.tasks[1]).toMatchObject({ status: "skipped", error: "因任务 1 失败而跳过" });
+      ev("TASK_COMPLETED", { status: "skipped", error: { code: "TASK_SKIPPED", params: { index: 1 } }, steps: 0, durationMs: 0, inputTokens: 0, outputTokens: 0 }, 2)]);
+    expect(view.tasks[1]).toMatchObject({ status: "skipped", error: { code: "TASK_SKIPPED", params: { index: 1 } } });
   });
 
   it("shows a single-task run that has no plan", () => {
@@ -128,16 +131,16 @@ describe("createRunViewReducer", () => {
 
 describe("phaseLabel", () => {
   it("is empty before any run", () => {
-    expect(phaseLabel(initialRunView)).toBe("");
+    expect(phaseLabel(initialRunView, t)).toBe("");
   });
 
   it("names the planning and resolving stages", () => {
-    expect(phaseLabel({ ...initialRunView, phase: "planning" })).toBe("正在规划…");
-    expect(phaseLabel({ ...initialRunView, phase: "resolving" })).toBe("正在匹配 skill…");
+    expect(phaseLabel({ ...initialRunView, phase: "planning" }, t)).toBe("正在规划…");
+    expect(phaseLabel({ ...initialRunView, phase: "resolving" }, t)).toBe("正在匹配 skill…");
   });
 
   it("tells a succeeded run from a failed one", () => {
-    expect(phaseLabel({ ...initialRunView, phase: "done", result: succeededResult })).toBe("已完成");
-    expect(phaseLabel({ ...initialRunView, phase: "done", result: failedResult })).toBe("运行失败");
+    expect(phaseLabel({ ...initialRunView, phase: "done", result: succeededResult }, t)).toBe("已完成");
+    expect(phaseLabel({ ...initialRunView, phase: "done", result: failedResult }, t)).toBe("运行失败");
   });
 });
