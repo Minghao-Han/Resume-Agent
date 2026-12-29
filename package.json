@@ -5,6 +5,9 @@
   "bin": {
     "resume-agent": "./bin/resume-agent.js"
   },
+  "config": {
+    "default_port": 6235
+  },
   "files": [
     "bin",
     ".next",
@@ -21,9 +24,9 @@
     "src/lib/database/url.mjs"
   ],
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/run-next.mjs dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/run-next.mjs start",
     "lint": "eslint",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
