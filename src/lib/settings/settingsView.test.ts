@@ -12,6 +12,7 @@ const t = createTranslator("zh");
 const en = createTranslator("en");
 
 const view = {
+  apiFormat: "chat-completions" as const,
   baseUrl: "https://example.com/v1", modelFast: "gpt-x-mini", modelStandard: "gpt-x", modelStrong: "gpt-x-pro",
   apiKeySet: true, apiKeyLast4: "1234", missing: [],
 };

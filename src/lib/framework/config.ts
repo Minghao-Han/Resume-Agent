@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { DEFAULT_LLM_API_FORMAT, llmApiFormatSchema, type LlmApiFormat } from "./llmFormat";
 import type { ModelTier } from "./types";
 
-export type LlmConfig = { baseUrl?: string; apiKey: string; models: Record<ModelTier, string> };
+export type LlmConfig = { baseUrl?: string; apiFormat?: LlmApiFormat; apiKey: string; models: Record<ModelTier, string> };
 export type LlmConfigResult = { ok: true; config: LlmConfig } | { ok: false; missing: string[] };
 export type AgentFlags = {
   maxConcurrency: number;
@@ -22,16 +23,18 @@ export function parseLlmConfig(source: Source): LlmConfigResult {
     LLM_MODEL_FAST: nonEmpty.safeParse(source.LLM_MODEL_FAST),
     LLM_MODEL_STANDARD: nonEmpty.safeParse(source.LLM_MODEL_STANDARD),
     LLM_MODEL_STRONG: nonEmpty.safeParse(source.LLM_MODEL_STRONG),
+    LLM_API_FORMAT: llmApiFormatSchema.safeParse(source.LLM_API_FORMAT?.trim() || DEFAULT_LLM_API_FORMAT),
   };
   // Key order of `fields` defines the order of the `missing` list.
   const missing = Object.entries(fields).filter(([, parsed]) => !parsed.success).map(([name]) => name);
-  const { LLM_API_KEY: key, LLM_MODEL_FAST: fast, LLM_MODEL_STANDARD: standard, LLM_MODEL_STRONG: strong } = fields;
-  if (!key.success || !fast.success || !standard.success || !strong.success) return { ok: false, missing };
+  const { LLM_API_KEY: key, LLM_MODEL_FAST: fast, LLM_MODEL_STANDARD: standard, LLM_MODEL_STRONG: strong, LLM_API_FORMAT: format } = fields;
+  if (!key.success || !fast.success || !standard.success || !strong.success || !format.success) return { ok: false, missing };
   const baseUrl = nonEmpty.safeParse(source.LLM_BASE_URL);
   return {
     ok: true,
     config: {
       ...(baseUrl.success ? { baseUrl: baseUrl.data } : {}),
+      ...(format.data !== DEFAULT_LLM_API_FORMAT ? { apiFormat: format.data } : {}),
       apiKey: key.data,
       models: { fast: fast.data, standard: standard.data, strong: strong.data },
     },

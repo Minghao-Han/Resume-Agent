@@ -31,6 +31,10 @@ export const settings: Messages["settings"] = {
     description: "The app splits its work across three models: a cheap one for simple steps, the best one for writing the resume.",
     loadFailedTitle: "Couldn't load the model settings",
     missingNotice: "Missing: {missing}. Fill these in and save before generating a resume.",
+    apiFormat: {
+      label: "API format",
+      hint: "Use Responses for GPT-6 tool calling or Chat Completions for compatible providers.",
+    },
     baseUrl: {
       label: "Base URL",
       hint: "An OpenAI-compatible endpoint, like https://example.com/v1. Leave empty to use OpenAI.",

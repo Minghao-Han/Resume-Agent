@@ -1,6 +1,6 @@
 import { inspect } from "node:util";
 import { describe, it, expect, vi } from "vitest";
-import { OpenAiLlmClient } from "./llm";
+import { ChatCompletionsAdapter } from "./chatCompletionsAdapter";
 
 const config = { apiKey: "k", models: { fast: "m-fast", standard: "m-std", strong: "m-strong" } };
 const reply = (message: Record<string, unknown>) => ({
@@ -12,10 +12,10 @@ const fakeApi = (response: unknown) => {
   return { create, api: { chat: { completions: { create } } } };
 };
 
-describe("OpenAiLlmClient", () => {
+describe("ChatCompletionsAdapter", () => {
   it("sends the model for the requested tier and the tools as functions", async () => {
     const { create, api } = fakeApi(reply({ content: "hi" }));
-    await new OpenAiLlmClient(config, api).complete({
+    await new ChatCompletionsAdapter(config, api).complete({
       tier: "fast",
       messages: [{ role: "user", content: "q" }],
       tools: [{ name: "echo", description: "d", parameters: { type: "object" } }],
@@ -33,7 +33,7 @@ describe("OpenAiLlmClient", () => {
         tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: '{"text":"a"}' } }],
       }),
     );
-    const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
+    const response = await new ChatCompletionsAdapter(config, api).complete({ tier: "fast", messages: [], tools: [] });
     expect(response).toEqual({
       text: "thinking",
       toolCalls: [{ id: "c1", name: "echo", args: { text: "a" } }],
@@ -49,7 +49,7 @@ describe("OpenAiLlmClient", () => {
         tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: "{oops" } }],
       }),
     );
-    const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
+    const response = await new ChatCompletionsAdapter(config, api).complete({ tier: "fast", messages: [], tools: [] });
     expect(response.toolCalls[0]).toMatchObject({
       id: "c1", name: "echo", args: undefined,
       argsError: { code: "TOOL_ARGUMENTS_NOT_JSON", params: { detail: expect.any(String) } },
@@ -58,7 +58,7 @@ describe("OpenAiLlmClient", () => {
 
   it("forces a specific tool when asked", async () => {
     const { create, api } = fakeApi(reply({ content: "" }));
-    await new OpenAiLlmClient(config, api).complete({ tier: "strong", messages: [], tools: [], forceTool: "submit_result" });
+    await new ChatCompletionsAdapter(config, api).complete({ tier: "strong", messages: [], tools: [], forceTool: "submit_result" });
     expect(create.mock.calls[0][0]).toMatchObject({
       tool_choice: { type: "function", function: { name: "submit_result" } },
     });
@@ -77,14 +77,14 @@ describe("OpenAiLlmClient", () => {
 
     it("retries the same request without the forced choice", async () => {
       const { create, api } = rejectingApi();
-      const response = await new OpenAiLlmClient(config, api).complete(forced);
+      const response = await new ChatCompletionsAdapter(config, api).complete(forced);
       expect(response.text).toBe("ok");
       expect(create.mock.calls[1][0]).not.toHaveProperty("tool_choice");
     });
 
     it("stops forcing for that model on later calls", async () => {
       const { create, api } = rejectingApi();
-      const client = new OpenAiLlmClient(config, api);
+      const client = new ChatCompletionsAdapter(config, api);
       await client.complete(forced);
       await client.complete(forced);
       expect(create).toHaveBeenCalledTimes(3);
@@ -92,7 +92,7 @@ describe("OpenAiLlmClient", () => {
 
     it("keeps forcing for the other models", async () => {
       const { create, api } = rejectingApi();
-      const client = new OpenAiLlmClient(config, api);
+      const client = new ChatCompletionsAdapter(config, api);
       await client.complete(forced);
       create.mockResolvedValueOnce(reply({ content: "" }));
       await client.complete({ ...forced, tier: "fast" });
@@ -101,7 +101,7 @@ describe("OpenAiLlmClient", () => {
 
     it("does not retry an unrelated error", async () => {
       const create = vi.fn().mockRejectedValue(new Error("401 invalid api key"));
-      const client = new OpenAiLlmClient(config, { chat: { completions: { create } } });
+      const client = new ChatCompletionsAdapter(config, { chat: { completions: { create } } });
       await expect(client.complete(forced)).rejects.toThrow("401");
       expect(create).toHaveBeenCalledTimes(1);
     });
@@ -109,7 +109,7 @@ describe("OpenAiLlmClient", () => {
 
   it("omits tools when empty and maps assistant and tool messages", async () => {
     const { create, api } = fakeApi(reply({ content: "ok" }));
-    await new OpenAiLlmClient(config, api).complete({
+    await new ChatCompletionsAdapter(config, api).complete({
       tier: "standard",
       messages: [
         { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "echo", args: undefined }] },
@@ -127,13 +127,13 @@ describe("OpenAiLlmClient", () => {
 
   it("defaults missing usage to zero tokens", async () => {
     const { api } = fakeApi({ choices: [{ message: { content: "x" } }] });
-    const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
+    const response = await new ChatCompletionsAdapter(config, api).complete({ tier: "fast", messages: [], tools: [] });
     expect(response).toMatchObject({ inputTokens: 0, outputTokens: 0 });
   });
 
   it("removes the API key from an error thrown by the API", async () => {
     const create = vi.fn().mockRejectedValue(new Error('Headers.append: "Bearer test-key-123" is an invalid header value.'));
-    const client = new OpenAiLlmClient({ ...config, apiKey: "test-key-123" }, { chat: { completions: { create } } });
+    const client = new ChatCompletionsAdapter({ ...config, apiKey: "test-key-123" }, { chat: { completions: { create } } });
     const error = await client.complete({ tier: "fast", messages: [], tools: [] }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe('Headers.append: "Bearer ***" is an invalid header value.');
@@ -142,14 +142,14 @@ describe("OpenAiLlmClient", () => {
   it("does not carry the API key along on a nested cause", async () => {
     const cause = new Error("invalid header: Bearer test-key-123");
     const create = vi.fn().mockRejectedValue(new Error("Connection error.", { cause }));
-    const client = new OpenAiLlmClient({ ...config, apiKey: "test-key-123" }, { chat: { completions: { create } } });
+    const client = new ChatCompletionsAdapter({ ...config, apiKey: "test-key-123" }, { chat: { completions: { create } } });
     const error = await client.complete({ tier: "fast", messages: [], tools: [] }).catch((e: unknown) => e);
     expect(inspect(error, { depth: 10 })).not.toContain("test-key-123");
   });
 
   it("throws a readable error when the reply does not match the completion format", async () => {
     const { api } = fakeApi({ choices: [] });
-    await expect(new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] }))
+    await expect(new ChatCompletionsAdapter(config, api).complete({ tier: "fast", messages: [], tools: [] }))
       .rejects.toMatchObject({ info: { code: "MODEL_REPLY_UNRECOGNIZED" } });
   });
 
@@ -157,7 +157,7 @@ describe("OpenAiLlmClient", () => {
     const { api } = fakeApi(
       reply({ content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: "" } }] }),
     );
-    const response = await new OpenAiLlmClient(config, api).complete({ tier: "fast", messages: [], tools: [] });
+    const response = await new ChatCompletionsAdapter(config, api).complete({ tier: "fast", messages: [], tools: [] });
     expect(response.toolCalls[0]).toEqual({ id: "c1", name: "echo", args: {} });
   });
 });

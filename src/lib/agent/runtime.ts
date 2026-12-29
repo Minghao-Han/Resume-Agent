@@ -3,7 +3,7 @@ import * as fsp from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import {
-  AgentRuntime, consoleSubscriber, EventBus, jsonlSubscriber, OpenAiLlmClient, PlanCache, SkillStore,
+  AgentRuntime, consoleSubscriber, EventBus, jsonlSubscriber, createLlmClient, PlanCache, SkillStore,
   type AgentFlags, type CacheFs, type EventSubscriber, type GeneratedSkillPolicy, type LlmClient, type LlmConfig,
   type SkillFs, type ToolRegistry,
 } from "@/lib/framework";
@@ -181,7 +181,7 @@ export function createRun(opts: {
   if (flags.logResultMap) bus.subscribe(jsonlSubscriber(paths.runLogDir, createAppendFile(disk)));
   for (const subscriber of subscribers) bus.subscribe(subscriber);
 
-  const baseLlm = opts.llm ?? new OpenAiLlmClient(config);
+  const baseLlm = opts.llm ?? createLlmClient(config);
   // One file per run, next to the event records; named by start time because the run id is not known yet.
   const llmLogPath = join(paths.runLogDir, `llm-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.jsonl`);
   const runtime = new AgentRuntime({

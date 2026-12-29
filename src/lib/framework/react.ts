@@ -3,7 +3,7 @@ import { englishErrorText, errorDetail, errorInfo, type ErrorInfo } from "../err
 import type { AgentEventType, EventBus } from "./events";
 import { HookChain, SUBMIT_RESULT, truncateHook, whitelistHook, type ToolCall, type ToolHook } from "./hooks";
 import { validatorFromJsonSchema } from "./jsonSchema";
-import type { LlmClient, LlmMessage, LlmResponse, LlmToolCall } from "./llm";
+import { assistantMessage, type LlmClient, type LlmMessage, type LlmResponse, type LlmToolCall } from "./llm";
 import type { StepSkill } from "./skill";
 import type { ToolContext, ToolRegistry } from "./tool";
 import { applyPinnedArgs, hidePinnedParams } from "./toolArgs";
@@ -167,7 +167,7 @@ async function runStep(turn: Turn, mode: StepMode): Promise<Outcome | null> {
   if (!response) return timedOut;
   if (response.text.trim()) turn.publish("AGENT_THINKING", { text: response.text });
   const { toolCalls } = response;
-  turn.messages.push({ role: "assistant", content: response.text, ...(toolCalls.length > 0 ? { toolCalls } : {}) });
+  turn.messages.push(assistantMessage(response));
   if (toolCalls.length === 0) {
     turn.messages.push({ role: "user", content: NO_TOOL_CALL_REMINDER });
     return null;

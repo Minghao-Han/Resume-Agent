@@ -1,5 +1,5 @@
 import { englishErrorText, errorInfo, type ErrorInfo } from "../errors";
-import type { LlmClient, LlmMessage } from "./llm";
+import { assistantMessage, type LlmClient, type LlmMessage } from "./llm";
 import type { LlmToolSpec, ModelTier, Usage } from "./types";
 
 /** Default number of attempts for planning and skill resolution. */
@@ -58,7 +58,7 @@ export async function callStructuredTool<T>(input: StructuredCallInput<T>): Prom
     }
 
     const feedback = formatProblems(tool.name, problems);
-    messages.push({ role: "assistant", content: response.text, toolCalls: response.toolCalls });
+    messages.push(assistantMessage(response));
     if (response.toolCalls.length === 0) {
       messages.push({ role: "user", content: feedback });
     } else {

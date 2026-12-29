@@ -31,6 +31,17 @@ describe("LlmSettingsStore", () => {
     expect(parseEnv(fs.content!)).toMatchObject({ LLM_API_KEY: "sk-secret-12345678", LLM_MODEL_FAST: "f2" });
   });
 
+  it("defaults old settings to Chat Completions and saves Responses without replacing the key", async () => {
+    const fs = memoryEnvFs(full);
+    const store = new LlmSettingsStore("/d/.env", fs, {});
+    expect((await store.view()).apiFormat).toBe("chat-completions");
+
+    expect(await store.save({ ...input, apiFormat: "responses" }))
+      .toMatchObject({ apiFormat: "responses", apiKeySet: true, missing: [] });
+    expect((await store.source()).LLM_API_FORMAT).toBe("responses");
+    expect((await store.save(input)).apiFormat).toBe("responses");
+  });
+
   it("keeps unrelated variables when saving", async () => {
     const fs = memoryEnvFs('DATABASE_URL="file:./dev.db"\n');
     await new LlmSettingsStore("/d/.env", fs, {}).save({ ...input, apiKey: "sk-new-key-0001" });
