@@ -11,6 +11,13 @@ describe("parseLlmConfig", () => {
     });
   });
 
+  it("accepts Responses and reports invalid API formats", () => {
+    expect(parseLlmConfig({ ...full, LLM_API_FORMAT: " responses " }))
+      .toMatchObject({ ok: true, config: { apiFormat: "responses" } });
+    expect(parseLlmConfig({ ...full, LLM_API_FORMAT: "response" }))
+      .toEqual({ ok: false, missing: ["LLM_API_FORMAT"] });
+  });
+
   it("lists every missing variable", () => {
     expect(parseLlmConfig({ LLM_MODEL_STANDARD: "s", LLM_MODEL_STRONG: "g" })).toEqual({
       ok: false,

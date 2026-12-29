@@ -9,7 +9,7 @@ function jsonRequest(method: string, body: unknown, contentType = "application/j
   });
 }
 
-const view = { baseUrl: "", modelFast: "f", modelStandard: "s", modelStrong: "g", apiKeySet: true, apiKeyLast4: "5678", missing: [] };
+const view = { apiFormat: "chat-completions" as const, baseUrl: "", modelFast: "f", modelStandard: "s", modelStrong: "g", apiKeySet: true, apiKeyLast4: "5678", missing: [] };
 const fullSource = { LLM_API_KEY: "sk-stored-key-9999", LLM_MODEL_FAST: "f", LLM_MODEL_STANDARD: "s", LLM_MODEL_STRONG: "g" };
 const reply = { text: "ok", toolCalls: [], inputTokens: 1, outputTokens: 1 };
 const lanRequest = (method: string) => new Request("http://192.168.1.20:3000/api/settings/llm", {

@@ -14,6 +14,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiGet, apiPost, apiPut } from "@/lib/apiClient";
+import { llmApiFormatSchema } from "@/lib/framework/llmFormat";
 import { HTML_LANG, LOCALE_NAMES, LOCALES } from "@/lib/i18n/locales";
 import { useReportDirty } from "@/lib/unsavedChanges";
 import type { LlmSettingsView } from "@/lib/settings/llmSettings";
@@ -167,7 +168,7 @@ export default function SettingsPage() {
       }
     }
 
-    const bind = (name: keyof SettingsForm) => ({
+    const bind = (name: Exclude<keyof SettingsForm, "apiFormat">) => ({
       value: current[name],
       disabled: saving,
       "aria-invalid": shownError(name) !== undefined,
@@ -185,6 +186,24 @@ export default function SettingsPage() {
           {saved.missing.length > 0 && (
             <p className="text-sm text-warning">{t("settings.llm.missingNotice", { missing: missingLabels(t, saved.missing) })}</p>
           )}
+          <Row
+            label={t("settings.llm.apiFormat.label")}
+            changed={changed.includes("apiFormat")}
+            hint={t("settings.llm.apiFormat.hint")}
+          >
+            <select
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-ring disabled:opacity-50"
+              value={current.apiFormat}
+              disabled={saving}
+              onChange={(event) => {
+                const parsed = llmApiFormatSchema.safeParse(event.target.value);
+                if (parsed.success) setForm((fields) => fields && { ...fields, apiFormat: parsed.data });
+              }}
+            >
+              <option value="chat-completions">Chat Completions</option>
+              <option value="responses">Responses</option>
+            </select>
+          </Row>
           <Row
             label={t("settings.llm.baseUrl.label")}
             changed={changed.includes("baseUrl")}
@@ -204,8 +223,10 @@ export default function SettingsPage() {
           </Row>
           <div className="grid gap-4 sm:grid-cols-3" aria-live="polite">
             {TIER_FIELDS.map(({ tier, field, label, hint }) => {
-              // A result describes the saved model name, so it is hidden once the field no longer shows that name.
-              const result = results.find((line) => line.tier === tier && line.model === current[field]);
+              // Show results only for the saved API and model.
+              const result = current.apiFormat === saved.apiFormat && current.baseUrl.trim() === saved.baseUrl
+                ? results.find((line) => line.tier === tier && line.model === current[field])
+                : undefined;
               return (
                 <Row
                   key={tier}

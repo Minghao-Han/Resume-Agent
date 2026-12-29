@@ -35,6 +35,10 @@ export const settings = {
     description: "应用用三档模型分工：简单的步骤用便宜的，写正文用最好的。",
     loadFailedTitle: "没读到模型设置",
     missingNotice: "还缺 {missing}。补全并保存后才能生成简历。",
+    apiFormat: {
+      label: "API 格式",
+      hint: "GPT-6 工具调用请选择 Responses，也可使用支持 Chat Completions 的服务。",
+    },
     baseUrl: {
       label: "接口地址",
       hint: "兼容 OpenAI 格式的接口，如 https://example.com/v1。留空则使用 OpenAI 官方地址。",

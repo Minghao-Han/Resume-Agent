@@ -4,10 +4,9 @@ export {
   parseAgentFlags, parseLlmConfig,
   type AgentFlags, type LlmConfig, type LlmConfigResult,
 } from "./config";
-export {
-  OpenAiLlmClient,
-  type ChatCompletionsApi, type LlmClient, type LlmMessage, type LlmRequest, type LlmResponse, type LlmToolCall,
-} from "./llm";
+export { ChatCompletionsAdapter as OpenAiLlmClient, type ChatCompletionsApi } from "./chatCompletionsAdapter";
+export { createLlmClient } from "./llmFactory";
+export type { LlmClient, LlmMessage, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
 export { defineTool, ToolRegistry, type Tool, type ToolAccess, type ToolContext } from "./tool";
 export {
   SkillStore,

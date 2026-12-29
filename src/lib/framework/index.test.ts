@@ -5,7 +5,7 @@ describe("framework public API", () => {
   it("exports the runtime facade and its building blocks", () => {
     expect(Object.keys(api).sort()).toEqual([
       "AgentRuntime", "EventBus", "HISTORY_LIMIT", "OpenAiLlmClient", "PlanCache", "SkillStore", "ToolRegistry",
-      "consoleSubscriber", "defineTool", "jsonlSubscriber", "parseAgentFlags", "parseLlmConfig",
+      "consoleSubscriber", "createLlmClient", "defineTool", "jsonlSubscriber", "parseAgentFlags", "parseLlmConfig",
     ]);
   });
 

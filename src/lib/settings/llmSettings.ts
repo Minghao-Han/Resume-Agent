@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseLlmConfig, type LlmClient, type LlmConfig, type ModelTier } from "@/lib/framework";
+import { DEFAULT_LLM_API_FORMAT, llmApiFormatSchema, type LlmApiFormat } from "@/lib/framework/llmFormat";
 import { AppError, errorDetail, errorInfo, type ErrorInfo } from "@/lib/errors";
 import { parseEnv, updateEnv } from "./envFile";
 
@@ -8,7 +9,7 @@ export interface EnvFileFs {
   write(path: string, content: string): Promise<void>; // owner-only (0600), atomic
 }
 
-export type LlmSettingsInput = { baseUrl: string; apiKey: string; modelFast: string; modelStandard: string; modelStrong: string };
+export type LlmSettingsInput = { apiFormat?: LlmApiFormat; baseUrl: string; apiKey: string; modelFast: string; modelStandard: string; modelStrong: string };
 
 // A quote or a control character (including a newline) would corrupt or inject lines into the env file.
 const safeText = z.string().trim().refine((value) => !/['\p{Cc}]/u.test(value));
@@ -23,6 +24,7 @@ const baseUrl = safeText.refine((value) => {
 const apiKey = safeText.refine((value) => !/\s/.test(value));
 
 export const llmSettingsInputSchema: z.ZodType<LlmSettingsInput> = z.object({
+  apiFormat: llmApiFormatSchema.optional(),
   baseUrl,
   apiKey,
   modelFast: safeText,
@@ -31,6 +33,7 @@ export const llmSettingsInputSchema: z.ZodType<LlmSettingsInput> = z.object({
 });
 
 export type LlmSettingsView = {
+  apiFormat: LlmApiFormat | null;
   baseUrl: string; modelFast: string; modelStandard: string; modelStrong: string;
   apiKeySet: boolean; apiKeyLast4: string; missing: string[];
 };
@@ -54,7 +57,9 @@ export class LlmSettingsStore {
     const source = await this.source();
     const key = (source.LLM_API_KEY ?? "").trim();
     const parsed = parseLlmConfig(source);
+    const format = llmApiFormatSchema.safeParse(source.LLM_API_FORMAT?.trim() || DEFAULT_LLM_API_FORMAT);
     return {
+      apiFormat: format.success ? format.data : null,
       baseUrl: (source.LLM_BASE_URL ?? "").trim(),
       modelFast: (source.LLM_MODEL_FAST ?? "").trim(),
       modelStandard: (source.LLM_MODEL_STANDARD ?? "").trim(),
@@ -72,6 +77,7 @@ export class LlmSettingsStore {
       LLM_MODEL_STANDARD: input.modelStandard,
       LLM_MODEL_STRONG: input.modelStrong,
     };
+    if (input.apiFormat !== undefined) updates.LLM_API_FORMAT = input.apiFormat;
     if (input.apiKey !== "") updates.LLM_API_KEY = input.apiKey;
     const content = (await this.fs.read(this.envPath)) ?? "";
     await this.fs.write(this.envPath, updateEnv(content, updates));

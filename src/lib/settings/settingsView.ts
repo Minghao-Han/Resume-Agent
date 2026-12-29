@@ -3,14 +3,16 @@
 import { z } from "zod";
 import { ApiError } from "@/lib/apiClient";
 import { errorInfoSchema, errorText } from "@/lib/errors";
+import { DEFAULT_LLM_API_FORMAT, llmApiFormatSchema, type LlmApiFormat } from "@/lib/framework/llmFormat";
 import type { ModelTier } from "@/lib/framework";
 import type { MessageKey, Translate } from "@/lib/i18n/translate";
 import type { DatabaseSettingsView } from "./databaseSettings";
 import type { LlmSettingsInput, LlmSettingsView, TierTestResult } from "./llmSettings";
 
-export type SettingsForm = LlmSettingsInput;
+export type SettingsForm = LlmSettingsInput & { apiFormat: LlmApiFormat };
 
-const viewSchema: z.ZodType<LlmSettingsView> = z.object({
+const viewSchema = z.object({
+  apiFormat: llmApiFormatSchema.nullable().default(DEFAULT_LLM_API_FORMAT),
   baseUrl: z.string(),
   modelFast: z.string(),
   modelStandard: z.string(),
@@ -64,6 +66,7 @@ export function keyPlaceholder(t: Translate, view: Pick<LlmSettingsView, "apiKey
 
 const MISSING_LABELS: Record<string, MessageKey> = {
   LLM_API_KEY: "settings.llm.apiKey.label",
+  LLM_API_FORMAT: "settings.llm.apiFormat.label",
   LLM_MODEL_FAST: "settings.llm.tiers.fast.label",
   LLM_MODEL_STANDARD: "settings.llm.tiers.standard.label",
   LLM_MODEL_STRONG: "settings.llm.tiers.strong.label",
@@ -76,12 +79,19 @@ export function missingLabels(t: Translate, missing: string[]): string {
 
 /** The form as loaded from the saved view; the key box always starts empty. */
 export function formFromView(view: LlmSettingsView): SettingsForm {
-  return { baseUrl: view.baseUrl, apiKey: "", modelFast: view.modelFast, modelStandard: view.modelStandard, modelStrong: view.modelStrong };
+  return {
+    apiFormat: view.apiFormat ?? DEFAULT_LLM_API_FORMAT,
+    baseUrl: view.baseUrl,
+    apiKey: "",
+    modelFast: view.modelFast,
+    modelStandard: view.modelStandard,
+    modelStrong: view.modelStrong,
+  };
 }
 
 /** Fields whose value differs from the saved view; any text in the key box counts as a change. */
 export function changedFields(form: SettingsForm, view: LlmSettingsView): (keyof SettingsForm)[] {
-  const saved = formFromView(view);
+  const saved = { ...formFromView(view), apiFormat: view.apiFormat };
   return (Object.keys(saved) as (keyof SettingsForm)[]).filter((field) => form[field] !== saved[field]);
 }
 
