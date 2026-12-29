@@ -152,7 +152,7 @@ sequenceDiagram
 脚本保存地址和令牌(需从本机发出):
 
 ```bash
-curl -X PUT http://localhost:3000/api/settings/database \
+curl -X PUT http://localhost:6235/api/settings/database \
   -H 'content-type: application/json' \
   -d '{"tursoUrl":"libsql://<db>-<org>.turso.io","authToken":"<令牌>"}'
 ```

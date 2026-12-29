@@ -17,7 +17,7 @@ npm install -g resume-agent
 resume-agent
 ```
 
-就这么简单。首次运行会自动创建 `~/.resume-agent/`（SQLite 数据库和保存的 PDF 都存在这里，跟你在哪个目录下敲这条命令无关）、自动应用数据库迁移、启动服务，并自动打开浏览器访问 `http://localhost:3000`。`Ctrl+C` 停止。想换端口/监听地址：`PORT=4000 HOST=0.0.0.0 resume-agent`。
+就这么简单。首次运行会自动创建 `~/.resume-agent/`（SQLite 数据库和保存的 PDF 都存在这里，跟你在哪个目录下敲这条命令无关）、自动应用数据库迁移、启动服务，并自动打开浏览器访问 `http://localhost:6235`。`Ctrl+C` 停止。想换端口/监听地址：`PORT=4000 HOST=0.0.0.0 resume-agent`。
 
 第一次打开后先到「设置」页填好模型配置——见下方"关于访问模型"。
 
@@ -39,7 +39,7 @@ npx prisma generate   # schema.prisma 有改动、或 src/generated/prisma/ 缺�
                        # （该目录已被 gitignore）请重新执行这一步
 
 # 4. 启动
-npm run dev        # 开发模式，http://localhost:3000
+npm run dev        # 开发模式，http://localhost:6235
 # 或
 npm run build && npm run start   # 生产模式，同样只在本机运行
 ```

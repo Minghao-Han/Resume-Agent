@@ -24,7 +24,7 @@ npm install -g resume-agent
 resume-agent
 ```
 
-首次运行会自动创建 `~/.resume-agent/`（SQLite 数据库和保存的 PDF 都存在这里，跟你在哪个目录下敲这条命令没有关系）、自动应用数据库迁移、启动服务，并自动在默认浏览器里打开 `http://localhost:3000`。`Ctrl+C` 停止。想换端口/监听地址：`PORT=4000 HOST=0.0.0.0 resume-agent`。
+首次运行会自动创建 `~/.resume-agent/`（SQLite 数据库和保存的 PDF 都存在这里，跟你在哪个目录下敲这条命令没有关系）、自动应用数据库迁移、启动服务，并自动在默认浏览器里打开 `http://localhost:6235`。`Ctrl+C` 停止。想换端口/监听地址：`PORT=4000 HOST=0.0.0.0 resume-agent`。
 
 第一次打开后,先到**「设置」**页填好模型配置(见下方"关于访问模型"),否则无法生成简历。
 
@@ -51,7 +51,7 @@ npm run dev
 npm run build && npm run start
 ```
 
-两种方式默认都监听 `http://localhost:3000`。
+两种方式默认都监听 `http://localhost:6235`。
 
 **关于访问模型**:应用里的所有 AI 功能(生成简历和生成后的对话修改、经历蒸馏、悬浮助手)都用「设置」页里配置的模型:任何兼容 OpenAI 接口的服务。在「设置」页填接口地址、API 密钥和快/中/强三档模型名,保存后点「测试连接」确认即可。不再需要本机的 Claude Code CLI。
 

@@ -22,13 +22,14 @@ const MIGRATIONS_DIR = path.join(PACKAGE_ROOT, 'prisma', 'migrations');
 // ambiguity from how different platforms/package managers lay out a global
 // install's working directory.
 const PRISMA_CONFIG_PATH = path.join(PACKAGE_ROOT, 'prisma.config.ts');
-const PACKAGE_VERSION = require(path.join(PACKAGE_ROOT, 'package.json')).version;
+const { version: PACKAGE_VERSION, config: PACKAGE_CONFIG } = require(path.join(PACKAGE_ROOT, 'package.json'));
 // Records the last migration folder name successfully applied by this CLI —
 // lets a normal launch skip spawning the Prisma CLI entirely when nothing
 // has changed. See runMigrations() for why this is safe.
 const MIGRATION_MARKER_NAME = '.last-migration';
 
-const PORT = process.env.PORT || '3000';
+const DEFAULT_PORT = String(PACKAGE_CONFIG.default_port);
+const PORT = process.env.PORT || DEFAULT_PORT;
 const HOST = process.env.HOST || 'localhost';
 
 function log(msg) {
@@ -381,7 +382,7 @@ async function main() {
         '  --help, -h      Print this help and exit',
         '',
         'Environment variables:',
-        '  PORT            Port to listen on (default 3000)',
+        `  PORT            Port to listen on (default ${DEFAULT_PORT})`,
         '  HOST            Host to bind to (default localhost)',
         '',
         'Database (optional, also read from ~/.resume-agent/.env):',
