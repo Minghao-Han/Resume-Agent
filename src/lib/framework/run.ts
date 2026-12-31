@@ -11,7 +11,7 @@ import { createPlan, PlanningError } from "./planner";
 import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskEnv } from "./react";
 import { ResolutionError, resolveSkills } from "./resolver";
 import { runSchedule, type ExecuteTask } from "./scheduler";
-import { buildTaskGuidance, findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
+import { findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
 import type { ToolRegistry } from "./tool";
 import { findToolArgProblems } from "./toolArgs";
 import type { ChatMessage, DepResult, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
@@ -146,7 +146,8 @@ export class AgentRuntime {
           taskIndex: SINGLE_TASK_INDEX,
           title: skill.name,
           skill,
-          guidance: buildTaskGuidance(skill, loaded.set),
+          guidance: skill.prompt,
+          knowledge: loaded.set.knowledge,
           instruction: skill.description,
           input,
           deps: [],
@@ -338,7 +339,8 @@ export class AgentRuntime {
           taskIndex: task.index,
           title: task.title,
           skill,
-          guidance: buildTaskGuidance(skill, skills),
+          guidance: skill.prompt,
+          knowledge: skills.knowledge,
           instruction: task.instruction,
           input: prepareTaskInput ? await prepareTaskInput(skill.name, deps) : input,
           deps,

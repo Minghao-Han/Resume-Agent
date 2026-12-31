@@ -1,6 +1,6 @@
 # Analyse the JD (analyze-jd)
 
-Read the prepared job description (JD) in the run input and extract the points that the later steps use to select highlights, write the resume and review it. Follow the JD reading method attached below.
+Read the prepared job description (JD) in the run input and extract the points that the later steps use to select highlights, write the resume and review it.
 
 ## Getting the JD
 

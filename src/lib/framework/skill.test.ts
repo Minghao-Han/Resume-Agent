@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   SkillStore,
   SkillLoadError,
-  buildTaskGuidance,
   findSkillProblems,
   type SkillFs,
   type StepSkill,
@@ -52,6 +51,14 @@ describe("SkillStore", () => {
   it("loads a step skill with its prompt", async () => {
     const set = await new SkillStore(["/builtin"], memoryFs(basicFiles())).load();
     expect(set.steps.get("analyze")).toMatchObject({ modelTier: "fast", prompt: "Do analysis.", generated: false });
+  });
+
+  it("loads knowledge metadata without reading the guide body", async () => {
+    const fs = memoryFs({ "/builtin/style/skill.json": knowledgeJson });
+    const { knowledge } = await new SkillStore(["/builtin"], fs).load();
+    expect(knowledge.get("style")?.description).toBe("Style guide");
+    fs.files["/builtin/style/SKILL.md"] = "Be brief.";
+    await expect(knowledge.get("style")?.readPrompt()).resolves.toBe("Be brief.");
   });
 
   it("applies defaults for omitted step fields", async () => {
@@ -192,16 +199,6 @@ describe("SkillStore", () => {
       output: { type: "object" }, toolArgs: { search: { columns: ["a"] } } });
     const fs = memoryFs({ "/builtin/lookup/skill.json": json, "/builtin/lookup/SKILL.md": "x" });
     expect((await new SkillStore(["/builtin"], fs).load()).steps.get("lookup")?.toolArgs).toEqual({ search: { columns: ["a"] } });
-  });
-});
-
-describe("buildTaskGuidance", () => {
-  it("builds a system prompt from the skill, its references and the framework suffix", async () => {
-    const set = await new SkillStore(["/builtin"], memoryFs(basicFiles())).load();
-    const prompt = buildTaskGuidance(set.steps.get("analyze")!, set);
-    expect(prompt).toContain("Do analysis.");
-    expect(prompt).toContain("## style\nBe brief.");
-    expect(prompt).not.toContain("When you are done");
   });
 });
 

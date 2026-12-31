@@ -3,9 +3,10 @@ import { englishErrorText, errorDetail, errorInfo, type ErrorInfo } from "../err
 import type { AgentEventType, EventBus } from "./events";
 import { HookChain, SUBMIT_RESULT, truncateHook, whitelistHook, type ToolCall, type ToolHook } from "./hooks";
 import { validatorFromJsonSchema } from "./jsonSchema";
+import { createKnowledgeTool } from "./knowledgeTool";
 import { assistantMessage, FRAMEWORK_SYSTEM_PROMPT, type LlmClient, type LlmMessage, type LlmResponse, type LlmSession, type LlmToolCall } from "./llm";
-import type { StepSkill } from "./skill";
-import type { ToolContext, ToolRegistry } from "./tool";
+import type { SkillSet, StepSkill } from "./skill";
+import { ToolRegistry, type ToolContext } from "./tool";
 import { applyPinnedArgs, hidePinnedParams } from "./toolArgs";
 import type { ChatMessage, DepResult, LlmToolSpec, TaskResult } from "./types";
 import { wrapError } from "./wrapError";
@@ -14,7 +15,7 @@ export const DEFAULT_TASK_TIMEOUT_MS = 300000;
 
 export type TaskRequest = {
   runId: string; taskIndex: number; title: string;
-  skill: StepSkill; guidance: string; instruction: string;
+  skill: StepSkill; guidance: string; instruction: string; knowledge?: SkillSet["knowledge"];
   input: unknown; deps: DepResult[]; history?: ChatMessage[];
 };
 export type TaskEnv = {
@@ -94,8 +95,8 @@ function submitResultSpec(skill: StepSkill): LlmToolSpec {
   return { name: SUBMIT_RESULT, description: "Submit the final result of this task.", parameters: skill.output };
 }
 
-function buildToolSpecs(skill: StepSkill, tools: ToolRegistry): LlmToolSpec[] {
-  const specs = tools.specs(skill.tools).map((spec) => hidePinnedParams(spec, skill.toolArgs?.[spec.name]));
+function buildToolSpecs(skill: StepSkill, tools: ToolRegistry, names: string[]): LlmToolSpec[] {
+  const specs = tools.specs(names).map((spec) => hidePinnedParams(spec, skill.toolArgs?.[spec.name]));
   return [...specs, submitResultSpec(skill)];
 }
 
@@ -200,13 +201,25 @@ async function runLoop(turn: Omit<Turn, "messages" | "validateOutput" | "ctx">):
   const { request, env } = turn;
   const { skill } = request;
   try {
+    const reader = createKnowledgeTool(skill.references, request.knowledge);
+    let tools = env.tools;
+    let names = skill.tools;
+    if (reader) {
+      tools = new ToolRegistry();
+      for (const tool of env.tools.list()) {
+        if (tool.name !== reader.name) tools.register(tool);
+      }
+      tools.register(reader);
+      names = [...new Set([...names, reader.name])];
+    }
     const full: Turn = {
       ...turn,
+      env: { ...env, tools },
       messages: buildMessages(request),
       ctx: { runId: request.runId, taskIndex: request.taskIndex, input: request.input },
       validateOutput: validatorFromJsonSchema(skill.output),
     };
-    const normal: StepMode = { specs: buildToolSpecs(skill, env.tools), hooks: makeHooks(skill.tools, env.extraHooks) };
+    const normal: StepMode = { specs: buildToolSpecs(skill, tools, names), hooks: makeHooks(names, env.extraHooks) };
     for (let step = 0; step < skill.maxSteps; step++) {
       const outcome = await runStep(full, normal);
       if (outcome) return outcome;

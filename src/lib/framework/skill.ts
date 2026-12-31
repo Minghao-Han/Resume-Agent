@@ -13,7 +13,7 @@ export type StepSkill = {
   toolArgs?: Record<string, Record<string, unknown>>;
 };
 export type PlanSkill = { kind: "plan"; name: string; outputSkill: string; prompt: string };
-export type KnowledgeSkill = { kind: "knowledge"; name: string; description: string; prompt: string };
+export type KnowledgeSkill = { kind: "knowledge"; name: string; description: string; readPrompt(): Promise<string> };
 export type PlanningSkill = { kind: "planning"; name: string; prompt: string };
 export type SkillSet = {
   planning: PlanningSkill | null;
@@ -120,15 +120,14 @@ export class SkillStore {
     if (!parsed.success) {
       throw new SkillLoadError("SKILL_CONFIG_INVALID", { path: configPath, detail: parsed.error.message });
     }
-    const promptPath = `${dir}/${PROMPT_FILE}`;
-    let prompt: string;
-    try {
-      prompt = await this.fs.readFile(promptPath);
-    } catch (e) {
-      throw new SkillLoadError("SKILL_PROMPT_UNREADABLE", { path: promptPath, detail: errorDetail(e) });
-    }
     const config = parsed.data;
     if (humanNames?.has(config.name)) return; // human skills win
+    const readPrompt = () => this.readPrompt(`${dir}/${PROMPT_FILE}`);
+    if (config.kind === "knowledge") {
+      set.knowledge.set(config.name, { ...config, readPrompt });
+      return;
+    }
+    const prompt = await readPrompt();
     switch (config.kind) {
       case "step":
         set.steps.set(config.name, { ...config, generated: generated || config.generated, prompt });
@@ -136,23 +135,19 @@ export class SkillStore {
       case "plan":
         set.plans.set(config.name, { ...config, prompt });
         break;
-      case "knowledge":
-        set.knowledge.set(config.name, { ...config, prompt });
-        break;
       case "planning":
         set.planning = { ...config, prompt };
         break;
     }
   }
-}
 
-export function buildTaskGuidance(step: StepSkill, set: SkillSet): string {
-  const parts = [step.prompt];
-  for (const ref of step.references) {
-    const knowledge = set.knowledge.get(ref);
-    if (knowledge) parts.push(`## ${knowledge.name}\n${knowledge.prompt}`);
+  private async readPrompt(path: string): Promise<string> {
+    try {
+      return await this.fs.readFile(path);
+    } catch (e) {
+      throw new SkillLoadError("SKILL_PROMPT_UNREADABLE", { path, detail: errorDetail(e) });
+    }
   }
-  return parts.join("\n\n");
 }
 
 export type OutputSchemaProblem = { kind: "notObject" } | { kind: "invalid"; detail: string };

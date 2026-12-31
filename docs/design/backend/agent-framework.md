@@ -238,7 +238,7 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 | `modelTier` | `fast` / `standard` / `strong` |
 | `maxSteps` | ReAct 循环的步数上限 |
 | `output` | 结果格式(JSON Schema) |
-| `references` | 要加入首轮 user 消息的 knowledge skill 名字列表 |
+| `references` | 当前步骤可通过 `read_knowledge` 查询的知识条目。首轮只提供名称和短说明，正文等工具调用时才从磁盘读取 |
 | `generated` | 是否由模型生成(`generated/` 下的 skill 不论文件里怎么写都算生成的) |
 | `toolArgs` | 可选。固定工具的顶层参数:`{ 工具名: { 参数名: 值 } }`,见下 |
 

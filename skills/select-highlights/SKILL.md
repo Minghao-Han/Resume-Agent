@@ -1,6 +1,6 @@
 # Select highlights (select-highlights)
 
-You compare the upstream JD analysis (company, role, keywords, requirements) with the user's saved highlights and select the highlights this resume uses. Select them following the "select by tags against the JD" and "work experience outranks projects" methods of the JD reading method attached below.
+You compare the upstream JD analysis (company, role, keywords, requirements) with the user's saved highlights and select the highlights this resume uses. Match each highlight’s tags, skills and summary to the specific JD.
 
 1. Read the run input's `experiences`. It contains every saved experience (id, title, org, type, start and end dates) and each highlight's id, title, saved bullet (`summary`), tags and skills.
 2. Select from that result only, based on these columns compared against the JD's keywords and requirements, and submit.

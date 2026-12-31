@@ -70,7 +70,7 @@ function plan(n: number): Plan {
 
 const input: ResolveInput = {
   plan: plan(2),
-  skills: skillSet([step("read-jd"), step("write")], [{ kind: "knowledge", name: "tone", description: "d", prompt: "p" }]),
+  skills: skillSet([step("read-jd"), step("write")], [{ kind: "knowledge", name: "tone", description: "d", readPrompt: async () => "p" }]),
   tools: [readTool("fetch_url"), writeTool("update_db")],
   outputSkill: "write",
 };
