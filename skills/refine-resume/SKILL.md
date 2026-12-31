@@ -19,6 +19,8 @@ You revise an already generated resume according to the user's change request. T
 
 ## Constraints
 
+- Inspect the compile result’s layout diagnostics before submitting. For a suspected overlap, inspect the named text and divider or neighboring text and revise the relevant layout if needed. Use the reported page-start text and likely cause to localize an overflow edit. The last-page physical gap includes the bottom margin. An unknown result provides no evidence for changing the draft.
+
 - Steps are limited: before each compile, make every change planned for this round in one go.
 - When you are close to the step limit and the target is still not fully met, submit the ID of the best compiled draft and say in `explanation` what is still missing. If no draft compiled, submit the last attempted draft ID and name the errors in `explanation`.
 - Use only the user data returned by the tools and the content already in the current source: never fabricate experiences, companies, roles, numbers, dates, skills, links or contact details. When the user asks to add facts that are not in the user data, do not write them; explain this in `explanation`.

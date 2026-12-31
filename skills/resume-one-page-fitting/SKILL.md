@@ -1,6 +1,6 @@
 # One-Page Fitting
 
-Use the compiler's page count as the first gate. Aim for a single page and fill ratio 0.97–1.00 for initial generation, or at least 0.90 for refinement. Respect the user's requested edits first. Keep the best compiled draft ID as you work. A missing ratio is unknown. Preserve page dimensions and margins.
+Use the compiler's page count as the first gate. In initial generation, submit a readable single-page draft as soon as `fillRatio >= 0.95`, or when `remainingLines <= 4` and the ratio is at least 0.92. In refinement, aim for a single page and at least 0.90, keeping the user's requested edits first. A missing ratio is unknown. Preserve page dimensions and margins.
 
 ## Overflow
 
@@ -9,8 +9,8 @@ Use the compiler's page count as the first gate. Aim for a single page and fill 
 
 ## Underfill
 
-- Near the target, try slight font or spacing changes within the template. Avoid blank filler.
+- Keep the best successful draft ID. If a filling attempt puts it back on two pages, submit the previous readable single-page draft. Avoid blank filler.
 - With more room, deepen a relevant entry before adding another. Prefer evidence for an uncovered JD requirement. When needed, call `list_supplementary_highlights` once with IDs already used and reuse its saved bullets directly.
-- If the tool reports `layoutFittingTried`, it already attempted small paragraph-spacing variants. For initial generation, a compiled single page at 0.95 or above after those trials is a reasonable stopping point unless a substantive content fix remains.
+- If the tool reports `layoutFittingTried`, it already attempted small paragraph-spacing variants. Use content changes only when there is room for meaningful, relevant material.
 
 Use the best successful draft when further changes would hurt clarity or relevance. Explain remaining fit or compile issues briefly. If no draft compiled, submit the last attempted draft and report its errors.

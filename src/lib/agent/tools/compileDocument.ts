@@ -11,6 +11,8 @@ export function createCompileDocumentTool(engine: TypstEngine): Tool<{ format: "
       "compile), pageCount, fillRatio (content height divided by page height; above 1 means the content overflows " +
       "the page), charCount (body characters), and remainingLines and remainingChars (estimated capacity on the " +
       "first page in whole additional body lines and the characters they can hold, or null when unknown). " +
+      "remainingPt estimates usable first-page space. layout reports last-page space to the physical bottom (including margin), " +
+      "page break locations and likely causes, and possible text/text or text/rule overlaps. Unknown means insufficient evidence. " +
       "When the automatic fixes changed the source, it also returns " +
       "sanitizedSource (the fixed source): use that from then on. Without sanitizedSource, the source you sent " +
       "was compiled unchanged.",

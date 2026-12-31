@@ -37,6 +37,8 @@ export function createResumeDrafts(engine: TypstEngine) {
       "For subsequent revisions send draftId and patch. Returns draftId, pageCount, fillRatio and errors without the source. " +
       "Also returns remainingLines and remainingChars, the estimated extra body lines and characters they can hold " +
       "on the first page, or null when unknown. " +
+      "remainingPt estimates usable first-page space. layout reports last-page space to the physical bottom (including margin), " +
+      "page break locations and likely causes, and possible text/text or text/rule overlaps. Unknown means insufficient evidence. " +
       "Initial generation can try small layout adjustments locally and reports layoutFittingTried when it does. " +
       "Patch the text you authored; compiler fixes are applied separately.",
     inputSchema: draftInput,

@@ -13,7 +13,7 @@ const engine = (over: Partial<TypstEngine> = {}): TypstEngine => ({
 
 describe("checkDocument", () => {
   it("reports page count and how full the page is", async () => {
-    expect(await checkDocument("= Resume", engine())).toEqual({
+    expect(await checkDocument("= Resume", engine())).toMatchObject({
       ok: true, errors: [], pageCount: 1, fillRatio: 0.91, charCount: 8,
       remainingLines: 5, remainingChars: 340,
     });
@@ -62,5 +62,22 @@ describe("checkDocument", () => {
   it("returns the fixed source when the automatic fixes change it", async () => {
     const check = await checkDocument("**bold** costs $800", engine());
     expect(check.sanitizedSource).toBe(sanitizeGeneratedTypst("**bold** costs $800"));
+  });
+
+  it("fixes the affected basic-resume headings once and preserves custom heading transforms", async () => {
+    const preamble = '#import "@preview/basic-resume:0.2.9": *\n#show: resume.with()\n';
+    const body = "== Work Experience\nExample role\n== Skills\nExample skill";
+    const source = preamble + "#show heading.where(level: 2): set block(below: 0.45em)\n" + body;
+    const check = await checkDocument(source, engine());
+    const fixed = check.sanitizedSource!;
+    expect(fixed).toContain("#v(0pt)\n  #line(length: 100%, stroke: 1pt)");
+    expect(fixed).toContain("set block(below: 0.45em)");
+    expect(fixed.endsWith(body)).toBe(true);
+    expect(sanitizeGeneratedTypst(fixed)).toBe(fixed);
+
+    const custom = preamble + "#show heading.where(level: 2): it => strong(it.body)\n" + body;
+    expect(sanitizeGeneratedTypst(custom)).toBe(custom);
+    const differentVersion = source.replace("0.2.9", "0.3.0");
+    expect(sanitizeGeneratedTypst(differentVersion)).toBe(differentVersion);
   });
 });

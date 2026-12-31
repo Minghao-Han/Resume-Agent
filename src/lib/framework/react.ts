@@ -3,7 +3,7 @@ import { englishErrorText, errorDetail, errorInfo, type ErrorInfo } from "../err
 import type { AgentEventType, EventBus } from "./events";
 import { HookChain, SUBMIT_RESULT, truncateHook, whitelistHook, type ToolCall, type ToolHook } from "./hooks";
 import { validatorFromJsonSchema } from "./jsonSchema";
-import { createKnowledgeTool } from "./knowledgeTool";
+import { createKnowledgeTool, readReferencedGuides } from "./knowledgeTool";
 import { assistantMessage, FRAMEWORK_SYSTEM_PROMPT, type LlmClient, type LlmMessage, type LlmResponse, type LlmSession, type LlmToolCall } from "./llm";
 import type { SkillSet, StepSkill } from "./skill";
 import { ToolRegistry, type ToolContext } from "./tool";
@@ -74,9 +74,10 @@ function projectInput(input: unknown, fields: readonly string[] | undefined): un
   return Object.fromEntries(fields.filter((field) => Object.hasOwn(values, field)).map((field) => [field, values[field]]));
 }
 
-function buildMessages(request: TaskRequest): LlmMessage[] {
+function buildMessages(request: TaskRequest, guides: string): LlmMessage[] {
   const guidance = [
     `Task guidance:\n${request.guidance}`,
+    ...(guides ? [`Reference guides:\n${guides}`] : []),
     "Before each tool call, first explain in one or two sentences why you are making it.",
   ].join("\n\n");
   const task = [
@@ -201,7 +202,8 @@ async function runLoop(turn: Omit<Turn, "messages" | "validateOutput" | "ctx">):
   const { request, env } = turn;
   const { skill } = request;
   try {
-    const reader = createKnowledgeTool(skill.references, request.knowledge);
+    const guides = skill.inlineKnowledge ? await readReferencedGuides(skill.references, request.knowledge) : "";
+    const reader = skill.inlineKnowledge ? undefined : createKnowledgeTool(skill.references, request.knowledge);
     let tools = env.tools;
     let names = skill.tools;
     if (reader) {
@@ -215,7 +217,7 @@ async function runLoop(turn: Omit<Turn, "messages" | "validateOutput" | "ctx">):
     const full: Turn = {
       ...turn,
       env: { ...env, tools },
-      messages: buildMessages(request),
+      messages: buildMessages(request, guides),
       ctx: { runId: request.runId, taskIndex: request.taskIndex, input: request.input },
       validateOutput: validatorFromJsonSchema(skill.output),
     };

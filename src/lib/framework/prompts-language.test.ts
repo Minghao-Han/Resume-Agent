@@ -126,6 +126,7 @@ function script(): LlmResponse[] {
     res([]),
     res([tc("submit_result", { notes: "Three notes." })]),
     // task 2
+    res([tc("read_knowledge", { names: ["style"] })]),
     res([tc("submit_result", { doc: "The document." })]),
   ];
 }
@@ -146,7 +147,7 @@ describe("prompts sent to the model", () => {
 
     const result = await runtime.runPlan("flow", { topic: "An English topic." });
     expect(result).toMatchObject({ status: "succeeded", output: { doc: "The document." } });
-    expect(llm.requests).toHaveLength(11);
+    expect(llm.requests).toHaveLength(12);
 
     const sent = llm.requests.map((r) => JSON.stringify({ messages: r.messages, tools: r.tools }));
     const all = sent.join("\n");

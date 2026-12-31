@@ -1,3 +1,4 @@
+import { inspectLayout } from "./layoutDiagnostics";
 import { sanitizeGeneratedTypst } from "./typstOutput";
 
 export type BodyTypography = { linePitchPt: number; charsPerLine: number };
@@ -17,6 +18,7 @@ export type TypstEngine = {
 export type DocumentCheck = {
   ok: boolean; errors: string[]; pageCount: number | null; fillRatio: number | null;
   remainingLines: number | null; remainingChars: number | null;
+  remainingPt?: number | null; layout?: ReturnType<typeof inspectLayout>;
   charCount: number | null; sanitizedSource?: string;
 };
 
@@ -54,6 +56,8 @@ export async function checkDocument(source: string, engine: TypstEngine): Promis
     const capacity = await estimateCapacity(sanitizedSource, svg, engine, pageCount, hasHeight ? pageHeight - autoHeight : null);
     return {
       ok: true, errors: [], pageCount, fillRatio, ...capacity,
+      remainingPt: pageCount > 1 ? 0 : hasHeight ? Math.max(0, Math.round(pageHeight - autoHeight)) : null,
+      layout: inspectLayout(sanitizedSource, svg, pageHeight, autoHeight),
       charCount: engine.countBodyChars(sanitizedSource), ...changed(source, sanitizedSource),
     };
   } catch (err) {

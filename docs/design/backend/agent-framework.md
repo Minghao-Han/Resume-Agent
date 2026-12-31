@@ -239,6 +239,7 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 | `maxSteps` | ReAct 循环的步数上限 |
 | `output` | 结果格式(JSON Schema) |
 | `references` | 当前步骤可通过 `read_knowledge` 查询的知识条目。首轮只提供名称和短说明，正文等工具调用时才从磁盘读取 |
+| `inlineKnowledge` | 可选。启用时框架在首轮直接附上 `references` 的正文，该步骤无需调用 `read_knowledge` |
 | `generated` | 是否由模型生成(`generated/` 下的 skill 不论文件里怎么写都算生成的) |
 | `toolArgs` | 可选。固定工具的顶层参数:`{ 工具名: { 参数名: 值 } }`,见下 |
 
@@ -785,7 +786,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | `analyze-jd` | fast | 3 | 无 | 无 | `company`、`role`、`keywords[]`、`requirements[]` | `resume-jd-reading` |
 | `select-highlights` | standard | 4 | 无 | 无 | `selections[]` | `resume-jd-reading` |
-| `generate-resume` | strong | 12 | `compile_resume_draft`、`list_supplementary_highlights` | 无 | `draftId`、`company`、`role`、`explanation` | `resume-typst-writing`、`resume-bullet-writing`、`resume-one-page-fitting` |
+| `generate-resume` | strong | 7 | `compile_resume_draft`、`list_supplementary_highlights` | 无 | `draftId`、`company`、`role`、`explanation` | 首轮载入 `resume-typst-writing`、`resume-one-page-fitting` |
 | `review-resume` | fast | 3 | 无 | 无 | `issues[]` | 无 |
 | `refine-resume` | strong | 12 | 生成工具再加 `get_template`、`get_highlights` | 亮点列固定为标题、已保存的 bullet、标签和技能，模板不预填个人信息 | 同 `generate-resume` | 同 `generate-resume` |
 
