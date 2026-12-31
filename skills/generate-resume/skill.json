@@ -1,23 +1,21 @@
 {
   "kind": "step",
   "name": "generate-resume",
-  "description": "Generate a complete, compilable Typst resume with the template in the run input, from the JD analysis and the selected highlights, and submit the source and a short explanation once the compile check passes.",
-  "tools": ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"],
+  "description": "Generate a complete, compilable Typst resume from the template, JD analysis and selected highlights. Fit the draft using compile measurements and submit the best compiled source with a short explanation.",
+  "tools": ["compile_resume_draft", "list_supplementary_highlights"],
   "modelTier": "strong",
   "maxSteps": 12,
+  "inputFields": ["profile", "templateSource", "highlights", "missingHighlightIds", "language"],
   "references": ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"],
-  "toolArgs": {
-    "get_highlights": { "fields": ["title", "resumeBullet", "tags", "skills"] }
-  },
   "output": {
     "type": "object",
     "properties": {
-      "typstSource": { "type": "string", "description": "The complete Typst source last compiled: the sanitizedSource of the last compile_document when it returned one, otherwise the source sent to it" },
+      "draftId": { "type": "string", "description": "ID returned by compile_resume_draft for the best draft" },
       "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
       "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
       "explanation": { "type": "string", "description": "2 to 4 sentences, in the language named by the run input's `language` when there is no user message, on what this resume highlights, what trade-offs were made, and the placeholders the user needs to fill in or unresolved compile errors" }
     },
-    "required": ["typstSource", "company", "role", "explanation"],
+    "required": ["draftId", "company", "role", "explanation"],
     "additionalProperties": false
   }
 }

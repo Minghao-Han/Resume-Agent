@@ -20,12 +20,13 @@ const load = () => new SkillStore([skillsDir], createSkillFs()).load();
 const SAVED_BULLET_SENTENCE =
   "For each bullet, use the highlight's resumeBullet exactly as get_highlights returns it: the only change allowed is light rewording toward the JD's terms, and never add content that is not in resumeBullet.";
 
-const WRITING_TOOLS = ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"];
+const WRITING_TOOLS = ["compile_resume_draft", "list_supplementary_highlights"];
+const REFINE_TOOLS = ["get_template", "get_highlights", ...WRITING_TOOLS];
 
 const NOT_A_JD_SUBMISSION = '`{"company": "", "role": "", "keywords": [], "requirements": []}`';
 
 const SUPPLEMENTARY_RULE =
-  "Call `list_supplementary_highlights` only when a compile result shows the document is under-filled according to the length requirements given in this system prompt; never call it in any other situation.";
+  "Call `list_supplementary_highlights` only when a compile result shows the document is under-filled according to the length requirements given in the task guidance; never call it in any other situation.";
 
 const KEEP_BULLET_SENTENCE =
   "Set `resumeBullet` to the bullet's text copied character for character: remove only the leading list marker and the whitespace around the text, and join an item that was hard-wrapped across several lines back into one line with single spaces; change nothing else.";
@@ -60,7 +61,7 @@ function firstLine(prompt: string): string {
 
 /**
  * Answers the first calls in order (planning, resolution); after that, by the step skill whose
- * prompt's first line appears in the request's system message (tasks may run concurrently).
+ * prompt's first line appears in the request's initial user message (tasks may run concurrently).
  */
 function scriptedLlm(ordered: LlmResponse[], bySkill: Record<string, LlmResponse>, set: SkillSet): ScriptedLlm {
   const offered = new Map<string, string[]>();
@@ -68,11 +69,24 @@ function scriptedLlm(ordered: LlmResponse[], bySkill: Record<string, LlmResponse
   return {
     async complete(request: LlmRequest) {
       if (next < ordered.length) return ordered[next++];
-      const system = request.messages.find((m) => m.role === "system")?.content ?? "";
-      const matches = Object.keys(bySkill).filter((name) => system.includes(firstLine(set.steps.get(name)!.prompt)));
+      const guidance = request.messages.find((m) => m.role === "user")?.content ?? "";
+      const matches = Object.keys(bySkill).filter((name) => guidance.includes(firstLine(set.steps.get(name)!.prompt)));
       if (matches.length !== 1) throw new Error(`cannot tell which skill is asking: ${matches.join(", ")}`);
-      offered.set(matches[0], request.tools.map((t) => t.name));
-      return bySkill[matches[0]];
+      const skill = matches[0];
+      offered.set(skill, request.tools.map((t) => t.name));
+      if (skill === "generate-resume" || skill === "refine-resume") {
+        const compile = request.messages.find((message) => message.role === "tool" && message.toolCallId === "compile_resume_draft-1");
+        if (compile?.role !== "tool") {
+          const body = skill === "generate-resume"
+            ? ["*** Add File: resume.typ", "+" + resume.typstSource]
+            : ["*** Update File: resume.typ", "@@", "-= Old", "+" + resume.typstSource];
+          const patch = ["*** Begin Patch", ...body, "*** End Patch"].join("\n");
+          return call("compile_resume_draft", { patch });
+        }
+        const { draftId } = JSON.parse(compile.content);
+        return submit({ draftId, company: resume.company, role: resume.role, explanation: resume.explanation });
+      }
+      return bySkill[skill];
     },
     toolsOfferedTo: (skill) => offered.get(skill) ?? [],
   };
@@ -113,8 +127,9 @@ function fakeToolDeps(): ResumeToolDeps {
 
 /** A resume run, built as the app builds it: the resume registry, and every skill but the assistant's. */
 function makeRuntime(llm: LlmClient): AgentRuntime {
+  const tools = buildResumeTools(fakeToolDeps());
   return new AgentRuntime({
-    llm, tools: buildResumeTools(fakeToolDeps()),
+    llm, tools, resolveSubmission: tools.resolveSubmission,
     skillStore: new SkillStore([skillsDir], withoutSkill(ASSISTANT_SKILL)(createSkillFs(), [skillsDir])),
     planCache: new PlanCache("/cache", memoryCacheFs()), bus: new EventBus({ capacity: 1000 }),
     flags: { maxConcurrency: 3, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 },
@@ -158,12 +173,12 @@ describe("built-in skills", () => {
   });
 
   it.each([
-    ["analyze-jd", "fast", 3, ["fetch_url"], ["resume-jd-reading"]],
-    ["select-highlights", "standard", 4, ["list_experiences"], ["resume-jd-reading"]],
+    ["analyze-jd", "fast", 3, [], ["resume-jd-reading"]],
+    ["select-highlights", "standard", 4, [], ["resume-jd-reading"]],
     ["generate-resume", "strong", 12, WRITING_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
-    ["review-resume", "fast", 3, ["get_template"], ["resume-typst-writing"]],
-    ["refine-resume", "strong", 12, WRITING_TOOLS,
+    ["review-resume", "fast", 3, [], []],
+    ["refine-resume", "strong", 12, REFINE_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
     ["extract-highlights", "strong", 3, [], ["resume-highlight-extraction", "star-q-extraction", "resume-bullet-writing"]],
   ])("configures %s as designed", async (name, modelTier, maxSteps, tools, references) => {
@@ -176,18 +191,18 @@ describe("built-in skills", () => {
     });
   });
 
-  it.each(["generate-resume", "refine-resume"])("pins the highlight columns of %s to the saved bullet", async (name) => {
-    expect((await load()).steps.get(name)!.toolArgs).toEqual({
+  it("pins the refinement highlight columns to the saved bullet", async () => {
+    expect((await load()).steps.get("refine-resume")!.toolArgs).toMatchObject({
       get_highlights: { fields: ["title", "resumeBullet", "tags", "skills"] },
     });
   });
 
   it.each(["generate-resume", "refine-resume"])("tells %s to use the saved bullet as written", async (name) => {
-    expect((await load()).steps.get(name)!.prompt).toContain(SAVED_BULLET_SENTENCE);
+    expect((await load()).steps.get(name)!.prompt).toContain(name === "generate-resume" ? SAVED_BULLET_SENTENCE.replace("as get_highlights returns it", "as provided in the run input") : SAVED_BULLET_SENTENCE);
   });
 
-  it("pins no tool arguments on review-resume", async () => {
-    expect((await load()).steps.get("review-resume")!.toolArgs).toBeUndefined();
+  it("keeps personal values out of a template fetched during refinement", async () => {
+    expect((await load()).steps.get("refine-resume")!.toolArgs).toMatchObject({ get_template: { prefillPersonalFields: false } });
   });
 
   it("no longer ships the survey-experiences step", async () => {
@@ -203,10 +218,9 @@ describe("built-in skills", () => {
     expect(prompt.match(/^\d+\. /gm)).toEqual(["1. ", "2. ", "3. ", "4. "]);
   });
 
-  it("tells analyze-jd to fetch a link exactly once and to call no tool for pasted text", async () => {
+  it("tells analyze-jd to read the prepared JD text", async () => {
     const prompt = (await load()).steps.get("analyze-jd")!.prompt;
-    expect(prompt).toContain("call `fetch_url` exactly once");
-    expect(prompt).toMatch(/When `jdIsUrl` is false.*do not call any tool/);
+    expect(prompt).toContain("The app has already resolved any submitted URL");
   });
 
   it("makes analyze-jd's role a required non-empty string, so an empty role fails the output schema", async () => {
@@ -222,8 +236,8 @@ describe("built-in skills", () => {
     expect((await load()).steps.get(name)!.prompt).toContain(SUPPLEMENTARY_RULE);
   });
 
-  it("tells select-highlights to list the experiences exactly once before selecting", async () => {
-    expect((await load()).steps.get("select-highlights")!.prompt).toContain("call `list_experiences` exactly once");
+  it("tells select-highlights to use the prepared experiences", async () => {
+    expect((await load()).steps.get("select-highlights")!.prompt).toContain("Read the run input's `experiences`");
   });
 
   it("narrows review-resume to conformance with the template", async () => {
@@ -324,7 +338,8 @@ describe("built-in skills", () => {
     const [planning, resolution, ...tasks] = requests.map(lastUserText);
     expect(planning).toContain(`Planning input:\n{\n  "language": "${language}"\n}`);
     expect(resolution).not.toContain("Planning input");
-    expect(tasks).toHaveLength(4);
+    expect(tasks).toHaveLength(5);
+    expect(tasks.filter((text) => text.includes('"jdText"'))).toHaveLength(1);
     for (const text of tasks) expect(text).toContain(`"language": "${language}"`);
   });
 
@@ -340,20 +355,9 @@ describe("built-in skills", () => {
       "review-resume": submit({ issues: [] }),
     }, set);
     const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
-    expect(result).toMatchObject({ status: "succeeded", output: resume });
+    expect(result).toMatchObject({ status: "succeeded", output: { ...resume, typstSource: resume.typstSource + "\n" } });
     expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
-  });
-
-  it("offers analyze-jd fetch_url in the built-in plan", async () => {
-    const set = await load();
-    const llm = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
-      "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: [] }),
-      "select-highlights": submit({ selections: [] }),
-      "generate-resume": submit(resume),
-      "review-resume": submit({ issues: [] }),
-    }, set);
-    await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
-    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["fetch_url", "submit_result"]);
+    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["submit_result"]);
   });
 
   it("fails the run with the not-a-JD message when analyze-jd keeps submitting the failing result", async () => {
@@ -370,8 +374,8 @@ describe("built-in skills", () => {
   });
 
   it.each([
-    ["select-highlights", ["list_experiences", "submit_result"]],
-    ["review-resume", ["get_template", "submit_result"]],
+    ["select-highlights", ["submit_result"]],
+    ["review-resume", ["submit_result"]],
   ])("offers %s only its own tools in the built-in plan", async (name, offered) => {
     const set = await load();
     const llm = scriptedLlm([

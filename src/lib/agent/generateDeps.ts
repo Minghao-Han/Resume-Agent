@@ -10,8 +10,9 @@ import type { WorkflowDeps } from "./resumeWorkflow";
 import { createRun, createSkillFs, defaultAppPaths, defaultLlmSettingsStore, onlySkill, withoutSkill } from "./runtime";
 import { ASSISTANT_SKILL, loadCatalog, mentionableSkillNames, skillRootsOf } from "./skillCatalog";
 import { buildResumeTools } from "./tools";
+import { fetchJobDescription } from "./tools/fetchUrl";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
-import { createPrismaResumeData } from "./tools/resumeData";
+import { createPrismaResumeData, type ResumeData } from "./tools/resumeData";
 import { buildAssistantTools, nodeSkillDirFs } from "./tools/skillAdminTools";
 import type { TypstEngine } from "./typstCheck";
 import { compileToSvg, countBodyChars, measureAutoHeight } from "./typstServerCompile";
@@ -24,8 +25,8 @@ async function lookupAll(hostname: string): Promise<string[]> {
 
 type StartArgs = { config: LlmConfig; flags: AgentFlags; subscribers: EventSubscriber[] };
 
-function resumeTools(engine: TypstEngine) {
-  return buildResumeTools({ data: createPrismaResumeData(prisma), engine, fetch: globalThis.fetch, lookup: lookupAll });
+function resumeTools(engine: TypstEngine, data = createPrismaResumeData(prisma)) {
+  return buildResumeTools({ data, engine, fetch: globalThis.fetch, lookup: lookupAll });
 }
 
 const engine = (): TypstEngine => ({ compileToSvg, measureAutoHeight, countBodyChars });
@@ -35,11 +36,18 @@ function startRun({ config, flags, subscribers }: StartArgs): WorkflowDeps {
   const typst = engine();
   // One registry holds all resume tools: every run checks the tools that any step skill names. The assistant
   // skill names the skill tools, which are not in it, so resume runs do not see that skill at all.
+  const source = createPrismaResumeData(prisma);
+  let experiences: ReturnType<ResumeData["listExperiences"]> | undefined;
+  const data = { ...source, listExperiences: () => experiences ??= source.listExperiences() };
+  const tools = resumeTools(typst, data);
   const { runtime } = createRun({
-    config, flags, paths: defaultAppPaths(), tools: resumeTools(typst), policy: RESUME_SKILL_POLICY, subscribers,
+    config, flags, paths: defaultAppPaths(), tools, resolveSubmission: tools.resolveSubmission, policy: RESUME_SKILL_POLICY, subscribers,
     skillView: withoutSkill(ASSISTANT_SKILL),
   });
-  return { runtime, engine: typst };
+  return {
+    runtime, engine: typst, data,
+    fetchJd: (url) => fetchJobDescription(url, { fetch: globalThis.fetch, lookup: lookupAll }),
+  };
 }
 
 /** An assistant run: the skill tools only, and only the assistant skill (so a broken skill cannot stop the drawer). */

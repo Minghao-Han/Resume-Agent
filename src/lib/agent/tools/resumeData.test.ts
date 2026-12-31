@@ -34,7 +34,7 @@ describe("createPrismaResumeData", () => {
   it("lists every highlight with a one-line summary and no STAR details", async () => {
     const data = createPrismaResumeData(fakeDb({ experiences: [row] }));
     expect(await data.listExperiences()).toEqual([{
-      id: "e1", title: "Backend Intern", org: "Acme", type: "intern", startDate: "2026-05", endDate: "2026-08",
+      id: "e1", title: "Backend Intern", org: "Acme", type: "intern", startDate: "2026-05", endDate: "2026-08", location: "Pittsburgh, PA",
       highlights: [{ id: "h1", title: "Cache", summary: "Cut latency 40%", tags: ["backend"], skills: [] }],
     }]);
   });

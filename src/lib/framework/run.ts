@@ -11,10 +11,10 @@ import { createPlan, PlanningError } from "./planner";
 import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskEnv } from "./react";
 import { ResolutionError, resolveSkills } from "./resolver";
 import { runSchedule, type ExecuteTask } from "./scheduler";
-import { buildSystemPrompt, findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
+import { buildTaskGuidance, findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
 import type { ToolRegistry } from "./tool";
 import { findToolArgProblems } from "./toolArgs";
-import type { ChatMessage, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
+import type { ChatMessage, DepResult, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
 import { wrapError } from "./wrapError";
 
 export const HISTORY_LIMIT = 20;
@@ -44,9 +44,14 @@ export type RuntimeDeps = {
   newRunId?: () => string; now?: () => number; log?: (line: string) => void;
   /** Binds model-generated skills; write tools stay forbidden to them even without it. */
   generatedSkillPolicy?: GeneratedSkillPolicy;
+  resolveSubmission?: TaskEnv["resolveSubmission"];
 };
 
 type RunContext = { runId: string; startedAt: number };
+type PlanRunOptions = {
+  planningInput?: unknown;
+  prepareTaskInput?: (skill: string, deps: readonly DepResult[]) => Promise<unknown>;
+};
 type Outcome = { status: "succeeded"; output: unknown } | { status: "failed"; error: ErrorInfo };
 type Bindings = Record<number, string>;
 type Prepared =
@@ -103,9 +108,9 @@ export class AgentRuntime {
 
   /**
    * `options.planningInput` is shown to the planner and is part of the plan cache key; the tasks never
-   * see it (they see `input`).
+   * see it. Tasks receive `input` or the per-task input returned by `prepareTaskInput`.
    */
-  async runPlan(planName: string, input: unknown, options: { planningInput?: unknown } = {}): Promise<RunResult> {
+  async runPlan(planName: string, input: unknown, options: PlanRunOptions = {}): Promise<RunResult> {
     const run = this.begin({ plan: planName });
     const resultMap: ResultMap = new Map();
     try {
@@ -118,7 +123,7 @@ export class AgentRuntime {
       resultMap.set(RESOLVER_TASK_INDEX, prepared.entry);
       if (!prepared.ok) return await this.finish(run, failed(prepared.error), resultMap);
 
-      const executed = await this.executePlan(run, prepared, input);
+      const executed = await this.executePlan(run, prepared, input, options.prepareTaskInput);
       for (const [index, result] of executed) resultMap.set(index, result);
       return await this.finish(run, this.planOutcome(prepared, planSkill, resultMap), resultMap);
     } catch (err) {
@@ -141,7 +146,7 @@ export class AgentRuntime {
           taskIndex: SINGLE_TASK_INDEX,
           title: skill.name,
           skill,
-          systemPrompt: buildSystemPrompt(skill, loaded.set),
+          guidance: buildTaskGuidance(skill, loaded.set),
           instruction: skill.description,
           input,
           deps: [],
@@ -316,6 +321,7 @@ export class AgentRuntime {
     run: RunContext,
     prepared: Extract<Prepared, { ok: true }>,
     input: unknown,
+    prepareTaskInput?: PlanRunOptions["prepareTaskInput"],
   ): Promise<ResultMap> {
     const { plan, bindings, skills } = prepared;
     const env = this.taskEnv();
@@ -332,9 +338,9 @@ export class AgentRuntime {
           taskIndex: task.index,
           title: task.title,
           skill,
-          systemPrompt: buildSystemPrompt(skill, skills),
+          guidance: buildTaskGuidance(skill, skills),
           instruction: task.instruction,
-          input,
+          input: prepareTaskInput ? await prepareTaskInput(skill.name, deps) : input,
           deps,
         },
         env,
@@ -427,8 +433,8 @@ export class AgentRuntime {
   }
 
   private taskEnv(): TaskEnv {
-    const { llm, tools, bus } = this.deps;
-    return { llm, tools, bus, now: this.now };
+    const { llm, tools, bus, resolveSubmission } = this.deps;
+    return { llm, tools, bus, resolveSubmission, now: this.now };
   }
 
   /** A finite integer >= 1: runSchedule never settles on NaN. */

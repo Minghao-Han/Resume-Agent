@@ -1,4 +1,4 @@
-// Pure wording logic of the /experience page: how stored values are named in the interface language.
+// Display logic for the /experience page.
 import type { MessageKey, Translate } from "./i18n/translate";
 
 export type ExperienceType = "intern" | "project";
@@ -21,9 +21,26 @@ export const STARQ_FIELDS: { key: StarQKey; label: MessageKey; hint: MessageKey 
   { key: "quantify", label: "experience.highlight.fields.quantify.label", hint: "experience.highlight.fields.quantify.hint" },
 ];
 
-/** How an experience is named in toasts and dialogs: "org · title", whichever of them it has. */
-export function experienceName(experience: { org: string; title: string }, t: Translate): string {
-  return [experience.org, experience.title].filter(Boolean).join(" · ") || t("experience.unnamed");
+const WORK_IDENTITY_FIELDS = [
+  { key: "org", label: "experience.form.org" },
+  { key: "title", label: "experience.form.title" },
+] as const;
+
+const PROJECT_IDENTITY_FIELDS = [
+  { key: "title", label: "experience.form.projectName" },
+  { key: "org", label: "experience.form.affiliation" },
+] as const;
+
+export function experienceIdentityFields(type: string | undefined) {
+  return type === "project" ? PROJECT_IDENTITY_FIELDS : WORK_IDENTITY_FIELDS;
+}
+
+/** Names an experience in the same order as the form and list. */
+export function experienceName(experience: { type?: string; org: string; title: string }, t: Translate): string {
+  return experienceIdentityFields(experience.type)
+    .map(({ key }) => experience[key])
+    .filter(Boolean)
+    .join(" · ") || t("experience.unnamed");
 }
 
 /** How a highlight is named in the chat's @ list: its title, or its position when it has none. */

@@ -84,7 +84,7 @@ describe("Responses tool calling", () => {
         maxSteps: 2, output: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
         references: [], generated: false, prompt: "",
       },
-      systemPrompt: "Use the echo tool.", instruction: "Echo the input.", input: "hello", deps: [],
+      guidance: "Use the echo tool.", instruction: "Echo the input.", input: "hello", deps: [],
     }, {
       tools, llm: createLlmClient({ ...config, apiFormat: "responses" }), bus: new EventBus({ capacity: 50 }),
     });
@@ -95,7 +95,7 @@ describe("Responses tool calling", () => {
     const [first, second] = fetch.mock.calls.map(([, request]) => JSON.parse(String(request?.body)));
     expect(first).toMatchObject({
       model: "astra", store: false, include: ["reasoning.encrypted_content"],
-      input: [{ role: "system", content: "Use the echo tool." }, { role: "user" }],
+      input: [{ role: "system" }, { role: "user", content: expect.stringContaining("Use the echo tool.") }],
       tools: [
         { type: "function", name: "echo", strict: false },
         { type: "function", name: "submit_result", strict: false },
@@ -117,8 +117,7 @@ describe("Responses tool calling", () => {
     const result = await callStructuredTool({
       llm: createLlmClient({ ...config, apiFormat: "responses" }),
       tier: "standard",
-      system: "Plan the work.",
-      user: "Create a plan.",
+        user: "Create a plan.",
       tool: { name: "submit_plan", description: "Return the plan.", parameters: { type: "object" } },
       parse: (args) => z.object({ valid: z.literal(true) }).safeParse(args).success
         ? { ok: true, value: true }

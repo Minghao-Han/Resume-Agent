@@ -1,8 +1,12 @@
 import { z } from "zod";
 import type { AgentRuntime, ChatMessage, ResultMap, RunResult, TaskResult } from "@/lib/framework";
-import { errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "@/lib/errors";
+import { AppError, errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "@/lib/errors";
 import type { GenerationNote, GenerationResult, TaskSummary } from "@/lib/generationEvents";
 import type { InterfaceLanguage } from "./interfaceLanguage";
+import { sanitizeTemplateSource } from "./templateSanitize";
+import { MAX_HIGHLIGHT_IDS } from "./tools/dataTools";
+import type { FetchUrlResult } from "./tools/fetchUrl";
+import type { ResumeData } from "./tools/resumeData";
 import { checkDocument, compiledSource, type TypstEngine } from "./typstCheck";
 
 export const PLAN_NAME = "resume-generation";
@@ -27,6 +31,8 @@ export type RefineInput = GenerationInput & { currentTypstSource: string; messag
 export type WorkflowDeps = {
   runtime: Pick<AgentRuntime, "runPlan" | "runSingleTask">;
   engine: TypstEngine;
+  data: ResumeData;
+  fetchJd(url: string): Promise<FetchUrlResult>;
 };
 
 const resumeOutputSchema = z.object({
@@ -36,6 +42,7 @@ const resumeOutputSchema = z.object({
   explanation: z.string().default(""),
 });
 const reviewOutputSchema = z.object({ issues: z.array(z.string()) });
+const selectionsSchema = z.object({ selections: z.array(z.object({ highlightId: z.string() })) });
 
 function sortedEntries(resultMap: ResultMap): Array<[number, TaskResult]> {
   return [...resultMap.entries()].sort(([a], [b]) => a - b);
@@ -117,19 +124,49 @@ async function finalize(
 }
 
 /**
- * Runs the built-in resume-generation plan and post-processes its result. Never rejects.
- * The planner writes the task titles the user sees, so it is given the language too; a plan cached for
- * one language is not reused for another.
+ * Prepares the materials, runs the built-in plan, and post-processes its result.
+ * Only the interface language is sent to the planner, which writes the visible task titles.
  */
 export async function runGeneration(input: GenerationInput, deps: WorkflowDeps): Promise<GenerationResult> {
-  const run = await deps.runtime.runPlan(PLAN_NAME, input, { planningInput: { language: input.language } });
+  const jd = input.jdIsUrl ? await deps.fetchJd(input.jdText) : { text: input.jdText };
+  if ("error" in jd) {
+    return {
+      status: "failed", error: errorInfo("JD_URL_UNREADABLE"), pageCount: null, fillRatio: null,
+      usage: { durationMs: 0, inputTokens: 0, outputTokens: 0 }, tasks: [],
+    };
+  }
+
+  const [experiences, profile, rawTemplate] = await Promise.all([
+    deps.data.listExperiences(), deps.data.getProfile(), deps.data.getTemplateSource(input.templateId),
+  ]);
+  if (rawTemplate === null) throw new AppError("GENERATE_TEMPLATE_NOT_FOUND");
+  const templateSource = sanitizeTemplateSource(rawTemplate);
+  const run = await deps.runtime.runPlan(PLAN_NAME, input, {
+    planningInput: { language: input.language },
+    async prepareTaskInput(skill, upstream) {
+      switch (skill) {
+        case ANALYZE_JD_SKILL: return { ...input, jdText: jd.text };
+        case "select-highlights": return { ...input, experiences };
+        case "generate-resume": {
+          const selections = upstream.flatMap(({ output }) => selectionsSchema.safeParse(output).data?.selections ?? []);
+          const ids = [...new Set(selections.map(({ highlightId }) => highlightId))].slice(0, MAX_HIGHLIGHT_IDS);
+          const highlights = ids.length ? await deps.data.getHighlights(ids, ["title", "resumeBullet", "tags", "skills"]) : [];
+          const found = new Set(highlights.map(({ id }) => id));
+          return { ...input, profile, templateSource, highlights, missingHighlightIds: ids.filter((id) => !found.has(id)) };
+        }
+        case REVIEW_SKILL: return { ...input, templateSource };
+        default: return input;
+      }
+    },
+  });
   return finalize(run, deps, { flowChecks: true, input });
 }
 
-/** Runs the fixed refine-resume skill as a single task with the chat history. Never rejects. */
+/** Runs the fixed refine-resume skill as a single task with the chat history. */
 export async function runRefine(
   input: RefineInput, history: ChatMessage[], deps: WorkflowDeps,
 ): Promise<GenerationResult> {
-  const run = await deps.runtime.runSingleTask(REFINE_SKILL, input, history);
+  const profile = await deps.data.getProfile();
+  const run = await deps.runtime.runSingleTask(REFINE_SKILL, { ...input, profile }, history);
   return finalize(run, deps, { flowChecks: false, input });
 }

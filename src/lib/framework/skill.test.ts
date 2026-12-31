@@ -2,9 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   SkillStore,
   SkillLoadError,
-  buildSystemPrompt,
+  buildTaskGuidance,
   findSkillProblems,
-  FRAMEWORK_PROMPT_SUFFIX,
   type SkillFs,
   type StepSkill,
 } from "./skill";
@@ -196,13 +195,13 @@ describe("SkillStore", () => {
   });
 });
 
-describe("buildSystemPrompt", () => {
+describe("buildTaskGuidance", () => {
   it("builds a system prompt from the skill, its references and the framework suffix", async () => {
     const set = await new SkillStore(["/builtin"], memoryFs(basicFiles())).load();
-    const prompt = buildSystemPrompt(set.steps.get("analyze")!, set);
+    const prompt = buildTaskGuidance(set.steps.get("analyze")!, set);
     expect(prompt).toContain("Do analysis.");
     expect(prompt).toContain("## style\nBe brief.");
-    expect(prompt.endsWith(FRAMEWORK_PROMPT_SUFFIX)).toBe(true);
+    expect(prompt).not.toContain("When you are done");
   });
 });
 

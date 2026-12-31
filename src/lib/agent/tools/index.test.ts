@@ -26,7 +26,7 @@ const deps = { data: fakeData(), engine: engine(), fetch: vi.fn(), lookup: async
 describe("buildResumeTools", () => {
   it("registers every resume tool exactly once", () => {
     expect(buildResumeTools(deps).list().map((t) => t.name).sort()).toEqual(
-      ["compile_document", "fetch_url", "get_highlights", "get_profile", "get_template", "list_experiences",
+      ["compile_document", "compile_resume_draft", "fetch_url", "get_highlights", "get_profile", "get_template", "list_experiences",
         "list_supplementary_highlights"],
     );
   });
@@ -37,13 +37,13 @@ describe("buildResumeTools", () => {
 
   it("tags the tools that can reach the network", () => {
     const tagged = buildResumeTools(deps).list().filter((t) => t.tags?.includes("network")).map((t) => t.name).sort();
-    expect(tagged).toEqual(["compile_document", "fetch_url"]);
+    expect(tagged).toEqual(["compile_document", "compile_resume_draft", "fetch_url"]);
   });
 
   it("tags the tools that read personal data", () => {
     const tagged = buildResumeTools(deps).list().filter((t) => t.tags?.includes("personal-data")).map((t) => t.name).sort();
     expect(tagged).toEqual(
-      ["get_highlights", "get_profile", "get_template", "list_experiences", "list_supplementary_highlights"],
+      ["compile_resume_draft", "get_highlights", "get_profile", "get_template", "list_experiences", "list_supplementary_highlights"],
     );
   });
 
