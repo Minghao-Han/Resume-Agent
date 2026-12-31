@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { z } from "zod";
+import type { BodyTypography } from "./typstCheck";
 import { computeCodeMask } from "./typstOutput";
 
 // Server-side (Node) counterpart to src/lib/typstClient.ts — that module is
@@ -167,5 +170,43 @@ export async function measureAutoHeight(source: string): Promise<number | null> 
     return heights[heights.length - 1];
   } catch {
     return null;
+  }
+}
+
+const typographyProbe = z.object({ width: z.number().positive(), pitch: z.number().positive(), sampleWidth: z.number().positive() });
+const textEntities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** Use rendered text for the width sample so its character mix can follow the document's language. */
+export async function measureBodyTypography(source: string, svg: string): Promise<BodyTypography | null> {
+  const textRuns = [...svg.matchAll(/<h5:div class="tsel"[^>]*>([^<]*)<\/h5:div>/g)];
+  const renderedText = textRuns.map((run) => run[1].replace(/&(amp|lt|gt|quot|apos);/g, (_, entity: string) => textEntities[entity])).join(" ");
+  const sample = [...(renderedText.replace(/\s+/g, " ").trim() || "Sample resume body text")].slice(0, 320);
+  const label = `resume-agent-typography-${randomUUID()}`;
+  const mainFilePath = `/tmp/${label}.typ`;
+  const { $typst } = await getTypst();
+  const compiler = await $typst.getCompiler();
+  // Probe a separate in-memory document. The submitted resume source and SVG never contain the probe.
+  compiler.addSource(mainFilePath, source + `
+
+#layout(size => context {
+  let sample = text(${JSON.stringify(sample.join(""))})
+  let line = text(${JSON.stringify(sample.slice(0, 12).join(""))})
+  let pitch = measure(line + linebreak() + line).height - measure(line).height
+  [#metadata((width: size.width.pt(), pitch: pitch.pt(), sampleWidth: measure(sample).width.pt())) <${label}>]
+})
+`);
+  try {
+    return await compiler.runWithWorld({ mainFilePath }, async (world) => {
+      const result = await world.compile({ diagnostics: "full" });
+      if (result.hasError) return null;
+      const queried = await world.query<unknown>({ selector: `<${label}>`, field: "value" });
+      const values: unknown = typeof queried === "string" ? JSON.parse(queried) : queried;
+      const measured = typographyProbe.safeParse(Array.isArray(values) ? values[0] : undefined);
+      if (!measured.success) return null;
+      const { width, pitch, sampleWidth } = measured.data;
+      return { linePitchPt: pitch, charsPerLine: Math.floor(width * sample.length / sampleWidth) };
+    });
+  } finally {
+    compiler.unmapShadow(mainFilePath);
   }
 }

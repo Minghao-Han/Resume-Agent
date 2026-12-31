@@ -15,7 +15,7 @@ import { RESUME_SKILL_POLICY } from "./tools/policy";
 import { createPrismaResumeData, type ResumeData } from "./tools/resumeData";
 import { buildAssistantTools, nodeSkillDirFs } from "./tools/skillAdminTools";
 import type { TypstEngine } from "./typstCheck";
-import { compileToSvg, countBodyChars, measureAutoHeight } from "./typstServerCompile";
+import { compileToSvg, countBodyChars, measureAutoHeight, measureBodyTypography } from "./typstServerCompile";
 
 /** Every A and AAAA address of the name, so fetch_url can refuse a host with any private address. */
 async function lookupAll(hostname: string): Promise<string[]> {
@@ -29,7 +29,7 @@ function resumeTools(engine: TypstEngine, data = createPrismaResumeData(prisma))
   return buildResumeTools({ data, engine, fetch: globalThis.fetch, lookup: lookupAll });
 }
 
-const engine = (): TypstEngine => ({ compileToSvg, measureAutoHeight, countBodyChars });
+const engine = (): TypstEngine => ({ compileToSvg, measureAutoHeight, countBodyChars, measureBodyTypography });
 
 /** A fresh registry with every resume tool and a fresh runtime (so a fresh EventBus) for every run. */
 function startRun({ config, flags, subscribers }: StartArgs): WorkflowDeps {
