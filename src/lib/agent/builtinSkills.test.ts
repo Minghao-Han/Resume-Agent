@@ -247,7 +247,7 @@ describe("built-in skills", () => {
   it("refers to no removed step or experience overview in any prompt", async () => {
     const set = await load();
     for (const skill of [set.planning!, ...set.plans.values(), ...set.steps.values(), ...set.knowledge.values()]) {
-      expect(skill.prompt, skill.name).not.toMatch(/survey|experience summaries|experience overview/i);
+      expect(skill.kind === "knowledge" ? await skill.readPrompt() : skill.prompt, skill.name).not.toMatch(/survey|experience summaries|experience overview/i);
     }
   });
 
@@ -301,7 +301,8 @@ describe("built-in skills", () => {
       ...[...set.knowledge.values()].filter((k) => k.name !== "resume-one-page-fitting")];
     for (const skill of others) {
       // The assistant names the one skill where page rules belong; nothing else about pages is allowed in it.
-      const text = skill.name === ASSISTANT_SKILL ? skill.prompt.replaceAll("resume-one-page-fitting", "") : skill.prompt;
+      const prompt = skill.kind === "knowledge" ? await skill.readPrompt() : skill.prompt;
+      const text = skill.name === ASSISTANT_SKILL ? prompt.replaceAll("resume-one-page-fitting", "") : prompt;
       expect(text, skill.name).not.toMatch(/一页|单页|one[- ]page|single[- ]page/i);
     }
   });
@@ -309,7 +310,7 @@ describe("built-in skills", () => {
   it("names no fixed language for user-visible text: every skill that writes some reads the run's `language`", async () => {
     const set = await load();
     for (const skill of [set.planning!, ...set.plans.values(), ...set.steps.values(), ...set.knowledge.values()]) {
-      expect(skill.prompt, skill.name).not.toMatch(/\bChinese\b/);
+      expect(skill.kind === "knowledge" ? await skill.readPrompt() : skill.prompt, skill.name).not.toMatch(/\bChinese\b/);
     }
     expect(set.planning!.prompt).toContain("the language named by `language` in the planning input");
     for (const name of ["analyze-jd", "select-highlights", "generate-resume", "review-resume", "refine-resume", "extract-highlights"]) {
@@ -356,8 +357,8 @@ describe("built-in skills", () => {
     }, set);
     const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
     expect(result).toMatchObject({ status: "succeeded", output: { ...resume, typstSource: resume.typstSource + "\n" } });
-    expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
-    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["submit_result"]);
+    expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "read_knowledge", "submit_result"]);
+    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["read_knowledge", "submit_result"]);
   });
 
   it("fails the run with the not-a-JD message when analyze-jd keeps submitting the failing result", async () => {
@@ -374,7 +375,7 @@ describe("built-in skills", () => {
   });
 
   it.each([
-    ["select-highlights", ["submit_result"]],
+    ["select-highlights", ["read_knowledge", "submit_result"]],
     ["review-resume", ["submit_result"]],
   ])("offers %s only its own tools in the built-in plan", async (name, offered) => {
     const set = await load();
@@ -401,11 +402,11 @@ describe("built-in skills", () => {
     expect(result).toMatchObject({ status: "succeeded", output: resume });
   });
 
-  it("runs extract-highlights as a single task that is offered only submit_result", async () => {
+  it("runs extract-highlights as a single task that is offered the knowledge and submission tools", async () => {
     const llm = scriptedLlm([], { "extract-highlights": submit(extraction) }, await load());
     const result = await makeRuntime(llm).runSingleTask("extract-highlights", extractionInput, []);
     expect(result).toMatchObject({ status: "succeeded", output: extraction });
-    expect(llm.toolsOfferedTo("extract-highlights")).toEqual(["submit_result"]);
+    expect(llm.toolsOfferedTo("extract-highlights")).toEqual(["read_knowledge", "submit_result"]);
   });
 
   it("gives extract-highlights a retry after an invalid submission", async () => {
@@ -461,7 +462,7 @@ describe("built-in skills", () => {
   it("keeps the tool of the old extraction flow out of every prompt", async () => {
     const set = await load();
     for (const skill of [...set.steps.values(), ...set.knowledge.values()]) {
-      expect(skill.prompt, skill.name).not.toMatch(/submit_highlights|Skill tool|`Skill`/);
+      expect(skill.kind === "knowledge" ? await skill.readPrompt() : skill.prompt, skill.name).not.toMatch(/submit_highlights|Skill tool|`Skill`/);
     }
   });
 });

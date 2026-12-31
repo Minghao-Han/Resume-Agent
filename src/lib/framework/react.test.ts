@@ -103,6 +103,35 @@ afterEach(() => {
 });
 
 describe("runTask", () => {
+  it("offers only referenced knowledge and reads it only when requested", async () => {
+    const readStyle = vi.fn().mockResolvedValue("Specific writing advice.");
+    const readOther = vi.fn().mockResolvedValue("Unrelated advice.");
+    const base = makeRequest();
+    const request: TaskRequest = {
+      ...base,
+      skill: { ...base.skill, references: ["style"] },
+      knowledge: new Map([
+        ["style", { kind: "knowledge", name: "style", description: "Writing style", readPrompt: readStyle }],
+        ["other", { kind: "knowledge", name: "other", description: "Unrelated guide", readPrompt: readOther }],
+      ]),
+    };
+    const submit = res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] });
+    const withoutRead = scriptedLlm([submit]);
+    expect((await runTask(request, makeEnv(withoutRead).env)).status).toBe("succeeded");
+    expect(readStyle).not.toHaveBeenCalled();
+    expect(JSON.stringify(withoutRead.requests[0])).toContain("Writing style");
+    expect(JSON.stringify(withoutRead.requests[0])).not.toMatch(/Specific writing advice|Unrelated guide/);
+
+    const withRead = scriptedLlm([
+      res({ toolCalls: [toolCall("read_knowledge", { names: ["style"] })] }),
+      submit,
+    ]);
+    expect((await runTask(request, makeEnv(withRead).env)).status).toBe("succeeded");
+    expect(withRead.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: "## style\nSpecific writing advice." });
+    expect(readStyle).toHaveBeenCalledOnce();
+    expect(readOther).not.toHaveBeenCalled();
+  });
+
   it("runs a tool, then succeeds when a valid result is submitted", async () => {
     const llm = scriptedLlm([
       res({ text: "look it up", toolCalls: [toolCall("echo", { text: "a" })] }),

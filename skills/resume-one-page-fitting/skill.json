@@ -1,5 +1,5 @@
 {
   "kind": "knowledge",
   "name": "resume-one-page-fitting",
-  "description": "Fit the resume onto exactly one readable page. Aim for a fillRatio of 0.97 to 1.00 for initial generation and at least 0.90 for refinement. Preserve page margins, compile each candidate, and retain the best fitting draft."
+  "description": "Adjust layout and content using measured page fit."
 }

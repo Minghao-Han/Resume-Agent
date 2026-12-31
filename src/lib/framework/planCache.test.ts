@@ -17,7 +17,7 @@ function makeSet(): SkillSet {
     planning: { kind: "planning", name: "planning", prompt: "How to plan" },
     plans: new Map([["resume", { kind: "plan", name: "resume", outputSkill: "write", prompt: "Flow" }]]),
     steps: new Map([["read", step("read")], ["write", step("write")]]),
-    knowledge: new Map([["style", { kind: "knowledge", name: "style", description: "Style guide", prompt: "body" }]]),
+    knowledge: new Map([["style", { kind: "knowledge", name: "style", description: "Style guide", readPrompt: async () => "body" }]]),
   };
 }
 
@@ -89,10 +89,10 @@ describe("computeCacheKey", () => {
   });
   it("changes when a knowledge description changes but not its body", () => {
     const c = cloneOf(set);
-    c.knowledge.set("style", { kind: "knowledge", name: "style", description: "Changed", prompt: "body" });
+    c.knowledge.set("style", { kind: "knowledge", name: "style", description: "Changed", readPrompt: async () => "body" });
     expect(computeCacheKey("resume", c, tools)).not.toBe(computeCacheKey("resume", set, tools));
     const d = cloneOf(set);
-    d.knowledge.set("style", { kind: "knowledge", name: "style", description: "Style guide", prompt: "new body" });
+    d.knowledge.set("style", { kind: "knowledge", name: "style", description: "Style guide", readPrompt: async () => "new body" });
     expect(computeCacheKey("resume", d, tools)).toBe(computeCacheKey("resume", set, tools));
   });
   it("changes when a tool access changes", () => {
