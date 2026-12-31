@@ -6,4 +6,4 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 ## Completion reports
 
-Include a Mermaid `sequenceDiagram` in the final response after completing work. Explain what changed at the architecture level using components, responsibility boundaries, and the flow of data or control. Use architectural participants and interactions in place of function names or code walkthroughs. Show before and after when that makes the change clearer. If the work only changes instructions or documentation, diagram how that change is applied.
+Include a Mermaid `sequenceDiagram` in the final response only for medium or large code changes. Explain what changed at the architecture level using components, responsibility boundaries, and the flow of data or control. Use architectural participants and interactions in place of function names or code walkthroughs. Show before and after when that makes the change clearer.

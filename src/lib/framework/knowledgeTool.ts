@@ -1,12 +1,24 @@
 import { z } from "zod";
-import type { SkillSet } from "./skill";
+import type { KnowledgeSkill, SkillSet } from "./skill";
 import { defineTool } from "./tool";
 
-export function createKnowledgeTool(references: string[], knowledge?: SkillSet["knowledge"]) {
-  const guides = [...new Set(references)].flatMap((name) => {
+function referencedGuides(references: string[], knowledge?: SkillSet["knowledge"]) {
+  return [...new Set(references)].flatMap((name) => {
     const guide = knowledge?.get(name);
     return guide ? [guide] : [];
   });
+}
+
+async function formatGuide(guide: KnowledgeSkill) {
+  return `## ${guide.name}\n${await guide.readPrompt()}`;
+}
+
+export async function readReferencedGuides(references: string[], knowledge?: SkillSet["knowledge"]) {
+  return (await Promise.all(referencedGuides(references, knowledge).map(formatGuide))).join("\n\n");
+}
+
+export function createKnowledgeTool(references: string[], knowledge?: SkillSet["knowledge"]) {
+  const guides = referencedGuides(references, knowledge);
   if (guides.length === 0) return;
 
   const byName = new Map(guides.map((guide) => [guide.name, guide]));
@@ -17,9 +29,7 @@ export function createKnowledgeTool(references: string[], knowledge?: SkillSet["
     access: "read",
     inputSchema: z.object({ names: z.array(z.enum([...byName.keys()])).min(1) }),
     async execute({ names }) {
-      const sections = await Promise.all([...new Set(names)].map(async (name) =>
-        `## ${name}\n${await byName.get(name)!.readPrompt()}`));
-      return sections.join("\n\n");
+      return readReferencedGuides(names, byName);
     },
   });
 }

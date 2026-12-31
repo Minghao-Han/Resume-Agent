@@ -175,8 +175,8 @@ describe("built-in skills", () => {
   it.each([
     ["analyze-jd", "fast", 3, [], ["resume-jd-reading"]],
     ["select-highlights", "standard", 4, [], ["resume-jd-reading"]],
-    ["generate-resume", "strong", 12, WRITING_TOOLS,
-      ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
+    ["generate-resume", "strong", 7, WRITING_TOOLS,
+      ["resume-typst-writing", "resume-one-page-fitting"]],
     ["review-resume", "fast", 3, [], []],
     ["refine-resume", "strong", 12, REFINE_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
@@ -357,7 +357,7 @@ describe("built-in skills", () => {
     }, set);
     const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
     expect(result).toMatchObject({ status: "succeeded", output: { ...resume, typstSource: resume.typstSource + "\n" } });
-    expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "read_knowledge", "submit_result"]);
+    expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
     expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["read_knowledge", "submit_result"]);
   });
 

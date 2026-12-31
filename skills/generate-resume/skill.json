@@ -4,9 +4,10 @@
   "description": "Generate a complete, compilable Typst resume from the template, JD analysis and selected highlights. Fit the draft using compile measurements and submit the best compiled source with a short explanation.",
   "tools": ["compile_resume_draft", "list_supplementary_highlights"],
   "modelTier": "strong",
-  "maxSteps": 12,
+  "maxSteps": 7,
   "inputFields": ["profile", "templateSource", "highlights", "missingHighlightIds", "language"],
-  "references": ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"],
+  "references": ["resume-typst-writing", "resume-one-page-fitting"],
+  "inlineKnowledge": true,
   "output": {
     "type": "object",
     "properties": {

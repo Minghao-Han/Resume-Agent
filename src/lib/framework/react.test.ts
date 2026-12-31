@@ -129,6 +129,13 @@ describe("runTask", () => {
     expect((await runTask(request, makeEnv(withRead).env)).status).toBe("succeeded");
     expect(withRead.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: "## style\nSpecific writing advice." });
     expect(readStyle).toHaveBeenCalledOnce();
+
+    const inline = scriptedLlm([submit]);
+    const withInlineGuides = { ...request, skill: { ...request.skill, inlineKnowledge: true } };
+    expect((await runTask(withInlineGuides, makeEnv(inline).env)).status).toBe("succeeded");
+    expect(inline.requests[0].messages[1].content).toContain("## style\nSpecific writing advice.");
+    expect(inline.requests[0].tools?.map((tool) => tool.name)).not.toContain("read_knowledge");
+    expect(readStyle).toHaveBeenCalledTimes(2);
     expect(readOther).not.toHaveBeenCalled();
   });
 

@@ -180,6 +180,28 @@ function convertMarkdownBoldToTypst(source: string): string {
   return result;
 }
 
+const BASIC_RESUME_HEADING_RULE = `#show heading.where(level: 2): it => block(sticky: true)[
+  #smallcaps(it.body)
+  #v(0pt)
+  #line(length: 100%, stroke: 1pt)
+]`;
+
+/** basic-resume 0.2.9 positions its divider with negative padding that can overlap the title. */
+export function fixBasicResumeHeadings(source: string): string {
+  if (!source.includes('"@preview/basic-resume:0.2.9"')) return source;
+  const mask = computeCodeMask(source);
+  const hasRule = (pattern: RegExp) => [...source.matchAll(pattern)].some(({ index }) => mask[index]);
+  if (!hasRule(/^#import[ \t]+"@preview\/basic-resume:0\.2\.9"[ \t]*:[ \t]*\*/gm) ||
+      !hasRule(/^#show:[ \t]*resume\.with\(/gm) ||
+      hasRule(/^#show[ \t]+heading(?:\.where\(level:[ \t]*2\))?[ \t]*:[ \t]*(?![ \t]|set\b)/gm)) return source;
+
+  const firstSection = [...source.matchAll(/^==[ \t]+\S/gm)].find(({ index }) => mask[index]);
+  if (!firstSection) return source;
+  const { index } = firstSection;
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  return source.slice(0, index) + BASIC_RESUME_HEADING_RULE.replaceAll("\n", newline) + newline + newline + source.slice(index);
+}
+
 export function sanitizeGeneratedTypst(source: string): string {
-  return convertMarkdownBoldToTypst(wrapAmbiguousUnderscoreInterpolation(escapeStraySpecialChars(source)));
+  return fixBasicResumeHeadings(convertMarkdownBoldToTypst(wrapAmbiguousUnderscoreInterpolation(escapeStraySpecialChars(source))));
 }

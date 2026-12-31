@@ -7,6 +7,8 @@ export type StepSkill = {
   kind: "step"; name: string; description: string; tools: string[];
   modelTier: ModelTier; maxSteps: number; output: JsonSchema;
   references: string[]; generated: boolean; prompt: string;
+  /** Include referenced guides in the initial context when the task needs them for its first action. */
+  inlineKnowledge?: boolean;
   /** Fields of the run input exposed as text. Tools still receive the full input. */
   inputFields?: string[];
   /** Per tool: top-level arguments fixed by the skill file, hidden from the model and merged over its call. */
@@ -30,6 +32,7 @@ export const stepSkillConfigSchema = z.object({
   maxSteps: z.number().int().positive().default(6),
   output: z.record(z.string(), z.unknown()),
   references: z.array(z.string()).default([]),
+  inlineKnowledge: z.boolean().optional(),
   inputFields: z.array(z.string().min(1)).optional(),
   generated: z.boolean().default(false),
   toolArgs: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
