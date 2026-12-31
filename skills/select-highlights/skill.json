@@ -1,8 +1,9 @@
 {
   "kind": "step",
   "name": "select-highlights",
-  "description": "List the user's saved experiences with their highlight summaries once, compare them with the JD analysis, select the highlights this resume uses, and give a reason for each selection.",
-  "tools": ["list_experiences"],
+  "description": "Compare the supplied experience highlights with the JD analysis, select the highlights this resume uses, and give a reason for each selection.",
+  "tools": [],
+  "inputFields": ["experiences", "language"],
   "modelTier": "standard",
   "maxSteps": 4,
   "references": ["resume-jd-reading"],

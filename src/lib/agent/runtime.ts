@@ -168,6 +168,7 @@ export type RunSetup = { runtime: AgentRuntime; bus: EventBus };
 export function createRun(opts: {
   config: LlmConfig; flags: AgentFlags; paths: AppPaths; tools: ToolRegistry;
   policy?: GeneratedSkillPolicy; subscribers?: EventSubscriber[];
+  resolveSubmission?: ConstructorParameters<typeof AgentRuntime>[0]["resolveSubmission"];
   /** Which skill folders the run sees; all of them when omitted. */
   skillView?: SkillView;
   llm?: LlmClient; disk?: DiskFs; log?: (line: string) => void;
@@ -193,6 +194,7 @@ export function createRun(opts: {
     flags,
     log,
     generatedSkillPolicy: policy,
+    resolveSubmission: opts.resolveSubmission,
   });
   return { runtime, bus };
 }

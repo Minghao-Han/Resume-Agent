@@ -32,8 +32,18 @@ const engine = (over: Partial<TypstEngine> = {}): TypstEngine => ({
   ...over,
 });
 
+const profile = { name: "", phone: "", email: "", location: "", github: "", linkedin: "", educations: [], skills: [] };
+const data: WorkflowDeps["data"] = {
+  listExperiences: async () => [],
+  getProfile: async () => profile,
+  getTemplateSource: async () => "= Template",
+  getHighlights: async () => [],
+};
+
 function deps(run: RunResult): WorkflowDeps {
   return {
+    data,
+    fetchJd: async (url) => ({ url, text: "Backend Engineer", truncated: false }),
     runtime: { runPlan: async () => run, runSingleTask: async () => run },
     engine: engine(),
   };
@@ -53,10 +63,49 @@ const MODEL_FAILED = errorInfo("MODEL_CALL_FAILED", { detail: "connect ECONNREFU
 const input: GenerationInput = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1", language: "Chinese" };
 
 describe("runGeneration", () => {
+  it("prepares the URL and saved data before the run and reads selected highlights for generation", async () => {
+    const fetchJd = vi.fn().mockResolvedValue({ text: "Prepared JD" });
+    const listExperiences = vi.fn().mockResolvedValue([{ id: "experience-1" }]);
+    const getProfile = vi.fn().mockResolvedValue(profile);
+    const getHighlights = vi.fn().mockResolvedValue([{ id: "selected" }]);
+    const runPlan: WorkflowDeps["runtime"]["runPlan"] = async (_name, _input, options) => {
+      expect(fetchJd).toHaveBeenCalledWith(input.jdText);
+      expect(listExperiences).toHaveBeenCalledOnce();
+      expect(getProfile).toHaveBeenCalledOnce();
+      const prepare = options!.prepareTaskInput!;
+      expect(await prepare("analyze-jd", [])).toMatchObject({ jdText: "Prepared JD" });
+      expect(await prepare("select-highlights", [])).toMatchObject({ experiences: [{ id: "experience-1" }] });
+      expect(await prepare("generate-resume", [{
+        index: 2, title: "Selection", output: { selections: [{ highlightId: "selected" }, { highlightId: "missing" }] },
+      }])).toMatchObject({
+        profile, templateSource: "= Template", highlights: [{ id: "selected" }], missingHighlightIds: ["missing"],
+      });
+      expect(await prepare("review-resume", [])).toMatchObject({ templateSource: "= Template" });
+      expect(await prepare("custom-step", [])).toEqual(input);
+      return runResult(fullMap);
+    };
+    const setup = deps(runResult(fullMap));
+    const result = await runGeneration(input, {
+      ...setup, fetchJd, data: { ...data, listExperiences, getProfile, getHighlights },
+      runtime: { ...setup.runtime, runPlan },
+    });
+    expect(result.status).toBe("succeeded");
+    expect(getHighlights).toHaveBeenCalledWith(["selected", "missing"], ["title", "resumeBullet", "tags", "skills"]);
+  });
+
+  it("returns an unreadable URL without calling the model", async () => {
+    const runPlan = vi.fn();
+    const result = await runGeneration(input, {
+      ...deps(runResult([])), fetchJd: async () => ({ error: "HTTP 404" }), runtime: { runPlan, runSingleTask: vi.fn() },
+    });
+    expect(result).toMatchObject({ status: "failed", error: { code: "JD_URL_UNREADABLE" }, usage: { inputTokens: 0, outputTokens: 0 } });
+    expect(runPlan).not.toHaveBeenCalled();
+  });
+
   it.each(["Chinese", "English"] as const)("gives the %s interface language to every task and to the planner", async (language) => {
     const runPlan = vi.fn().mockResolvedValue(runResult(fullMap));
     await runGeneration({ ...input, language }, { ...deps(runResult([])), runtime: { runPlan, runSingleTask: vi.fn() } });
-    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...input, language }, { planningInput: { language } });
+    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...input, language }, { planningInput: { language }, prepareTaskInput: expect.any(Function) });
   });
 
   it("returns the resume with page info and the review issues", async () => {
@@ -184,7 +233,7 @@ describe("runRefine", () => {
     const history = [{ role: "user" as const, content: "JD" }, { role: "assistant" as const, content: "说明" }];
     const refine = { ...input, currentTypstSource: "= Old", message: "更短一些" };
     const result = await runRefine(refine, history, { ...deps(runResult([])), runtime: { runPlan: vi.fn(), runSingleTask } });
-    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", refine, history);
+    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", { ...refine, profile }, history);
     expect(result.explanation).toBe("选了两段后端经历。");
     expect(result.notes).toEqual([]);
   });

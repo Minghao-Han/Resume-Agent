@@ -1,5 +1,5 @@
 import { englishErrorText, errorInfo, type ErrorInfo } from "../errors";
-import { assistantMessage, type LlmClient, type LlmMessage } from "./llm";
+import { assistantMessage, FRAMEWORK_SYSTEM_PROMPT, type LlmClient, type LlmMessage } from "./llm";
 import type { LlmToolSpec, ModelTier, Usage } from "./types";
 
 /** Default number of attempts for planning and skill resolution. */
@@ -10,7 +10,6 @@ export type ParseResult<T> = { ok: true; value: T } | { ok: false; problems: Err
 export type StructuredCallInput<T> = {
   llm: LlmClient;
   tier: ModelTier;
-  system: string;
   user: string;
   /** The single tool the model is forced to call to submit its answer. */
   tool: LlmToolSpec;
@@ -32,10 +31,19 @@ function formatProblems(toolName: string, problems: ErrorInfo[]): string {
  * answered by exactly one tool message; an attempt without tool calls is answered by a user message.
  */
 export async function callStructuredTool<T>(input: StructuredCallInput<T>): Promise<{ value: T; usage: Usage }> {
-  const { llm, tier, tool } = input;
+  const session = input.llm.openSession?.();
+  try {
+    return await callWithClient(input, session?.client ?? input.llm);
+  } finally {
+    session?.close();
+  }
+}
+
+async function callWithClient<T>(input: StructuredCallInput<T>, llm: LlmClient): Promise<{ value: T; usage: Usage }> {
+  const { tier, tool } = input;
   const maxAttempts = Math.max(1, input.maxAttempts);
   const messages: LlmMessage[] = [
-    { role: "system", content: input.system },
+    { role: "system", content: FRAMEWORK_SYSTEM_PROMPT },
     { role: "user", content: input.user },
   ];
   const usage: Usage = { inputTokens: 0, outputTokens: 0 };

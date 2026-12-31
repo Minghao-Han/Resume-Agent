@@ -108,6 +108,20 @@ describe("data tools", () => {
     expect(await tool.execute({}, ctx)).toEqual({ source: '#let name = "New Name"\n= Resume' });
   });
 
+  it("returns a template without saved profile values when requested by the skill", async () => {
+    const data = fakeData({
+      template: '#let name = "Sample"\n#let email = "sample@example.test"\n= Resume',
+      profile: { name: "Saved Name", email: "saved@example.test" },
+    });
+    const tools = createDataTools(data);
+    expect(await byName(tools, "get_template").execute({ prefillPersonalFields: false }, ctx))
+      .toEqual({ source: '#let name = ""\n#let email = ""\n= Resume' });
+    expect(data.getProfile).not.toHaveBeenCalled();
+    expect(await byName(tools, "get_profile").execute({}, ctx)).toMatchObject({
+      profile: { name: "Saved Name", email: "saved@example.test" },
+    });
+  });
+
   it("reports a run input without a template id as an error result", async () => {
     const tool = byName(createDataTools(fakeData()), "get_template");
     expect(await tool.execute({}, { ...ctx, input: {} })).toEqual({ error: "The run input is missing templateId." });
@@ -126,6 +140,11 @@ describe("list_supplementary_highlights", () => {
 
   it("lists every highlight that is not excluded, with its experience header", async () => {
     expect(await run([experience("e1", ["h1", "h2"])], ["h1"])).toEqual({ experiences: [experience("e1", ["h2"])] });
+  });
+
+  it("includes the saved bullet and location in a single result", async () => {
+    const entry = { ...experience("e1", ["h1"]), location: "Pittsburgh, PA" };
+    expect(await run([entry], [])).toEqual({ experiences: [entry] });
   });
 
   it("leaves out an experience whose highlights are all excluded", async () => {

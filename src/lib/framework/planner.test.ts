@@ -41,8 +41,8 @@ describe("createPlan", () => {
     const { plan } = await createPlan(input, { llm });
     expect(plan.tasks).toEqual(valid);
     expect(llm.requests[0]).toMatchObject({ tier: "strong", forceTool: "submit_plan" });
-    expect(llm.requests[0].messages[0]).toEqual({ role: "system", content: "HOW" });
-    expect(llm.requests[0].messages[1]).toMatchObject({ role: "user" });
+    expect(llm.requests[0].messages[0].content).not.toContain("HOW");
+    expect(llm.requests[0].messages[1]).toMatchObject({ role: "user", content: expect.stringContaining("HOW") });
     expect(JSON.stringify(llm.requests[0].messages[1])).toContain("WHAT");
   });
 
@@ -51,7 +51,7 @@ describe("createPlan", () => {
     await createPlan({ ...input, planningInput: { language: "English" } }, { llm });
     await createPlan(input, { llm });
     const [withInput, without] = llm.requests.map((r) => r.messages[1].content);
-    expect(without).toBe("Make a plan for the following workflow:\n\nWHAT");
+    expect(without).toBe("Task guidance:\nHOW\n\nMake a plan for the following workflow:\n\nWHAT");
     expect(withInput).toBe(`${without}\n\nPlanning input:\n{\n  "language": "English"\n}`);
   });
 

@@ -256,6 +256,18 @@ async function fetchPage(rawUrl: string, deps: FetchUrlDeps): Promise<FetchUrlRe
   }
 }
 
+export async function fetchJobDescription(url: string, deps: FetchUrlDeps): Promise<FetchUrlResult> {
+  try {
+    return await fetchPage(url, deps);
+  } catch (err) {
+    if (err instanceof Refusal) return { error: err.message };
+    if (err instanceof Error && err.name === "TimeoutError") {
+      return { error: `Reading the page timed out (after more than ${deps.timeoutMs ?? FETCH_TIMEOUT_MS} ms).` };
+    }
+    return { error: `Reading the page failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
 export function createFetchUrlTool(deps: FetchUrlDeps): Tool<{ url: string }> {
   return defineTool({
     name: "fetch_url",
@@ -265,16 +277,6 @@ export function createFetchUrlTool(deps: FetchUrlDeps): Tool<{ url: string }> {
     inputSchema: z.object({ url: z.string().min(1) }),
     access: "read",
     tags: [TAG_NETWORK],
-    execute: async ({ url }): Promise<FetchUrlResult> => {
-      try {
-        return await fetchPage(url, deps);
-      } catch (err) {
-        if (err instanceof Refusal) return { error: err.message };
-        if (err instanceof Error && err.name === "TimeoutError") {
-          return { error: `Reading the page timed out (after more than ${deps.timeoutMs ?? FETCH_TIMEOUT_MS} ms).` };
-        }
-        return { error: `Reading the page failed: ${err instanceof Error ? err.message : String(err)}` };
-      }
-    },
+    execute: ({ url }) => fetchJobDescription(url, deps),
   });
 }

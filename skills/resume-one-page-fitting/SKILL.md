@@ -1,15 +1,23 @@
 # Resume One-Page Fitting
 
 **Length requirement for this resume: it must fill exactly one page.** After every compile, read
-`pageCount` and `fillRatio` from the `compile_document` result:
+`pageCount` and `fillRatio` from the `compile_resume_draft` result:
 
-- The target is `pageCount` equal to 1 **and** `fillRatio` of at least 0.9.
+- For initial generation, aim for `pageCount` equal to 1 and `fillRatio` between **0.97 and 1.00**.
+  A result below 0.97 calls for another fitting pass if meaningful content or a readable template
+  adjustment can close the gap. For refinement, the lower bound remains 0.90 and the user's requested
+  changes take priority.
+- In initial generation, when the compile result includes `layoutFittingTried`, the tool has already
+  tried small paragraph-spacing variants. Use its returned metrics. If the draft is one page with
+  a ratio of at least 0.95 after those trials, submit it unless there is a substantive content fix
+  to make. Keep the best compiled one-page draft when other edits overflow.
 - `pageCount` above 1 (or `fillRatio` above 1): the resume is too long — shrink it with the ordered
   algorithm in Section 2.
-- `pageCount` equal to 1 and `fillRatio` below 0.9: the resume is too short — fill it with the three
-  tiers in Section 4.
-- After every change, compile again and re-check. The resume is done only when it compiles and meets
-  the target.
+- If a single page falls below the lower bound, apply Section 4. If `fillRatio` is null, keep
+  checking compilation and page count and do not guess how much room is left.
+- Compile each candidate before judging it. Preserve the template's page dimensions and margins
+  throughout fitting so the measurements remain comparable. Never add blank blocks or extra
+  vertical space at the end to raise the ratio.
 
 Fit the content onto exactly one page through a strict, ordered adjustment algorithm — never arbitrary
 trimming or padding.
@@ -131,32 +139,35 @@ every compile costs a step.
 
 ## 4. Too short: filling leftover space
 
-The reverse problem: all selected content is placed and `fillRatio` is still below 0.9. Don't fill it
-by padding — each tier below has a different lever, tried in this order, and nothing gets added that
-wouldn't independently pass the relevance test against the JD.
+When a valid draft is below its lower bound, pick the next change based on the remaining gap.
+For initial generation at 0.94–0.96, try a small adjustment to body text size or leading first.
+Below 0.94, look for relevant material first. Prefer another useful bullet under an existing entry,
+then consider another entry if it covers a JD requirement not already supported. After a content
+change, use the remaining space estimate to decide whether to make one final layout adjustment.
+For refinement, use the same three options only within the scope of the user's request.
 
 ### Tier 1 — A little leftover space: layout, not content
 
-If the gap is small, close it the same way Section 2 closes an overflow, just in reverse: increase body
-font size (up to the 12pt ceiling) or loosen line spacing slightly (only enough to look intentional,
-not so much that sections start to feel disconnected). Don't reach for new content to soak up a gap
-this small.
+If the gap is small, increase body font size by about 0.25pt (up to the 12pt ceiling) or loosen line
+spacing slightly through the template's settings. Compile and keep the change only if it fits and
+reads well. If template settings are already at their useful limit, a short, independently relevant
+bullet can be tried if it is likely to fit.
 
 ### Tier 2 — A moderate amount of leftover space: deepen what's already there
 
 Before adding anything new, check whether an experience entry already on the resume has another saved
 highlight that didn't make the first cut: call `list_supplementary_highlights` once, passing in
 `excludeHighlightIds` the ids of every highlight already on the resume; it lists each unused highlight
-id with its one-line summary and tags under its experience. This is the only way to obtain unused
-highlights, and Tier 1 never calls it. Fetch the one you add with `get_highlights` and add it as a new
-bullet to that entry rather than introducing a new section. Prefer
+id with the saved resumeBullet in `summary`, tags, and its experience header. Use the returned
+summary directly. Add only as many bullets as the remaining space is likely to hold. Prefer
 deepening the entries that already rank highest in relevance/recency — they're the ones that most
 naturally absorb extra space and benefit from more evidence. Every added bullet still has to meet the
 normal bar: outcome-oriented, quantified wherever the saved data has a number (prefer quantified highlights), no invented numbers.
 
 ### Tier 3 — A lot of leftover space: add a secondarily-relevant entry
 
-Only reach for this once Tiers 1–2 genuinely can't close the gap. Add a further experience entry from
+Only reach for this when another bullet under an existing entry cannot close the gap and there is
+room for the entry heading and its supporting content. Add a further experience entry from
 the unused highlights (from the same `list_supplementary_highlights` result as in Tier 2; never call it a
 second time) and test its relevance: "which JD requirement
 does this support?" — it doesn't need to be a top-tier match (a top match would already be on the
@@ -164,5 +175,14 @@ resume), but it needs a real, defensible connection to the target role, not just
 general." Place it in its section by the reverse-chronological rule; work experience still ranks
 ahead of projects.
 
-If `list_supplementary_highlights` is not among your tools or returns no experience, stop after Tier 1 and say in your explanation
-that the page is not fully filled; never invent content to fill it.
+If `list_supplementary_highlights` is unavailable or has no relevant results, try a small layout
+adjustment within the template's constraints. If that still leaves room, report the reason in the
+explanation and accept the remaining whitespace.
+
+### Keep the best compiled draft during initial generation
+
+Keep the draft ID and compile result of the strongest readable one-page draft as you work. Prefer a fuller draft when it preserves the same or stronger
+evidence for the JD. If an addition pushes the draft to a second page, restore the saved draft and
+try a smaller addition or a small layout adjustment if there is time. Stop once the target is met
+or further edits would add no relevant evidence or reduce readability. When the target remains
+out of reach, submit the best saved one-page draft and say why you stopped.

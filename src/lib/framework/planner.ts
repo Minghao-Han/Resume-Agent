@@ -40,8 +40,8 @@ export async function createPlan(
   const { value, usage } = await callStructuredTool({
     llm: env.llm,
     tier: "strong",
-    system: input.planningPrompt,
     user: [
+      `Task guidance:\n${input.planningPrompt}`,
       `Make a plan for the following workflow:\n\n${input.planPrompt}`,
       ...(input.planningInput === undefined ? [] : [`Planning input:\n${JSON.stringify(input.planningInput, null, 2)}`]),
     ].join("\n\n"),

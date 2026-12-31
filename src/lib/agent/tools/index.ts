@@ -3,6 +3,7 @@ import type { TypstEngine } from "../typstCheck";
 import { createCompileDocumentTool } from "./compileDocument";
 import { createDataTools } from "./dataTools";
 import { createFetchUrlTool } from "./fetchUrl";
+import { createResumeDrafts } from "./resumeDrafts";
 import type { ResumeData } from "./resumeData";
 
 export type ResumeToolDeps = {
@@ -10,10 +11,12 @@ export type ResumeToolDeps = {
 };
 
 /** The one registry holding every tool of every resume workflow. */
-export function buildResumeTools(deps: ResumeToolDeps): ToolRegistry {
+export function buildResumeTools(deps: ResumeToolDeps) {
   const registry = new ToolRegistry();
   for (const tool of createDataTools(deps.data)) registry.register(tool);
   registry.register(createFetchUrlTool({ fetch: deps.fetch, lookup: deps.lookup }));
   registry.register(createCompileDocumentTool(deps.engine));
-  return registry;
+  const drafts = createResumeDrafts(deps.engine);
+  registry.register(drafts.tool);
+  return Object.assign(registry, { resolveSubmission: drafts.resolveSubmission });
 }

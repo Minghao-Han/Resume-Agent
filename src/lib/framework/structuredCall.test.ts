@@ -33,7 +33,7 @@ const BAD_VALUE = errorInfo("PLAN_TASK_DEPENDS_ON_ITSELF", { index: 1 });
 
 function call(llm: LlmClient, maxAttempts: number) {
   return callStructuredTool({
-    llm, tier: "fast", system: "S", user: "U",
+    llm, tier: "fast", user: "U",
     tool: { name: "submit", description: "d", parameters: { type: "object" } },
     parse: (args) => (args === "good" ? { ok: true, value: args } : { ok: false, problems: [BAD_VALUE] }),
     maxAttempts,

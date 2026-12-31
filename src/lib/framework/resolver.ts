@@ -124,7 +124,7 @@ function parseSubmission(args: unknown, input: ResolveInput): ParseResult<Resolu
   return problems.length === 0 ? { ok: true, value: resolution } : { ok: false, problems };
 }
 
-function systemPrompt(outputSkill: string, policy?: GeneratedSkillPolicy): string {
+function resolutionGuidance(outputSkill: string, policy?: GeneratedSkillPolicy): string {
   const isolation = (policy?.isolate ?? []).map(
     ({ sink, source }) =>
       `- A generated skill may not use tools tagged "${sink}" together with tools tagged "${source}"; a task bound to a generated skill with "${sink}" tools may not depend, directly or indirectly, on a task that uses "${source}" tools.`,
@@ -144,6 +144,7 @@ function userPrompt(input: ResolveInput): string {
   const tools = input.tools.map((t) => ({ name: t.name, description: t.description, access: t.access, tags: t.tags ?? [] }));
   const knowledge = [...input.skills.knowledge.values()].map((k) => ({ name: k.name, description: k.description }));
   return [
+    `Task guidance:\n${resolutionGuidance(input.outputSkill, input.policy)}`,
     `plan:\n${JSON.stringify(input.plan, null, 2)}`,
     `Existing step skills:\n${JSON.stringify(steps, null, 2)}`,
     `Available tools:\n${JSON.stringify(tools, null, 2)}`,
@@ -158,7 +159,6 @@ export async function resolveSkills(
   const { value, usage } = await callStructuredTool({
     llm: env.llm,
     tier: "standard",
-    system: systemPrompt(input.outputSkill, input.policy),
     user: userPrompt(input),
     tool: {
       name: SUBMIT_RESOLUTION,

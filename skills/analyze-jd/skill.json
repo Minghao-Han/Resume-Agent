@@ -1,8 +1,9 @@
 {
   "kind": "step",
   "name": "analyze-jd",
-  "description": "Get the job description (JD): when the run input's jdIsUrl is true, fetch the web page jdText points to with fetch_url once; otherwise jdText is the JD. Then extract the target company, role, keywords and requirements.",
-  "tools": ["fetch_url"],
+  "description": "Extract the target company, role, keywords and requirements from the prepared job description.",
+  "tools": [],
+  "inputFields": ["jdText", "language"],
   "modelTier": "fast",
   "maxSteps": 3,
   "references": ["resume-jd-reading"],

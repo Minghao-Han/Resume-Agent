@@ -1,9 +1,10 @@
 import OpenAI from "openai";
-import type { FunctionTool, Response, ResponseInputItem } from "openai/resources/responses/responses";
+import type { FunctionTool, Response, ResponseCreateParamsNonStreaming, ResponseInputItem } from "openai/resources/responses/responses";
 import { AppError } from "../errors";
 import type { LlmConfig } from "./config";
-import { llmContinuation, type LlmClient, type LlmMessage, type LlmRequest, type LlmResponse } from "./llm";
+import { llmContinuation, type LlmClient, type LlmMessage, type LlmRequest, type LlmResponse, type LlmSession } from "./llm";
 import { parseFunctionCall, scrubLlmError } from "./llmAdapterErrors";
+import { openResponsesSocket } from "./responsesSocket";
 
 export class ResponsesAdapter implements LlmClient {
   private readonly client: OpenAI;
@@ -14,21 +15,75 @@ export class ResponsesAdapter implements LlmClient {
   }
 
   async complete(request: LlmRequest): Promise<LlmResponse> {
-    let response: Response;
     try {
-      response = await this.client.responses.create({
-        model: this.config.models[request.tier],
-        input: request.messages.flatMap((message) => this.toInput(message)),
-        store: false,
-        include: ["reasoning.encrypted_content"],
-        ...(request.tools.length > 0 ? {
-          tools: request.tools.map((tool): FunctionTool => ({ type: "function", ...tool, strict: false })),
-        } : {}),
-        ...(request.forceTool ? { tool_choice: { type: "function", name: request.forceTool } } : {}),
-      });
+      return this.fromResponse(await this.client.responses.create(this.toRequest(request, request.messages)));
     } catch (error) {
+      if (error instanceof AppError) throw error;
       throw scrubLlmError(error, this.config.apiKey);
     }
+  }
+
+  openSession(): LlmSession {
+    // OpenAI's WebSocket protocol is separate from HTTP Responses compatibility.
+    if (this.client.baseURL.replace(/\/$/, "") !== "https://api.openai.com/v1") {
+      return { client: this, close() {} };
+    }
+
+    const socket = openResponsesSocket(this.client);
+    let previous: { id: string; messageCount: number; marker: object } | undefined;
+    let fallback = false;
+    let closed = false;
+
+    return {
+      close() {
+        closed = true;
+        socket.close();
+      },
+      client: {
+        complete: async (request) => {
+          if (closed) throw new Error("The model session is closed.");
+          if (fallback) return this.complete(request);
+
+          const assistant = previous && request.messages[previous.messageCount];
+          const continuing = assistant?.role === "assistant" && assistant[llmContinuation] === previous?.marker;
+          const messages = continuing && previous ? request.messages.slice(previous.messageCount + 1) : request.messages;
+          const body = this.toRequest(request, messages, true);
+          if (continuing && previous) body.previous_response_id = previous.id;
+
+          let response: Response;
+          try {
+            response = await socket.create(body);
+          } catch (error) {
+            if (closed) throw scrubLlmError(error, this.config.apiKey);
+            // HTTP replay recovers when a socket fails or its previous response is no longer available.
+            fallback = true;
+            socket.close();
+            return this.complete(request);
+          }
+
+          const result = this.fromResponse(response);
+          const marker = result[llmContinuation];
+          previous = marker && response.id ? { id: response.id, messageCount: request.messages.length, marker } : undefined;
+          return result;
+        },
+      },
+    };
+  }
+
+  private toRequest(request: LlmRequest, messages: LlmMessage[], chained = false): ResponseCreateParamsNonStreaming {
+    return {
+      model: this.config.models[request.tier],
+      input: messages.flatMap((message) => this.toInput(message, chained)),
+      store: false,
+      include: ["reasoning.encrypted_content"],
+      ...(request.tools.length > 0 ? {
+        tools: request.tools.map((tool): FunctionTool => ({ type: "function", ...tool, strict: false })),
+      } : {}),
+      ...(request.forceTool ? { tool_choice: { type: "function", name: request.forceTool } } : {}),
+    };
+  }
+
+  private fromResponse(response: Response): LlmResponse {
     if (!Array.isArray(response.output) || (response.status && response.status !== "completed")) {
       throw new AppError("MODEL_REPLY_UNRECOGNIZED");
     }
@@ -65,12 +120,12 @@ export class ResponsesAdapter implements LlmClient {
     };
   }
 
-  private toInput(message: LlmMessage): ResponseInputItem[] {
+  private toInput(message: LlmMessage, chained: boolean): ResponseInputItem[] {
     if (message.role === "tool") {
       return [{ type: "function_call_output", call_id: message.toolCallId, output: message.content }];
     }
     if (message.role !== "assistant") {
-      return [{ role: message.role, content: message.content }];
+      return [{ role: chained && message.role === "system" ? "developer" : message.role, content: message.content }];
     }
 
     const continuation = message[llmContinuation];

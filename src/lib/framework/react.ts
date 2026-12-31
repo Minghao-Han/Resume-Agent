@@ -3,7 +3,7 @@ import { englishErrorText, errorDetail, errorInfo, type ErrorInfo } from "../err
 import type { AgentEventType, EventBus } from "./events";
 import { HookChain, SUBMIT_RESULT, truncateHook, whitelistHook, type ToolCall, type ToolHook } from "./hooks";
 import { validatorFromJsonSchema } from "./jsonSchema";
-import { assistantMessage, type LlmClient, type LlmMessage, type LlmResponse, type LlmToolCall } from "./llm";
+import { assistantMessage, FRAMEWORK_SYSTEM_PROMPT, type LlmClient, type LlmMessage, type LlmResponse, type LlmSession, type LlmToolCall } from "./llm";
 import type { StepSkill } from "./skill";
 import type { ToolContext, ToolRegistry } from "./tool";
 import { applyPinnedArgs, hidePinnedParams } from "./toolArgs";
@@ -14,11 +14,12 @@ export const DEFAULT_TASK_TIMEOUT_MS = 300000;
 
 export type TaskRequest = {
   runId: string; taskIndex: number; title: string;
-  skill: StepSkill; systemPrompt: string; instruction: string;
+  skill: StepSkill; guidance: string; instruction: string;
   input: unknown; deps: DepResult[]; history?: ChatMessage[];
 };
 export type TaskEnv = {
   llm: LlmClient; tools: ToolRegistry; bus: EventBus;
+  resolveSubmission?: (skill: StepSkill, output: unknown, ctx: ToolContext) => unknown;
   extraHooks?: ToolHook[]; now?: () => number; timeoutMs?: number;
 };
 
@@ -66,17 +67,27 @@ function toToolContent(observation: unknown): string {
   }
 }
 
+function projectInput(input: unknown, fields: readonly string[] | undefined): unknown {
+  if (!fields || !input || typeof input !== "object" || Array.isArray(input)) return input;
+  const values = input as Record<string, unknown>;
+  return Object.fromEntries(fields.filter((field) => Object.hasOwn(values, field)).map((field) => [field, values[field]]));
+}
+
 function buildMessages(request: TaskRequest): LlmMessage[] {
-  const parts = [
-    request.instruction,
-    `Run input:\n${toJson(request.input)}`,
+  const guidance = [
+    `Task guidance:\n${request.guidance}`,
+    "Before each tool call, first explain in one or two sentences why you are making it.",
+  ].join("\n\n");
+  const task = [
+    `Task instruction:\n${request.instruction}`,
+    `Run input:\n${toJson(projectInput(request.input, request.skill.inputFields))}`,
     ...request.deps.map((dep) => `Result of task ${dep.index} (${dep.title}):\n${toJson(dep.output)}`),
-  ];
-  return [
-    { role: "system", content: request.systemPrompt },
-    ...(request.history ?? []).map((m): LlmMessage => ({ role: m.role, content: m.content })),
-    { role: "user", content: parts.join("\n\n") },
-  ];
+  ].join("\n\n");
+  const system: LlmMessage = { role: "system", content: FRAMEWORK_SYSTEM_PROMPT };
+  if (!request.history?.length) {
+    return [system, { role: "user", content: `${guidance}\n\n${task}` }];
+  }
+  return [system, { role: "user", content: guidance }, ...request.history, { role: "user", content: task }];
 }
 
 function submitResultSpec(skill: StepSkill): LlmToolSpec {
@@ -92,9 +103,13 @@ function makeHooks(allowed: string[], extra: ToolHook[] = []): HookChain {
   return new HookChain([whitelistHook(allowed), ...extra, truncateHook()]);
 }
 
-function checkSubmission(args: unknown, validateOutput: z.ZodType): CallOutcome {
-  const parsed = validateOutput.safeParse(args);
-  if (parsed.success) return { observation: null, isError: false, submitted: parsed.data };
+function checkSubmission(args: unknown, turn: Turn): CallOutcome {
+  const parsed = turn.validateOutput.safeParse(args);
+  if (parsed.success) {
+    const resolve = turn.env.resolveSubmission;
+    const submitted = resolve ? resolve(turn.request.skill, parsed.data, turn.ctx) : parsed.data;
+    return { observation: null, isError: false, submitted };
+  }
   return { observation: `The submitted result does not match the required format:\n${z.prettifyError(parsed.error)}`, isError: true };
 }
 
@@ -105,7 +120,7 @@ async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): 
     const hookCall: ToolCall = { id: call.id, name: call.name, args: call.args };
     const decision = hooks.before(hookCall, turn.ctx);
     if (!decision.allow) return fail(decision.reason);
-    if (call.name === SUBMIT_RESULT) return checkSubmission(call.args, turn.validateOutput);
+    if (call.name === SUBMIT_RESULT) return checkSubmission(call.args, turn);
     const tool = turn.env.tools.get(call.name);
     if (!tool) return fail(`Tool ${call.name} is not registered.`);
     const parsed = tool.inputSchema.safeParse(call.args);
@@ -238,8 +253,17 @@ export async function runTask(request: TaskRequest, env: TaskEnv): Promise<TaskR
   const { skill } = request;
   publish("TASK_STARTED", { title: request.title, skill: skill.name, modelTier: skill.modelTier });
 
-  const work = runLoop({ request, env, state, publish });
-  const outcome = await withTimeout(work, env.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS, state);
+  let session: LlmSession | undefined;
+  let outcome: Outcome;
+  try {
+    session = env.llm.openSession?.();
+    const taskEnv = session ? { ...env, llm: session.client } : env;
+    outcome = await withTimeout(runLoop({ request, env: taskEnv, state, publish }), env.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS, state);
+  } catch (err) {
+    outcome = { ok: false, error: wrapError("MODEL_CALL_FAILED", err) };
+  } finally {
+    session?.close();
+  }
   state.finished = true;
 
   const result: TaskResult = {

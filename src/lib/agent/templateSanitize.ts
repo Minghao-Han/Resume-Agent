@@ -39,14 +39,14 @@ const PERSONAL_INFO_VAR_MAP: Record<string, keyof TemplatePersonalInfo | null> =
  * compile here exactly as they would with the real `typst` CLI. See
  * `typstClient.ts` for where the package registry is wired up.
  */
-export function sanitizeTemplateSource(templateSource: string, personalInfo: TemplatePersonalInfo): string {
+export function sanitizeTemplateSource(templateSource: string, personalInfo?: TemplatePersonalInfo): string {
   const result = templateSource.replace(
     /#let\s+([A-Za-z_][\w-]*)\s*=\s*"((?:[^"\\]|\\.)*)"/g,
     (full: string, varName: string) => {
       const key = varName.toLowerCase();
       if (!(key in PERSONAL_INFO_VAR_MAP)) return full;
       const field = PERSONAL_INFO_VAR_MAP[key];
-      const replacement = field ? personalInfo[field] : "";
+      const replacement = field ? (personalInfo?.[field] ?? "") : "";
       return `#let ${varName} = "${replacement.replace(/"/g, '\\"')}"`;
     }
   );
