@@ -35,6 +35,8 @@ export function createResumeDrafts(engine: TypstEngine) {
     description: "Apply a line-number-free context patch and compile the resume in memory. " +
       "For the first refinement, patch the current resume, or omit patch to compile it as-is. " +
       "For subsequent revisions send draftId and patch. Returns draftId, pageCount, fillRatio and errors without the source. " +
+      "Also returns remainingLines and remainingChars, the estimated extra body lines and characters they can hold " +
+      "on the first page, or null when unknown. " +
       "Initial generation can try small layout adjustments locally and reports layoutFittingTried when it does. " +
       "Patch the text you authored; compiler fixes are applied separately.",
     inputSchema: draftInput,
