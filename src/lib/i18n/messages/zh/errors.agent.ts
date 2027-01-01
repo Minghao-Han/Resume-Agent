@@ -10,6 +10,8 @@ export const agentErrors = {
   // The `error` of a failed run result.
   /** The run failed and reported no reason. */
   RUN_FAILED: "运行失败。",
+  JD_FETCH_RATE_LIMITED: "职位网站暂时限制了读取请求（HTTP 429）。请稍后重试，或直接粘贴职位描述。",
+  JD_FETCH_FAILED: "读取职位链接失败。{detail}",
   JD_URL_UNREADABLE: "无法读取该链接的内容，请改为直接粘贴 JD 文本。",
   JD_TEXT_MISSING: "没有提供 JD 正文，请粘贴 JD 文本或链接。",
   JD_NOT_RECOGNIZED: "无法从这段文字里识别出职位描述，请确认粘贴的是完整的 JD。",

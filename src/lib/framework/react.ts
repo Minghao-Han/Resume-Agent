@@ -6,7 +6,7 @@ import { validatorFromJsonSchema } from "./jsonSchema";
 import { createKnowledgeTool, readReferencedGuides } from "./knowledgeTool";
 import { assistantMessage, FRAMEWORK_SYSTEM_PROMPT, type LlmClient, type LlmMessage, type LlmResponse, type LlmSession, type LlmToolCall } from "./llm";
 import type { SkillSet, StepSkill } from "./skill";
-import { ToolRegistry, type ToolContext } from "./tool";
+import { TaskFailure, ToolRegistry, type ToolContext } from "./tool";
 import { applyPinnedArgs, hidePinnedParams } from "./toolArgs";
 import type { ChatMessage, DepResult, LlmToolSpec, TaskResult } from "./types";
 import { wrapError } from "./wrapError";
@@ -131,6 +131,7 @@ async function handleToolCall(call: LlmToolCall, turn: Turn, hooks: HookChain): 
     const result = await tool.execute(parsed.data, turn.ctx);
     return { observation: hooks.after(hookCall, result, turn.ctx), isError: false };
   } catch (err) {
+    if (err instanceof TaskFailure) throw err;
     return fail(`Tool call failed: ${errorDetail(err)}`);
   }
 }
@@ -218,7 +219,7 @@ async function runLoop(turn: Omit<Turn, "messages" | "validateOutput" | "ctx">):
       ...turn,
       env: { ...env, tools },
       messages: buildMessages(request, guides),
-      ctx: { runId: request.runId, taskIndex: request.taskIndex, input: request.input },
+      ctx: { skillName: skill.name, runId: request.runId, taskIndex: request.taskIndex, input: request.input },
       validateOutput: validatorFromJsonSchema(skill.output),
     };
     const normal: StepMode = { specs: buildToolSpecs(skill, tools, names), hooks: makeHooks(names, env.extraHooks) };
@@ -234,7 +235,7 @@ async function runLoop(turn: Omit<Turn, "messages" | "validateOutput" | "ctx">):
     };
     return (await runStep(full, forced)) ?? { ok: false, error: STEPS_EXHAUSTED_ERROR };
   } catch (err) {
-    if (err instanceof ModelCallError) return { ok: false, error: err.info };
+    if (err instanceof ModelCallError || err instanceof TaskFailure) return { ok: false, error: err.info };
     return { ok: false, error: wrapError("TASK_CRASHED", err) };
   }
 }

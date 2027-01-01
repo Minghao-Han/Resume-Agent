@@ -10,7 +10,6 @@ import type { WorkflowDeps } from "./resumeWorkflow";
 import { createRun, createSkillFs, defaultAppPaths, defaultLlmSettingsStore, onlySkill, withoutSkill } from "./runtime";
 import { ASSISTANT_SKILL, loadCatalog, mentionableSkillNames, skillRootsOf } from "./skillCatalog";
 import { buildResumeTools } from "./tools";
-import { fetchJobDescription } from "./tools/fetchUrl";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import { createPrismaResumeData, type ResumeData } from "./tools/resumeData";
 import { buildAssistantTools, nodeSkillDirFs } from "./tools/skillAdminTools";
@@ -46,7 +45,6 @@ function startRun({ config, flags, subscribers }: StartArgs): WorkflowDeps {
   });
   return {
     runtime, engine: typst, data,
-    fetchJd: (url) => fetchJobDescription(url, { fetch: globalThis.fetch, lookup: lookupAll }),
   };
 }
 

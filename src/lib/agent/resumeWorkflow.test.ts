@@ -43,7 +43,6 @@ const data: WorkflowDeps["data"] = {
 function deps(run: RunResult): WorkflowDeps {
   return {
     data,
-    fetchJd: async (url) => ({ url, text: "Backend Engineer", truncated: false }),
     runtime: { runPlan: async () => run, runSingleTask: async () => run },
     engine: engine(),
   };
@@ -63,17 +62,15 @@ const MODEL_FAILED = errorInfo("MODEL_CALL_FAILED", { detail: "connect ECONNREFU
 const input: GenerationInput = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1", language: "Chinese" };
 
 describe("runGeneration", () => {
-  it("prepares the URL and saved data before the run and reads selected highlights for generation", async () => {
-    const fetchJd = vi.fn().mockResolvedValue({ text: "Prepared JD" });
+  it("passes the submitted URL to analysis and prepares saved data before the run and reads selected highlights for generation", async () => {
     const listExperiences = vi.fn().mockResolvedValue([{ id: "experience-1" }]);
     const getProfile = vi.fn().mockResolvedValue(profile);
     const getHighlights = vi.fn().mockResolvedValue([{ id: "selected" }]);
     const runPlan: WorkflowDeps["runtime"]["runPlan"] = async (_name, _input, options) => {
-      expect(fetchJd).toHaveBeenCalledWith(input.jdText);
       expect(listExperiences).toHaveBeenCalledOnce();
       expect(getProfile).toHaveBeenCalledOnce();
       const prepare = options!.prepareTaskInput!;
-      expect(await prepare("analyze-jd", [])).toMatchObject({ jdText: "Prepared JD" });
+      expect(await prepare("analyze-jd", [])).toMatchObject({ jdText: input.jdText, jdIsUrl: true });
       expect(await prepare("select-highlights", [])).toMatchObject({ experiences: [{ id: "experience-1" }] });
       expect(await prepare("generate-resume", [{
         index: 2, title: "Selection", output: { selections: [{ highlightId: "selected" }, { highlightId: "missing" }] },
@@ -86,20 +83,11 @@ describe("runGeneration", () => {
     };
     const setup = deps(runResult(fullMap));
     const result = await runGeneration(input, {
-      ...setup, fetchJd, data: { ...data, listExperiences, getProfile, getHighlights },
+      ...setup, data: { ...data, listExperiences, getProfile, getHighlights },
       runtime: { ...setup.runtime, runPlan },
     });
     expect(result.status).toBe("succeeded");
     expect(getHighlights).toHaveBeenCalledWith(["selected", "missing"], ["title", "resumeBullet", "tags", "skills"]);
-  });
-
-  it("returns an unreadable URL without calling the model", async () => {
-    const runPlan = vi.fn();
-    const result = await runGeneration(input, {
-      ...deps(runResult([])), fetchJd: async () => ({ error: "HTTP 404" }), runtime: { runPlan, runSingleTask: vi.fn() },
-    });
-    expect(result).toMatchObject({ status: "failed", error: { code: "JD_URL_UNREADABLE" }, usage: { inputTokens: 0, outputTokens: 0 } });
-    expect(runPlan).not.toHaveBeenCalled();
   });
 
   it.each(["Chinese", "English"] as const)("gives the %s interface language to every task and to the planner", async (language) => {

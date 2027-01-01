@@ -30,7 +30,6 @@ const data: WorkflowDeps["data"] = {
 function workflow(run: () => Promise<RunResult> = async () => succeededRun): WorkflowDeps {
   return {
     data,
-    fetchJd: async (url) => ({ url, text: "Backend Engineer", truncated: false }),
     runtime: { runPlan: run, runSingleTask: run },
     engine: {
       compileToSvg: async () => ({ svg: '<g data-page-height="792"></g>', pageCount: 1 }),

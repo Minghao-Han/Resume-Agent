@@ -23,7 +23,6 @@ const SAVED_BULLET_SENTENCE =
 const WRITING_TOOLS = ["compile_resume_draft", "list_supplementary_highlights"];
 const REFINE_TOOLS = ["get_template", "get_highlights", ...WRITING_TOOLS];
 
-const NOT_A_JD_SUBMISSION = '`{"company": "", "role": "", "keywords": [], "requirements": []}`';
 
 const SUPPLEMENTARY_RULE =
   "Call `list_supplementary_highlights` only when a compile result shows the document is under-filled according to the length requirements given in the task guidance; never call it in any other situation.";
@@ -126,8 +125,8 @@ function fakeToolDeps(): ResumeToolDeps {
 }
 
 /** A resume run, built as the app builds it: the resume registry, and every skill but the assistant's. */
-function makeRuntime(llm: LlmClient): AgentRuntime {
-  const tools = buildResumeTools(fakeToolDeps());
+function makeRuntime(llm: LlmClient, deps = fakeToolDeps()): AgentRuntime {
+  const tools = buildResumeTools(deps);
   return new AgentRuntime({
     llm, tools, resolveSubmission: tools.resolveSubmission,
     skillStore: new SkillStore([skillsDir], withoutSkill(ASSISTANT_SKILL)(createSkillFs(), [skillsDir])),
@@ -173,7 +172,7 @@ describe("built-in skills", () => {
   });
 
   it.each([
-    ["analyze-jd", "fast", 3, [], ["resume-jd-reading"]],
+    ["analyze-jd", "fast", 3, ["fetch_url"], ["resume-jd-reading"]],
     ["select-highlights", "standard", 4, [], ["resume-jd-reading"]],
     ["generate-resume", "strong", 7, WRITING_TOOLS,
       ["resume-typst-writing", "resume-one-page-fitting"]],
@@ -218,18 +217,10 @@ describe("built-in skills", () => {
     expect(prompt.match(/^\d+\. /gm)).toEqual(["1. ", "2. ", "3. ", "4. "]);
   });
 
-  it("tells analyze-jd to read the prepared JD text", async () => {
-    const prompt = (await load()).steps.get("analyze-jd")!.prompt;
-    expect(prompt).toContain("The app has already resolved any submitted URL");
-  });
-
-  it("makes analyze-jd's role a required non-empty string, so an empty role fails the output schema", async () => {
-    const output = (await load()).steps.get("analyze-jd")!.output as { properties: { role: { minLength?: number } } };
-    expect(output.properties.role.minLength).toBe(1);
-  });
-
-  it("tells analyze-jd to repeat the failing submission on every re-prompt", async () => {
-    expect((await load()).steps.get("analyze-jd")!.prompt).toContain(`every time only submit ${NOT_A_JD_SUBMISSION} again`);
+  it("gives JD analysis the submitted link and its reading tool", async () => {
+    const skill = (await load()).steps.get("analyze-jd")!;
+    expect(skill.inputFields).toContain("jdIsUrl");
+    expect(skill.tools).toContain("fetch_url");
   });
 
   it.each(["generate-resume", "refine-resume"])("lets %s fetch supplementary highlights only when under-filled", async (name) => {
@@ -358,10 +349,31 @@ describe("built-in skills", () => {
     const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
     expect(result).toMatchObject({ status: "succeeded", output: { ...resume, typstSource: resume.typstSource + "\n" } });
     expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
-    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["read_knowledge", "submit_result"]);
+    expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["fetch_url", "read_knowledge", "submit_result"]);
   });
 
-  it("fails the run with the not-a-JD message when analyze-jd keeps submitting the failing result", async () => {
+  it.each([200, 429])("reads a job link inside the analysis loop (HTTP %i)", async (status) => {
+    const url = "https://jobs.example.com/1";
+    const analysis = { company: "Acme", role: "Engineer", keywords: [], requirements: [] };
+    const llm: LlmClient = {
+      async complete(request) {
+        const observation = request.messages.at(-1);
+        if (observation?.role !== "tool") return submit(analysis);
+        if (observation.content.includes("before submitting")) return call("fetch_url", { url });
+        expect(observation.content).toContain(status === 200 ? "Hiring an Engineer" : "429");
+        return submit(analysis);
+      },
+    };
+    const runtime = makeRuntime(llm, {
+      ...fakeToolDeps(), lookup: async () => ["93.184.216.34"],
+      fetch: async () => new Response("Hiring an Engineer", { status }),
+    });
+    const run = await runtime.runSingleTask("analyze-jd", { jdText: url, jdIsUrl: true });
+    if (status === 200) expect(run).toMatchObject({ status: "succeeded", output: analysis });
+    else expect(run).toMatchObject({ status: "failed", error: { code: "JD_FETCH_RATE_LIMITED" } });
+  });
+
+  it("fails the run with the not-a-JD message when analyze-jd reports unusable text", async () => {
     const set = await load();
     const llm = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
       "analyze-jd": submit({ company: "", role: "", keywords: [], requirements: [] }),
