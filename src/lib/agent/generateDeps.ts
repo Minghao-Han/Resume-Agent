@@ -1,7 +1,8 @@
 // Real wiring of the agent endpoints, no logic of its own (covered by the manual check).
 import { lookup } from "node:dns/promises";
+import { join } from "node:path";
 import type { AgentFlags, EventSubscriber, LlmConfig } from "@/lib/framework";
-import { prisma } from "@/lib/db";
+import { captureResumeDatabase, prisma } from "@/lib/db";
 import type { AssistantHandlerDeps, MentionablesDeps } from "./assistantHandler";
 import type { AssistantDeps } from "./assistantWorkflow";
 import type { DistillHandlerDeps } from "./distillHandler";
@@ -13,6 +14,7 @@ import { buildResumeTools } from "./tools";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import { createPrismaResumeData, type ResumeData } from "./tools/resumeData";
 import { buildAssistantTools, nodeSkillDirFs } from "./tools/skillAdminTools";
+import { createTemplateCapacityStore } from "./templateCapacity";
 import type { TypstEngine } from "./typstCheck";
 import { compileToSvg, countBodyChars, measureAutoHeight, measureBodyTypography } from "./typstServerCompile";
 
@@ -35,16 +37,21 @@ function startRun({ config, flags, subscribers }: StartArgs): WorkflowDeps {
   const typst = engine();
   // One registry holds all resume tools: every run checks the tools that any step skill names. The assistant
   // skill names the skill tools, which are not in it, so resume runs do not see that skill at all.
-  const source = createPrismaResumeData(prisma);
+  const paths = defaultAppPaths();
+  const { client, scope } = captureResumeDatabase();
+  const source = createPrismaResumeData(client);
   let experiences: ReturnType<ResumeData["listExperiences"]> | undefined;
   const data = { ...source, listExperiences: () => experiences ??= source.listExperiences() };
   const tools = resumeTools(typst, data);
   const { runtime } = createRun({
-    config, flags, paths: defaultAppPaths(), tools, resolveSubmission: tools.resolveSubmission, policy: RESUME_SKILL_POLICY, subscribers,
+    config, flags, paths, tools, resolveSubmission: tools.resolveSubmission, policy: RESUME_SKILL_POLICY, subscribers,
     skillView: withoutSkill(ASSISTANT_SKILL),
   });
   return {
-    runtime, engine: typst, data,
+    runtime, engine: typst, data, resumeDrafts: tools.resumeDrafts,
+    ...(scope ? {
+      templateCapacity: { scope, store: createTemplateCapacityStore(join(paths.dataDir, "storage", "agent", "template-capacity.db")) },
+    } : {}),
   };
 }
 

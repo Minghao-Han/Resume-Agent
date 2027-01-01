@@ -33,8 +33,10 @@ const readEnvFile = cachedEnvFileReader(resolveAppPaths(process.env, process.cwd
 const holder = globalThis.__prismaCache ?? { state: null };
 if (process.env.NODE_ENV !== "production") globalThis.__prismaCache = holder;
 
+const currentSelection = () => selectDatabase(databaseSource(process.env, readEnvFile()));
+
 const cache = new ClientCache<PrismaClient>(
-  { select: () => selectDatabase(databaseSource(process.env, readEnvFile())), create: createClient, dispose: disposeLater },
+  { select: currentSelection, create: createClient, dispose: disposeLater },
   holder,
 );
 
@@ -50,3 +52,11 @@ export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
     return typeof value === "function" ? value.bind(client) : value;
   },
 });
+
+/** Capture one database for the lifetime of a generation request. */
+export function captureResumeDatabase() {
+  const selection = currentSelection();
+  const client = cache.current(selection);
+  const scope = selection.kind === "invalid" ? undefined : JSON.stringify([selection.kind, selection.url]);
+  return { client, scope };
+}

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, type Tool } from "@/lib/framework";
 import { sanitizeTemplateSource } from "../templateSanitize";
+import { resumeIdsByInput } from "./resumeIds";
 import { TAG_PERSONAL_DATA } from "./policy";
 import { HIGHLIGHT_FIELDS, type ExperienceBrief, type HighlightBrief, type ResumeData } from "./resumeData";
 
@@ -62,9 +63,12 @@ export function createDataTools(data: ResumeData): Tool[] {
         "excludeHighlightIds. Returns experience headers, including saved locations, and each highlight's id, " +
         "title, tags, skills and saved resumeBullet in summary. Use the returned summary directly; do not fetch it again.",
       inputSchema: supplementarySchema,
-      execute: async ({ excludeHighlightIds }) => ({
-        experiences: supplementaryHighlights(await data.listExperiences(), excludeHighlightIds),
-      }),
+      execute: async ({ excludeHighlightIds }, ctx) => {
+        const aliases = ctx.input && typeof ctx.input === "object" ? resumeIdsByInput.get(ctx.input) : undefined;
+        const excluded = aliases ? excludeHighlightIds.map(aliases.storedHighlightId) : excludeHighlightIds;
+        const experiences = supplementaryHighlights(await data.listExperiences(), excluded);
+        return { experiences: aliases ? aliases.project(experiences) : experiences };
+      },
     }),
     defineTool({
       ...common,

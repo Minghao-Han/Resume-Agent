@@ -1,22 +1,24 @@
 {
   "kind": "step",
   "name": "generate-resume",
-  "description": "Generate a complete, compilable Typst resume from the template, JD analysis and selected highlights. Fit the draft using compile measurements and submit the best compiled source with a short explanation.",
-  "tools": ["compile_resume_draft", "list_supplementary_highlights"],
+  "description": "Write and compile a complete Typst draft from the template, JD analysis and selected highlights. Submit its draft ID and the IDs of the saved highlights actually used.",
+  "tools": ["compile_resume_draft"],
   "modelTier": "strong",
-  "maxSteps": 7,
+  "maxSteps": 4,
   "inputFields": ["profile", "templateSource", "highlights", "missingHighlightIds", "language"],
-  "references": ["resume-typst-writing", "resume-one-page-fitting"],
+  "dependencyFields": ["company", "role", "keywords", "requirements"],
+  "references": ["resume-typst-writing"],
   "inlineKnowledge": true,
   "output": {
     "type": "object",
     "properties": {
-      "draftId": { "type": "string", "description": "ID returned by compile_resume_draft for the best draft" },
+      "draftId": { "type": "string", "description": "ID returned by compile_resume_draft for the authored draft" },
       "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
       "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
+      "highlightIds": { "type": "array", "items": { "type": "string" }, "description": "The supplied short IDs of the saved highlights actually used in this draft, in resume order" },
       "explanation": { "type": "string", "description": "2 to 4 sentences, in the language named by the run input's `language` when there is no user message, on what this resume highlights, what trade-offs were made, and the placeholders the user needs to fill in or unresolved compile errors" }
     },
-    "required": ["draftId", "company", "role", "explanation"],
+    "required": ["draftId", "company", "role", "explanation", "highlightIds"],
     "additionalProperties": false
   }
 }

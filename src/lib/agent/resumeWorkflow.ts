@@ -5,6 +5,9 @@ import type { GenerationNote, GenerationResult, TaskSummary } from "@/lib/genera
 import type { InterfaceLanguage } from "./interfaceLanguage";
 import { sanitizeTemplateSource } from "./templateSanitize";
 import { MAX_HIGHLIGHT_IDS } from "./tools/dataTools";
+import { createResumeIds, resumeIdsByInput } from "./tools/resumeIds";
+import type { createResumeDrafts } from "./tools/resumeDrafts";
+import { templateCapacityKey, type TemplateCapacityStore } from "./templateCapacity";
 import type { ResumeData } from "./tools/resumeData";
 import { checkDocument, compiledSource, type TypstEngine } from "./typstCheck";
 
@@ -15,7 +18,7 @@ const ANALYZE_JD_SKILL = "analyze-jd";
 /** Fallback when analysis ends without a valid submission. */
 const REJECTED_SUBMISSION_CODE: ErrorCode = "TASK_STEPS_EXHAUSTED";
 const REVIEW_SKILL = "review-resume";
-
+const FIT_SKILL = "fit-resume";
 
 /**
  * The run input every task of the run reads. `language` is the interface language: what the skills write
@@ -27,16 +30,22 @@ export type WorkflowDeps = {
   runtime: Pick<AgentRuntime, "runPlan" | "runSingleTask">;
   engine: TypstEngine;
   data: ResumeData;
+  resumeDrafts?: ReturnType<typeof createResumeDrafts>;
+  templateCapacity?: { scope: string; store: TemplateCapacityStore };
 };
 
-const resumeOutputSchema = z.object({
-  typstSource: z.string().min(1),
+const resumeMetadataSchema = z.object({
   company: z.string().default(""),
   role: z.string().default(""),
   explanation: z.string().default(""),
 });
+const resumeOutputSchema = resumeMetadataSchema.extend({ typstSource: z.string().min(1) });
+const draftOutputSchema = resumeMetadataSchema.extend({
+  draftId: z.string().min(1),
+  highlightIds: z.array(z.string()).optional(),
+});
 const reviewOutputSchema = z.object({ issues: z.array(z.string()) });
-const selectionsSchema = z.object({ selections: z.array(z.object({ highlightId: z.string() })) });
+const selectionsSchema = z.object({ selections: z.array(z.object({ highlightId: z.string(), reason: z.string().optional() })) });
 
 function sortedEntries(resultMap: ResultMap): Array<[number, TaskResult]> {
   return [...resultMap.entries()].sort(([a], [b]) => a - b);
@@ -88,7 +97,15 @@ async function finalize(
   const failed = (error: ErrorInfo): GenerationResult => ({ status: "failed", error, pageCount: null, fillRatio: null, usage, tasks });
   if (run.status === "failed") return failed(failureError(run.error, run.resultMap, options.input));
 
-  const parsed = resumeOutputSchema.safeParse(run.output);
+  const draftOutput = draftOutputSchema.safeParse(run.output).data;
+  const outputSkill = options.flowChecks ? FIT_SKILL : REFINE_SKILL;
+  const taskIndex = sortedEntries(run.resultMap).find(([, task]) => task.skill === outputSkill && task.status === "succeeded")?.[0];
+  const draft = draftOutput && taskIndex !== undefined
+    ? deps.resumeDrafts?.readFinal(run.runId, taskIndex, draftOutput.draftId)
+    : undefined;
+  const parsed = resumeOutputSchema.safeParse(draft
+    ? { ...draftOutput, typstSource: draft.source }
+    : deps.resumeDrafts ? undefined : run.output);
   if (!parsed.success) return failed(errorInfo("RESUME_OUTPUT_INVALID"));
   const resume = parsed.data;
 
@@ -97,8 +114,8 @@ async function finalize(
   let fillRatio: number | null = null;
   const notes: GenerationNote[] = [];
   try {
-    const check = await checkDocument(resume.typstSource, deps.engine);
-    typstSource = compiledSource(resume.typstSource, check);
+    const check = draft?.diagnostics ?? await checkDocument(resume.typstSource, deps.engine);
+    typstSource = draft?.source ?? compiledSource(resume.typstSource, check);
     pageCount = check.pageCount;
     fillRatio = check.fillRatio;
     if (!check.ok) notes.push({ key: "compileFailed", items: check.errors });
@@ -118,29 +135,125 @@ async function finalize(
  * Only the interface language is sent to the planner, which writes the visible task titles.
  */
 export async function runGeneration(input: GenerationInput, deps: WorkflowDeps): Promise<GenerationResult> {
+  const generatedAt = Date.now();
   const [experiences, profile, rawTemplate] = await Promise.all([
     deps.data.listExperiences(), deps.data.getProfile(), deps.data.getTemplateSource(input.templateId),
   ]);
   if (rawTemplate === null) throw new AppError("GENERATE_TEMPLATE_NOT_FOUND");
   const templateSource = sanitizeTemplateSource(rawTemplate);
-  const run = await deps.runtime.runPlan(PLAN_NAME, input, {
-    planningInput: { language: input.language },
-    async prepareTaskInput(skill, upstream) {
-      switch (skill) {
-        case "select-highlights": return { ...input, experiences };
-        case "generate-resume": {
-          const selections = upstream.flatMap(({ output }) => selectionsSchema.safeParse(output).data?.selections ?? []);
-          const ids = [...new Set(selections.map(({ highlightId }) => highlightId))].slice(0, MAX_HIGHLIGHT_IDS);
-          const highlights = ids.length ? await deps.data.getHighlights(ids, ["title", "resumeBullet", "tags", "skills"]) : [];
-          const found = new Set(highlights.map(({ id }) => id));
-          return { ...input, profile, templateSource, highlights, missingHighlightIds: ids.filter((id) => !found.has(id)) };
+  const aliases = createResumeIds();
+  const candidates = aliases.project(experiences);
+  const cache = deps.templateCapacity;
+  const cacheKey = cache && templateCapacityKey(cache.scope, input.templateId, rawTemplate);
+  const completions = new WeakMap<object, { output: unknown; skipModel: boolean; fallback: () => unknown }>();
+  let highlightPriorities: Array<{ id: string; reason?: string }> = [];
+  let runId: string | undefined;
+  try {
+    const run = await deps.runtime.runPlan(PLAN_NAME, input, {
+      planningInput: { language: input.language },
+      ...(deps.resumeDrafts ? {
+        taskCompletion: (skill: string, prepared: unknown) =>
+          skill === FIT_SKILL && prepared && typeof prepared === "object" ? completions.get(prepared) : undefined,
+      } : {}),
+      async prepareTaskInput(skill, upstream, context) {
+        runId ??= context?.runId;
+        switch (skill) {
+          case "select-highlights": {
+            const templateCapacity = cache && cacheKey ? await cache.store.read(cacheKey).catch(() => null) : null;
+            const prepared = { ...input, experiences: candidates, ...(templateCapacity ? {
+              templateCapacity: {
+                highlightCount: templateCapacity.highlightCount, fillRatio: templateCapacity.fillRatio, pageCount: templateCapacity.pageCount,
+              },
+            } : {}) };
+            resumeIdsByInput.set(prepared, aliases);
+            return prepared;
+          }
+          case "generate-resume": {
+            const selections = upstream.flatMap(({ output }) => selectionsSchema.safeParse(output).data?.selections ?? []);
+            const ids = [...new Set(selections.map(({ highlightId }) => highlightId))].slice(0, MAX_HIGHLIGHT_IDS);
+            const highlights = ids.length ? await deps.data.getHighlights(ids.map(aliases.storedHighlightId), ["resumeBullet"]) : [];
+            const details = new Map(highlights.map((highlight) => [aliases.highlightId(highlight.id), highlight]));
+            const reasons = new Map(selections.map(({ highlightId, reason }) => [highlightId, reason]));
+            highlightPriorities = ids.filter((id) => details.has(id)).map((id) => ({ id, reason: reasons.get(id) }));
+            const groups = new Map<string, { experience: (typeof highlights)[number]["experience"]; highlights: Array<{ id: string; resumeBullet?: string; reason?: string }> }>();
+            for (const id of ids) {
+              const detail = details.get(id);
+              if (!detail) continue;
+              const { experience, resumeBullet } = detail;
+              const group = groups.get(experience.id) ?? { experience: { ...experience, id: aliases.experienceId(experience.id) }, highlights: [] };
+              group.highlights.push({ id, resumeBullet, reason: reasons.get(id) });
+              groups.set(experience.id, group);
+            }
+            const skills = new Map<string, string[]>();
+            for (const { name, category } of profile.skills) {
+              const names = skills.get(category) ?? [];
+              names.push(name);
+              skills.set(category, names);
+            }
+            const prepared = {
+              ...input, profile: { ...profile, skills: Array.from(skills, ([category, names]) => ({ category, names })) },
+              templateSource, highlights: [...groups.values()], missingHighlightIds: ids.filter((id) => !details.has(id)),
+            };
+            resumeIdsByInput.set(prepared, aliases);
+            return prepared;
+          }
+          case FIT_SKILL: {
+            const writing = upstream[0];
+            const output = draftOutputSchema.parse(writing?.output);
+            const prepared = { ...output, language: input.language, highlightPriorities };
+            resumeIdsByInput.set(prepared, aliases);
+            const drafts = deps.resumeDrafts;
+            const draft = drafts?.prepareFit(context.runId, writing.index, output.draftId, prepared, context.taskIndex);
+            if (!draft || !drafts) throw new Error("The writing draft is unavailable.");
+            const { authoredSource, diagnostics } = draft;
+            const fitInput = Object.assign(prepared, { authoredSource, diagnostics });
+            const { ok, pageCount, fillRatio, remainingLines, layout } = diagnostics;
+            const fits = ok && pageCount === 1 && fillRatio !== null &&
+              (fillRatio >= 0.95 || (fillRatio >= 0.92 && remainingLines !== null && remainingLines <= 4)) &&
+              layout?.overlap.status !== "suspected";
+            const acceptWritingDraft = () => drafts.resolveSubmission({ name: FIT_SKILL }, output, {
+              ...context, skillName: FIT_SKILL, input: fitInput,
+            });
+            const fallback = () => {
+              const best = drafts.selectFitFallback(context.runId, context.taskIndex, fitInput);
+              return best
+                ? { ...output, draftId: best.draftId, highlightIds: best.draft.highlightIds }
+                : acceptWritingDraft();
+            };
+            completions.set(fitInput, {
+              output: fits ? acceptWritingDraft() : output,
+              skipModel: fits,
+              fallback,
+            });
+            return fitInput;
+          }
+          case REVIEW_SKILL: {
+            const fitted = upstream[0];
+            const output = draftOutputSchema.safeParse(fitted?.output).data;
+            const draft = output && deps.resumeDrafts?.readFinal(context.runId, fitted.index, output.draftId);
+            if (deps.resumeDrafts && !draft) throw new Error("The selected fitting draft is unavailable.");
+            return { ...input, templateSource, typstSource: draft?.source };
+          }
+          default: return input;
         }
-        case REVIEW_SKILL: return { ...input, templateSource };
-        default: return input;
-      }
-    },
-  });
-  return finalize(run, deps, { flowChecks: true, input });
+      },
+    });
+    runId = run.runId;
+    const result = await finalize(run, deps, { flowChecks: true, input });
+    const output = draftOutputSchema.safeParse(run.output).data;
+    const fitIndex = sortedEntries(run.resultMap).find(([, task]) => task.skill === FIT_SKILL && task.status === "succeeded")?.[0];
+    const selected = output && fitIndex !== undefined ? deps.resumeDrafts?.readFinal(run.runId, fitIndex, output.draftId) : undefined;
+    if (cache && cacheKey && selected?.diagnostics.ok && selected.highlightIds &&
+        result.status === "succeeded" && result.pageCount !== null && result.pageCount > 0 &&
+        result.fillRatio !== null && Number.isFinite(result.fillRatio) && result.fillRatio > 0) {
+      await cache.store.write(cacheKey, {
+        highlightCount: selected.highlightIds.length, pageCount: result.pageCount, fillRatio: result.fillRatio, generatedAt,
+      }).catch(() => {});
+    }
+    return result;
+  } finally {
+    if (runId !== undefined) deps.resumeDrafts?.release(runId);
+  }
 }
 
 /** Runs the fixed refine-resume skill as a single task with the chat history. */
@@ -149,5 +262,9 @@ export async function runRefine(
 ): Promise<GenerationResult> {
   const profile = await deps.data.getProfile();
   const run = await deps.runtime.runSingleTask(REFINE_SKILL, { ...input, profile }, history);
-  return finalize(run, deps, { flowChecks: false, input });
+  try {
+    return await finalize(run, deps, { flowChecks: false, input });
+  } finally {
+    deps.resumeDrafts?.release(run.runId);
+  }
 }

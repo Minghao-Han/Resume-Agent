@@ -52,7 +52,7 @@ describe("createPlan", () => {
     await createPlan(input, { llm });
     const [withInput, without] = llm.requests.map((r) => r.messages[1].content);
     expect(without).toBe("Task guidance:\nHOW\n\nMake a plan for the following workflow:\n\nWHAT");
-    expect(withInput).toBe(`${without}\n\nPlanning input:\n{\n  "language": "English"\n}`);
+    expect(withInput).toBe(`${without}\n\nPlanning input:\n{"language":"English"}`);
   });
 
   it("feeds validation problems back and retries", async () => {

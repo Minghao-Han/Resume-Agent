@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Tool } from "@/lib/framework";
+import { createResumeIds, resumeIdsByInput } from "./resumeIds";
 import { createDataTools, MAX_EXCLUDED_HIGHLIGHT_IDS } from "./dataTools";
 import {
   HIGHLIGHT_FIELDS, type ExperienceBrief, type HighlightBrief, type HighlightDetail, type Profile, type ResumeData,
@@ -47,6 +48,22 @@ const schema = byName(createDataTools(fakeData()), "get_highlights").inputSchema
 const supplementarySchema = byName(createDataTools(fakeData()), "list_supplementary_highlights").inputSchema;
 
 describe("data tools", () => {
+  it("resolves supplementary exclusions and appends short IDs to the current snapshot", async () => {
+    const saved = experience("stored-experience", ["stored-selected", "stored-extra"]);
+    const aliases = createResumeIds();
+    aliases.project([{ ...saved, highlights: saved.highlights.slice(0, 1) }]);
+    const input = {};
+    resumeIdsByInput.set(input, aliases);
+    const tool = byName(createDataTools(fakeData({ experiences: [saved] })), "list_supplementary_highlights");
+    const task = { ...ctx, input };
+    await expect(tool.execute({ excludeHighlightIds: ["h1"] }, task)).resolves.toMatchObject({
+      experiences: [{ id: "e1", highlights: [{ id: "h2" }] }],
+    });
+    expect(aliases.storedHighlightId("h2")).toBe("stored-extra");
+    await expect(tool.execute({ excludeHighlightIds: ["e1"] }, task)).rejects.toThrow("Unknown highlight ID");
+    expect(() => createResumeIds().storedHighlightId("h2")).toThrow("Unknown highlight ID");
+  });
+
   it("declares every data tool as read-only personal data", () => {
     const tools = createDataTools(fakeData());
     expect(tools).toHaveLength(5);

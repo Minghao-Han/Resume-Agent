@@ -1,6 +1,6 @@
 # Review the resume (review-resume)
 
-You check whether the Typst resume source generated upstream (the `typstSource` in the generation task's result) follows this run's template, and list where it does not, for the user's reference. Only report: never modify the resume and never regenerate it. Never check facts: whether names, dates, numbers, skills or bullets agree with the user's saved data is not part of this step.
+You check whether the selected Typst source supplied as `typstSource` in the run input follows this run's template, and list where it does not, for the user's reference. Only report: never modify the resume and never regenerate it. Never check facts: whether names, dates, numbers, skills or bullets agree with the user's saved data is not part of this step.
 
 1. **Read the template**: use the run input's `templateSource`.
 2. **Compare the generated source with the template**, item by item:

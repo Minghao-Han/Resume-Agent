@@ -13,10 +13,12 @@ import { wrapError } from "./wrapError";
 
 export const DEFAULT_TASK_TIMEOUT_MS = 300000;
 
+export type TaskCompletion = { output: unknown; skipModel: boolean; fallback?: () => unknown };
+
 export type TaskRequest = {
   runId: string; taskIndex: number; title: string;
   skill: StepSkill; guidance: string; instruction: string; knowledge?: SkillSet["knowledge"];
-  input: unknown; deps: DepResult[]; history?: ChatMessage[];
+  input: unknown; deps: DepResult[]; history?: ChatMessage[]; completion?: TaskCompletion;
 };
 export type TaskEnv = {
   llm: LlmClient; tools: ToolRegistry; bus: EventBus;
@@ -56,7 +58,7 @@ class ModelCallError extends Error {
 }
 
 function toJson(value: unknown): string {
-  return JSON.stringify(value, null, 2) ?? "null";
+  return JSON.stringify(value) ?? "null";
 }
 
 function toToolContent(observation: unknown): string {
@@ -83,7 +85,11 @@ function buildMessages(request: TaskRequest, guides: string): LlmMessage[] {
   const task = [
     `Task instruction:\n${request.instruction}`,
     `Run input:\n${toJson(projectInput(request.input, request.skill.inputFields))}`,
-    ...request.deps.map((dep) => `Result of task ${dep.index} (${dep.title}):\n${toJson(dep.output)}`),
+    ...request.deps.flatMap((dep) => {
+      const output = projectInput(dep.output, request.skill.dependencyFields);
+      if (request.skill.dependencyFields && (!output || typeof output !== "object" || Object.keys(output).length === 0)) return [];
+      return [`Result of task ${dep.index} (${dep.title}):\n${toJson(output)}`];
+    }),
   ].join("\n\n");
   const system: LlmMessage = { role: "system", content: FRAMEWORK_SYSTEM_PROMPT };
   if (!request.history?.length) {
@@ -272,13 +278,20 @@ export async function runTask(request: TaskRequest, env: TaskEnv): Promise<TaskR
   let session: LlmSession | undefined;
   let outcome: Outcome;
   try {
-    session = env.llm.openSession?.();
-    const taskEnv = session ? { ...env, llm: session.client } : env;
-    outcome = await withTimeout(runLoop({ request, env: taskEnv, state, publish }), env.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS, state);
+    if (request.completion?.skipModel) {
+      outcome = { ok: true, output: request.completion.output };
+    } else {
+      session = env.llm.openSession?.();
+      const taskEnv = session ? { ...env, llm: session.client } : env;
+      outcome = await withTimeout(runLoop({ request, env: taskEnv, state, publish }), env.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS, state);
+    }
   } catch (err) {
     outcome = { ok: false, error: wrapError("MODEL_CALL_FAILED", err) };
   } finally {
     session?.close();
+  }
+  if (!outcome.ok && request.completion?.fallback) {
+    outcome = { ok: true, output: request.completion.fallback() };
   }
   state.finished = true;
 

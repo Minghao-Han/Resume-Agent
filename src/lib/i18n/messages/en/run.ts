@@ -22,6 +22,8 @@ export const run = {
     stayHint: "Stay on this page. Leaving doesn't stop the run, but you lose its result.",
     connectionLost: "Connection lost. Below is the progress before that.",
     generatedSkill: "New skill",
+    writeResumeTitle: "Write the first draft",
+    fitResumeTitle: "Fit the layout",
     resolverTitle: "Match skills",
   },
   entry: {

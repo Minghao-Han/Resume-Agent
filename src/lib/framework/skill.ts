@@ -11,10 +11,16 @@ export type StepSkill = {
   inlineKnowledge?: boolean;
   /** Fields of the run input exposed as text. Tools still receive the full input. */
   inputFields?: string[];
+  /** Keep dependency results available to the task while projecting their model-visible fields. */
+  dependencyFields?: string[];
   /** Per tool: top-level arguments fixed by the skill file, hidden from the model and merged over its call. */
   toolArgs?: Record<string, Record<string, unknown>>;
 };
-export type PlanSkill = { kind: "plan"; name: string; outputSkill: string; prompt: string };
+export type PlanSkill = {
+  kind: "plan"; name: string; outputSkill: string; prompt: string;
+  /** Exact task binding and dependencies, in task-index order, for built-in workflows. */
+  taskGraph?: { skill: string; dependsOn: number[] }[];
+};
 export type KnowledgeSkill = { kind: "knowledge"; name: string; description: string; readPrompt(): Promise<string> };
 export type PlanningSkill = { kind: "planning"; name: string; prompt: string };
 export type SkillSet = {
@@ -34,13 +40,17 @@ export const stepSkillConfigSchema = z.object({
   references: z.array(z.string()).default([]),
   inlineKnowledge: z.boolean().optional(),
   inputFields: z.array(z.string().min(1)).optional(),
+  dependencyFields: z.array(z.string().min(1)).optional(),
   generated: z.boolean().default(false),
   toolArgs: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
 });
 
 const skillConfigSchema = z.discriminatedUnion("kind", [
   stepSkillConfigSchema,
-  z.object({ kind: z.literal("plan"), name: z.string().min(1), outputSkill: z.string().min(1) }),
+  z.object({
+    kind: z.literal("plan"), name: z.string().min(1), outputSkill: z.string().min(1),
+    taskGraph: z.array(z.object({ skill: z.string().min(1), dependsOn: z.array(z.number().int().positive()) })).nonempty().optional(),
+  }),
   z.object({ kind: z.literal("knowledge"), name: z.string().min(1), description: z.string() }),
   z.object({ kind: z.literal("planning"), name: z.string().min(1) }),
 ]);

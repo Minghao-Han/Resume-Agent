@@ -7,8 +7,8 @@
 - Use Typst single asterisks for bold. Follow the template's structural styling. In a bullet, emphasize at most one metric or JD-relevant term.
 - Escape literal citation-like `@` and money-like `$` in markup as `\@` and `\$`. Use `_#(degree)_` for interpolation next to underscores.
 
-## Draft patches
+## Draft edits
 
-Send plain text between `*** Begin Patch` and `*** End Patch`. For a new draft, use `*** Add File: resume.typ` and prefix each source line with `+`. To edit a draft, use `*** Update File: resume.typ` and the base draft ID. The first refinement uses the current resume as its base and omits the ID.
+For a new resume, send the complete Typst in `source`. For refinement, call with empty arguments to obtain the draft ID of the current resume.
 
-Each edit hunk starts with `@@`, optionally followed by an exact anchor line above the edit. Prefix context with a space, removals with `-`, and additions with `+`. Use exact indentation and enough context for a unique match. On an ambiguous patch, retry the same base with more context or a distinctive anchor. Keep hunks in source order and combine overlapping context.
+Edit with the returned `draftId`, `file_path: "resume.typ"`, `old_string`, and `new_string`. Preserve exact indentation and line breaks. Use enough text to match one location. Set `replace_all` to true to edit every exact match, or use an empty `new_string` to delete text.

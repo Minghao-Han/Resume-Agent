@@ -1,7 +1,8 @@
 import { AppError, errorInfo, type ErrorInfo } from "../errors";
 import type { LlmClient } from "./llm";
 import { toJsonSchema } from "./jsonSchema";
-import { planSchema, validatePlan } from "./plan";
+import { planSchema, validatePlan, validateTaskGraph } from "./plan";
+import type { PlanSkill } from "./skill";
 import { callStructuredTool, DEFAULT_MAX_ATTEMPTS, type ParseResult } from "./structuredCall";
 import type { Plan, Usage } from "./types";
 
@@ -15,7 +16,7 @@ export class PlanningError extends AppError {
   }
 }
 
-function parsePlan(args: unknown): ParseResult<Plan> {
+function parsePlan(args: unknown, graph: PlanSkill["taskGraph"]): ParseResult<Plan> {
   const parsed = planSchema.safeParse(args);
   if (!parsed.success) {
     return {
@@ -26,7 +27,9 @@ function parsePlan(args: unknown): ParseResult<Plan> {
     };
   }
   const problems = validatePlan(parsed.data);
-  return problems.length === 0 ? { ok: true, value: parsed.data } : { ok: false, problems };
+  if (problems.length > 0) return { ok: false, problems };
+  const graphProblems = validateTaskGraph(parsed.data, graph);
+  return graphProblems.length === 0 ? { ok: true, value: parsed.data } : { ok: false, problems: graphProblems };
 }
 
 /**
@@ -34,7 +37,7 @@ function parsePlan(args: unknown): ParseResult<Plan> {
  * to it); it follows the workflow as JSON.
  */
 export async function createPlan(
-  input: { planningPrompt: string; planPrompt: string; planningInput?: unknown },
+  input: { planningPrompt: string; planPrompt: string; planningInput?: unknown; taskGraph?: PlanSkill["taskGraph"] },
   env: { llm: LlmClient; maxAttempts?: number },
 ): Promise<{ plan: Plan; usage: Usage }> {
   const { value, usage } = await callStructuredTool({
@@ -43,10 +46,10 @@ export async function createPlan(
     user: [
       `Task guidance:\n${input.planningPrompt}`,
       `Make a plan for the following workflow:\n\n${input.planPrompt}`,
-      ...(input.planningInput === undefined ? [] : [`Planning input:\n${JSON.stringify(input.planningInput, null, 2)}`]),
+      ...(input.planningInput === undefined ? [] : [`Planning input:\n${JSON.stringify(input.planningInput)}`]),
     ].join("\n\n"),
     tool: { name: SUBMIT_PLAN, description: "Submit the plan you made", parameters: toJsonSchema(planSchema) },
-    parse: parsePlan,
+    parse: (args) => parsePlan(args, input.taskGraph),
     maxAttempts: env.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
     toError: (problems) => new PlanningError(problems),
   });
