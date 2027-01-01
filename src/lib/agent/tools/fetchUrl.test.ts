@@ -106,6 +106,12 @@ describe("fetch_url tool", () => {
     expect(pulled).toBeLessThan(FETCH_MAX_BYTES + 3 * chunk.length);
   });
 
+  it("preserves the rate limit status for the generation page", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 429 }));
+    expect(await run({ fetch, lookup: publicLookup }, "https://jobs.example.com/1")).toMatchObject({ status: 429 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("follows a relative redirect and reports the final address", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: "/jobs/2" } }))

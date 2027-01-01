@@ -5,6 +5,8 @@ export const agentErrors = {
   RAW_INPUT_EMPTY: "The experience has no description yet. Paste one first.",
 
   RUN_FAILED: "The run failed.",
+  JD_FETCH_RATE_LIMITED: "The job site is limiting requests (HTTP 429). Try again later or paste the job description.",
+  JD_FETCH_FAILED: "Could not read the job link. {detail}",
   JD_URL_UNREADABLE: "Couldn't read this link. Paste the job description text instead.",
   JD_TEXT_MISSING: "No job description was given. Paste its text or a link to it.",
   JD_NOT_RECOGNIZED: "Couldn't find a job description in this text. Check that you pasted the whole posting.",

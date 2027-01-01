@@ -5,7 +5,6 @@ import type { GenerationNote, GenerationResult, TaskSummary } from "@/lib/genera
 import type { InterfaceLanguage } from "./interfaceLanguage";
 import { sanitizeTemplateSource } from "./templateSanitize";
 import { MAX_HIGHLIGHT_IDS } from "./tools/dataTools";
-import type { FetchUrlResult } from "./tools/fetchUrl";
 import type { ResumeData } from "./tools/resumeData";
 import { checkDocument, compiledSource, type TypstEngine } from "./typstCheck";
 
@@ -13,11 +12,7 @@ export const PLAN_NAME = "resume-generation";
 /** The only skill the app runs through the single-task entry point (fixed here, never taken from a request). */
 export const REFINE_SKILL = "refine-resume";
 const ANALYZE_JD_SKILL = "analyze-jd";
-/**
- * The framework's error code for a task that used up its steps without an accepted submission (react.ts).
- * analyze-jd fails this way on purpose when the JD is missing, unreadable or not a JD; every other task
- * error (model call, timeout, crash) is shown as it is.
- */
+/** Fallback when analysis ends without a valid submission. */
 const REJECTED_SUBMISSION_CODE: ErrorCode = "TASK_STEPS_EXHAUSTED";
 const REVIEW_SKILL = "review-resume";
 
@@ -32,7 +27,6 @@ export type WorkflowDeps = {
   runtime: Pick<AgentRuntime, "runPlan" | "runSingleTask">;
   engine: TypstEngine;
   data: ResumeData;
-  fetchJd(url: string): Promise<FetchUrlResult>;
 };
 
 const resumeOutputSchema = z.object({
@@ -65,11 +59,7 @@ function taskOutput<T>(resultMap: ResultMap, skill: string, schema: z.ZodType<T>
   return parsed.success ? parsed.data : null;
 }
 
-/**
- * The error of a failed run. When analyze-jd was rejected (it fails on purpose when the JD is missing,
- * unreadable or not a JD), the user gets a fixed code for the kind of input; any other analyze-jd error
- * (e.g. the model call failed) is shown as it is.
- */
+/** Preserve specific analysis errors even when later dependent tasks were skipped. */
 export function failureError(
   runError: ErrorInfo | undefined, resultMap: ResultMap, input: Pick<GenerationInput, "jdText" | "jdIsUrl">,
 ): ErrorInfo {
@@ -128,14 +118,6 @@ async function finalize(
  * Only the interface language is sent to the planner, which writes the visible task titles.
  */
 export async function runGeneration(input: GenerationInput, deps: WorkflowDeps): Promise<GenerationResult> {
-  const jd = input.jdIsUrl ? await deps.fetchJd(input.jdText) : { text: input.jdText };
-  if ("error" in jd) {
-    return {
-      status: "failed", error: errorInfo("JD_URL_UNREADABLE"), pageCount: null, fillRatio: null,
-      usage: { durationMs: 0, inputTokens: 0, outputTokens: 0 }, tasks: [],
-    };
-  }
-
   const [experiences, profile, rawTemplate] = await Promise.all([
     deps.data.listExperiences(), deps.data.getProfile(), deps.data.getTemplateSource(input.templateId),
   ]);
@@ -145,7 +127,6 @@ export async function runGeneration(input: GenerationInput, deps: WorkflowDeps):
     planningInput: { language: input.language },
     async prepareTaskInput(skill, upstream) {
       switch (skill) {
-        case ANALYZE_JD_SKILL: return { ...input, jdText: jd.text };
         case "select-highlights": return { ...input, experiences };
         case "generate-resume": {
           const selections = upstream.flatMap(({ output }) => selectionsSchema.safeParse(output).data?.selections ?? []);

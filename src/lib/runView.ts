@@ -6,7 +6,7 @@ import type { Translate } from "./i18n/translate";
 
 export type ModelTier = "fast" | "standard" | "strong";
 /** What the progress panel needs from a run's final result; each page has its own full result shape. */
-export type RunOutcome = { status: "succeeded" | "failed" };
+export type RunOutcome = { status: "succeeded" | "failed"; error?: ErrorInfo };
 
 export type StepEntry = { seq: number; kind: "thinking" | "tool" | "observation"; text: string; tool?: string; isError?: boolean };
 
