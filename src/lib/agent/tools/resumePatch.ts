@@ -93,3 +93,25 @@ export function applyResumePatch(source: string, patch: string): string {
   if (result === source) throw new Error("The patch does not change the selected draft.");
   return result;
 }
+
+export type ResumeEdit = {
+  file_path: string;
+  old_string: string;
+  new_string: string;
+  replace_all?: boolean;
+};
+
+export function editResumeSource(source: string, edit: ResumeEdit): string {
+  const { file_path, old_string, new_string, replace_all = false } = edit;
+  if (file_path !== "resume.typ") throw new Error("The only editable file is resume.typ.");
+  if (old_string.length === 0) throw new Error("old_string must contain exact source text.");
+  if (old_string === new_string) throw new Error("The edit does not change the selected draft.");
+
+  const parts = source.split(old_string);
+  const matches = parts.length - 1;
+  if (matches === 0) throw new Error("old_string does not match the selected draft.");
+  if (matches > 1 && !replace_all) {
+    throw new Error(`old_string matches ${matches} locations. Include more exact surrounding text.`);
+  }
+  return parts.join(new_string);
+}

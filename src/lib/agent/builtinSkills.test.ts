@@ -1,15 +1,20 @@
-import { describe, it, expect } from "vitest";
-import { readdir, readFile } from "node:fs/promises";
+import { describe, it, expect, vi } from "vitest";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { createClient } from "@libsql/client";
+import { loadMigrationFiles } from "@/lib/database/connect";
+import { applyMigrations, libsqlExecutor } from "@/lib/database/core.mjs";
 import {
   AgentRuntime, EventBus, PlanCache, SkillStore,
   type CacheFs, type LlmClient, type LlmRequest, type LlmResponse, type PlanTask, type SkillSet,
 } from "@/lib/framework";
+import { computeCacheKey } from "@/lib/framework/planCache";
 import { createSkillFs, onlySkill, withoutSkill } from "./runtime";
 import { ASSISTANT_SKILL } from "./skillCatalog";
 import { buildResumeTools, type ResumeToolDeps } from "./tools";
 import { buildAssistantTools, nodeSkillDirFs, SKILL_TOOL_NAMES } from "./tools/skillAdminTools";
-import { failureError } from "./resumeWorkflow";
+import { failureError, runGeneration, runRefine } from "./resumeWorkflow";
 import { RESUME_SKILL_POLICY } from "./tools/policy";
 import type { TypstEngine } from "./typstCheck";
 
@@ -46,6 +51,71 @@ type ScriptedLlm = LlmClient & { toolsOfferedTo(skill: string): string[] };
 function call(name: string, args: unknown): LlmResponse {
   return { text: "", toolCalls: [{ id: `${name}-1`, name, args }], inputTokens: 10, outputTokens: 5 };
 }
+async function verifySavedResume(typstSource: string) {
+  const dir = await mkdtemp(path.join(tmpdir(), "resume-agent-final-"));
+  const url = `file:${path.join(dir, "test.db")}`;
+  vi.stubEnv("RESUME_AGENT_DATA_DIR", dir);
+  vi.stubEnv("RESUME_STORAGE_DIR", dir);
+  vi.stubEnv("TURSO_DATABASE_URL", "");
+  vi.stubEnv("DATABASE_URL", url);
+  const { prisma } = await import("@/lib/db");
+  try {
+    const client = createClient({ url });
+    try {
+      await applyMigrations(libsqlExecutor(client), loadMigrationFiles(process.cwd()));
+    } finally {
+      client.close();
+    }
+
+    const { POST } = await import("@/app/api/resumes/route");
+    const { GET: readResume } = await import("@/app/api/resumes/[id]/route");
+    const { PUT: savePdf, GET: downloadPdf } = await import("@/app/api/resumes/[id]/pdf/route");
+    const request = new Request("http://localhost/api/resumes", {
+      method: "POST",
+      body: JSON.stringify({ label: "Fitted resume", jdSource: "Engineer", typstSource }),
+    });
+    const created = await POST(request);
+    expect(created.status).toBe(200);
+    const { id } = await created.json();
+    const detailUrl = `http://localhost/api/resumes/${id}`;
+    const params = { params: Promise.resolve({ id }) };
+    const detail = await readResume(new Request(detailUrl), params);
+    expect(detail.status).toBe(200);
+    const saved = await detail.json();
+    expect(saved.typstSource).toBe(typstSource);
+
+    vi.stubGlobal("fetch", async (resource: string) => {
+      const filename = resource.replace(/^\/typst\//, "");
+      const packageName = filename === "typst_ts_web_compiler_bg.wasm" ? "typst-ts-web-compiler" : "typst-ts-renderer";
+      if (resource !== `/typst/${filename}` || !["typst_ts_web_compiler_bg.wasm", "typst_ts_renderer_bg.wasm"].includes(filename)) {
+        throw new Error(`Unexpected fetch during local Typst compilation: ${resource}`);
+      }
+      const wasm = await readFile(path.join(process.cwd(), "node_modules", "@myriaddreamin", packageName, "pkg", filename));
+      return new Response(new Uint8Array(wasm), { headers: { "Content-Type": "application/wasm" } });
+    });
+    // Use the browser PDF compiler with an installed font in place of its remote font assets.
+    const { $typst, TypstSnippet } = await import("@myriaddreamin/typst.ts/contrib/snippet");
+    const font = await readFile(path.join(process.cwd(), "node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf"));
+    $typst.use(TypstSnippet.disableDefaultFontAssets(), TypstSnippet.preloadFontData(new Uint8Array(font)));
+    const { compileTypstPdf } = await import("@/lib/typstClient");
+    const pdf = new Uint8Array(await compileTypstPdf(saved.typstSource));
+    expect(new TextDecoder().decode(pdf.subarray(0, 5))).toBe("%PDF-");
+    const uploaded = await savePdf(new Request(`${detailUrl}/pdf`, {
+      method: "PUT", body: pdf, headers: { "Content-Type": "application/pdf" },
+    }), params);
+    expect(uploaded.status).toBe(200);
+    const downloaded = await downloadPdf(new Request(`${detailUrl}/pdf`), params);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get("content-type")).toBe("application/pdf");
+    expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(pdf);
+  } finally {
+    await prisma.$disconnect();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 const planCall = (tasks: PlanTask[]) => call("submit_plan", { tasks });
 const resolutionCall = (bindings: Record<number, string>) =>
   call("submit_resolution", {
@@ -69,21 +139,33 @@ function scriptedLlm(ordered: LlmResponse[], bySkill: Record<string, LlmResponse
     async complete(request: LlmRequest) {
       if (next < ordered.length) return ordered[next++];
       const guidance = request.messages.find((m) => m.role === "user")?.content ?? "";
-      const matches = Object.keys(bySkill).filter((name) => guidance.includes(firstLine(set.steps.get(name)!.prompt)));
+      const matches = [...Object.keys(bySkill), ...(bySkill["generate-resume"] ? ["fit-resume"] : [])].filter((name) => guidance.includes(firstLine(set.steps.get(name)!.prompt)));
       if (matches.length !== 1) throw new Error(`cannot tell which skill is asking: ${matches.join(", ")}`);
       const skill = matches[0];
       offered.set(skill, request.tools.map((t) => t.name));
-      if (skill === "generate-resume" || skill === "refine-resume") {
-        const compile = request.messages.find((message) => message.role === "tool" && message.toolCallId === "compile_resume_draft-1");
+      if (skill === "fit-resume") {
+        const input = JSON.parse(guidance.match(/Run input:\n(.*)/)?.[1] ?? "{}");
+        const compile = request.messages.find((message) => message.role === "tool" && message.toolCallId.startsWith("compile_resume_draft-"));
         if (compile?.role !== "tool") {
-          const body = skill === "generate-resume"
-            ? ["*** Add File: resume.typ", "+" + resume.typstSource]
-            : ["*** Update File: resume.typ", "@@", "-= Old", "+" + resume.typstSource];
-          const patch = ["*** Begin Patch", ...body, "*** End Patch"].join("\n");
-          return call("compile_resume_draft", { patch });
+          return call("compile_resume_draft", {
+            draftId: input.draftId, file_path: "resume.typ", old_string: "= Resume",
+            new_string: "= Fitted Resume", highlightIds: input.highlightIds,
+          });
         }
         const { draftId } = JSON.parse(compile.content);
-        return submit({ draftId, company: resume.company, role: resume.role, explanation: resume.explanation });
+        return submit({ draftId, company: input.company, role: input.role, explanation: input.explanation, highlightIds: input.highlightIds });
+      }
+      if (skill === "generate-resume" || skill === "refine-resume") {
+        const compiles = request.messages.filter((message) => message.role === "tool" && message.toolCallId.startsWith("compile_resume_draft-"));
+        const compile = compiles.at(-1);
+        if (compile?.role !== "tool") {
+          return call("compile_resume_draft", skill === "generate-resume" ? { source: resume.typstSource + "\n" } : {});
+        }
+        const { draftId } = JSON.parse(compile.content);
+        if (skill === "refine-resume" && compiles.length === 1) {
+          return call("compile_resume_draft", { draftId, file_path: "resume.typ", old_string: "= Old", new_string: resume.typstSource });
+        }
+        return submit({ draftId, company: resume.company, role: resume.role, explanation: resume.explanation, ...(skill === "generate-resume" ? { highlightIds: [] } : {}) });
       }
       return bySkill[skill];
     },
@@ -125,15 +207,16 @@ function fakeToolDeps(): ResumeToolDeps {
 }
 
 /** A resume run, built as the app builds it: the resume registry, and every skill but the assistant's. */
-function makeRuntime(llm: LlmClient, deps = fakeToolDeps()): AgentRuntime {
+function makeRuntime(llm: LlmClient, deps = fakeToolDeps(), planCache = new PlanCache("/cache", memoryCacheFs())) {
   const tools = buildResumeTools(deps);
-  return new AgentRuntime({
+  const runtime = new AgentRuntime({
     llm, tools, resolveSubmission: tools.resolveSubmission,
     skillStore: new SkillStore([skillsDir], withoutSkill(ASSISTANT_SKILL)(createSkillFs(), [skillsDir])),
-    planCache: new PlanCache("/cache", memoryCacheFs()), bus: new EventBus({ capacity: 1000 }),
+    planCache, bus: new EventBus({ capacity: 1000 }),
     flags: { maxConcurrency: 3, forceReplan: false, logResultMap: false, eventQueueCapacity: 1000 },
     generatedSkillPolicy: RESUME_SKILL_POLICY, log: () => {},
   });
+  return Object.assign(runtime, { resumeDrafts: tools.resumeDrafts });
 }
 
 const extraction = {
@@ -150,13 +233,14 @@ const extractionInput = {
 
 const resume = { typstSource: "= Resume", company: "Acme", role: "Backend Engineer", explanation: "说明" };
 
-const fourSteps: PlanTask[] = [
+const fiveSteps: PlanTask[] = [
   { index: 1, title: "分析 JD", instruction: "分析 JD", dependsOn: [] },
   { index: 2, title: "选定亮点", instruction: "选定亮点", dependsOn: [1] },
   { index: 3, title: "生成简历", instruction: "生成简历", dependsOn: [1, 2] },
-  { index: 4, title: "检查", instruction: "检查", dependsOn: [3] },
+  { index: 4, title: "排版", instruction: "排版", dependsOn: [3] },
+  { index: 5, title: "检查", instruction: "检查", dependsOn: [4] },
 ];
-const fourBindings = { 1: "analyze-jd", 2: "select-highlights", 3: "generate-resume", 4: "review-resume" };
+const fiveBindings = { 1: "analyze-jd", 2: "select-highlights", 3: "generate-resume", 4: "fit-resume", 5: "review-resume" };
 
 // ---------- tests ----------
 
@@ -164,7 +248,7 @@ describe("built-in skills", () => {
   it("loads the planning skill, the resume-generation plan and the six knowledge skills", async () => {
     const set = await load();
     expect(set.planning?.name).toBe("planning");
-    expect(set.plans.get("resume-generation")?.outputSkill).toBe("generate-resume");
+    expect(set.plans.get("resume-generation")?.outputSkill).toBe("fit-resume");
     expect([...set.knowledge.keys()].sort()).toEqual(
       ["resume-bullet-writing", "resume-highlight-extraction", "resume-jd-reading", "resume-one-page-fitting",
         "resume-typst-writing", "star-q-extraction"],
@@ -174,8 +258,8 @@ describe("built-in skills", () => {
   it.each([
     ["analyze-jd", "fast", 3, ["fetch_url"], ["resume-jd-reading"]],
     ["select-highlights", "standard", 4, [], ["resume-jd-reading"]],
-    ["generate-resume", "strong", 7, WRITING_TOOLS,
-      ["resume-typst-writing", "resume-one-page-fitting"]],
+    ["generate-resume", "strong", 4, ["compile_resume_draft"], ["resume-typst-writing"]],
+    ["fit-resume", "strong", 7, WRITING_TOOLS, ["resume-one-page-fitting"]],
     ["review-resume", "fast", 3, [], []],
     ["refine-resume", "strong", 12, REFINE_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],
@@ -212,9 +296,9 @@ describe("built-in skills", () => {
     expect((await load()).steps.has("read-jd")).toBe(false);
   });
 
-  it("lists four steps in the resume-generation plan", async () => {
+  it("lists five steps in the resume-generation plan", async () => {
     const prompt = (await load()).plans.get("resume-generation")!.prompt;
-    expect(prompt.match(/^\d+\. /gm)).toEqual(["1. ", "2. ", "3. ", "4. "]);
+    expect(prompt.match(/^\d+\. /gm)).toEqual(["1. ", "2. ", "3. ", "4. ", "5. "]);
   });
 
   it("gives JD analysis the submitted link and its reading tool", async () => {
@@ -223,8 +307,8 @@ describe("built-in skills", () => {
     expect(skill.tools).toContain("fetch_url");
   });
 
-  it.each(["generate-resume", "refine-resume"])("lets %s fetch supplementary highlights only when under-filled", async (name) => {
-    expect((await load()).steps.get(name)!.prompt).toContain(SUPPLEMENTARY_RULE);
+  it.each(["fit-resume", "refine-resume"])("lets %s fetch supplementary highlights only when under-filled", async (name) => {
+    expect((await load()).steps.get(name)!.prompt).toContain(name === "fit-resume" ? "only when the compile measurements show meaningful room" : SUPPLEMENTARY_RULE);
   });
 
   it("tells select-highlights to use the prepared experiences", async () => {
@@ -315,7 +399,7 @@ describe("built-in skills", () => {
 
   it.each(["Chinese", "English"])("shows the %s interface language to the planner and to every task of the built-in plan", async (language) => {
     const set = await load();
-    const scripted = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+    const scripted = scriptedLlm([planCall(fiveSteps), resolutionCall(fiveBindings)], {
       "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: [] }),
       "select-highlights": submit({ selections: [] }),
       "generate-resume": submit(resume),
@@ -324,32 +408,166 @@ describe("built-in skills", () => {
     const requests: LlmRequest[] = [];
     const llm: LlmClient = { complete: async (request) => { requests.push(request); return scripted.complete(request); } };
     const input = { jdText: "x", jdIsUrl: false, templateId: "t1", language };
-    const result = await makeRuntime(llm).runPlan("resume-generation", input, { planningInput: { language } });
+    const deps = fakeToolDeps();
+    const runtime = makeRuntime(llm, deps);
+    const result = await runGeneration({ ...input, language: language as "Chinese" | "English" }, { ...deps, runtime, resumeDrafts: runtime.resumeDrafts });
     expect(result.status).toBe("succeeded");
     const lastUserText = (r: LlmRequest) => r.messages.filter((m) => m.role === "user").at(-1)!.content;
     const [planning, resolution, ...tasks] = requests.map(lastUserText);
-    expect(planning).toContain(`Planning input:\n{\n  "language": "${language}"\n}`);
+    expect(planning).toContain(`Planning input:\n{"language":"${language}"}`);
     expect(resolution).not.toContain("Planning input");
-    expect(tasks).toHaveLength(5);
+    expect(tasks).toHaveLength(7);
     expect(tasks.filter((text) => text.includes('"jdText"'))).toHaveLength(1);
-    for (const text of tasks) expect(text).toContain(`"language": "${language}"`);
+    for (const text of tasks) expect(text).toContain(`"language":"${language}"`);
   });
 
-  it("runs the whole built-in plan with a scripted model", async () => {
+  it("recovers from a rejected fit edit, reviews the selected version and saves its Typst and PDF", async () => {
     const set = await load();
     const llm = scriptedLlm([
-      planCall(fourSteps),
-      resolutionCall(fourBindings),
+      planCall(fiveSteps),
+      resolutionCall(fiveBindings),
     ], {
       "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: ["Go"], requirements: ["3 年经验"] }),
-      "select-highlights": submit({ selections: [{ experienceId: "e1", highlightId: "h1", reason: "匹配" }] }),
+      "select-highlights": submit({ selections: [] }),
       "generate-resume": submit(resume),
       "review-resume": submit({ issues: [] }),
     }, set);
-    const result = await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
-    expect(result).toMatchObject({ status: "succeeded", output: { ...resume, typstSource: resume.typstSource + "\n" } });
-    expect(llm.toolsOfferedTo("generate-resume")).toEqual([...WRITING_TOOLS, "submit_result"]);
+    const deps = fakeToolDeps();
+    deps.engine.compileToSvg = async (source) => ({
+      svg: '<g class="typst-page" data-page-height="792"></g>',
+      pageCount: source.includes("Fitted") ? 1 : 2,
+    });
+    const requests: LlmRequest[] = [];
+    const runtime = makeRuntime({
+      async complete(request) {
+        requests.push(request);
+        const response = await llm.complete(request);
+        const editing = response.toolCalls?.find(({ name }) => name === "compile_resume_draft");
+        const isFit = request.tools.some(({ name }) => name === "list_supplementary_highlights");
+        const hasError = request.messages.some((message) => message.role === "tool" && message.toolCallId === "rejected-edit");
+        if (isFit && editing && !hasError) {
+          return { ...response, toolCalls: [{
+            ...editing, id: "rejected-edit", args: { ...editing.args as object, old_string: "Stale text" },
+          }] };
+        }
+        return response;
+      },
+    }, deps);
+    const result = await runGeneration({ jdText: "x", jdIsUrl: false, templateId: "t1", language: "English" },
+      { ...deps, runtime, resumeDrafts: runtime.resumeDrafts });
+    expect(result).toMatchObject({ status: "succeeded", typstSource: "= Fitted Resume\n", pageCount: 1 });
+    if (!result.typstSource) throw new Error("The selected resume is unavailable.");
+    expect(requests.some(({ messages }) => messages.some((message) =>
+      message.role === "tool" && message.toolCallId === "rejected-edit" && message.content.includes("does not match"),
+    ))).toBe(true);
+    await verifySavedResume(result.typstSource);
+    const fit = requests.find((request) => request.tools.some(({ name }) => name === "list_supplementary_highlights"));
+    const fitText = fit?.messages.at(-1)?.content ?? "";
+    expect(fit?.messages.map(({ role }) => role)).toEqual(["system", "user"]);
+    expect(fitText).toContain('"authoredSource":"= Resume\\n"');
+    expect(fitText).toContain('"pageCount":2');
+    expect(fitText).not.toMatch(/templateSource|"selections"|"experiences"/);
+    const review = requests.at(-1)?.messages.at(-1)?.content ?? "";
+    expect(review).toContain('"typstSource":"= Fitted Resume\\n"');
+    expect(review).not.toContain('"draftId"');
+    expect(llm.toolsOfferedTo("generate-resume")).toEqual(["compile_resume_draft", "submit_result"]);
     expect(llm.toolsOfferedTo("analyze-jd")).toEqual(["fetch_url", "read_knowledge", "submit_result"]);
+  });
+
+  it("replans a cached four-task graph and reuses the five-task plan on the next run", async () => {
+    const deps = fakeToolDeps();
+    deps.engine.measureAutoHeight = async () => 768;
+    const fs = memoryCacheFs();
+    const cache = new PlanCache("/cache", fs);
+    const planName = "resume-generation";
+    const planningInput = { language: "English" };
+    const set = await new SkillStore([skillsDir], withoutSkill(ASSISTANT_SKILL)(createSkillFs(), [skillsDir])).load();
+    const tools = buildResumeTools(deps);
+    const key = computeCacheKey(planName, set, tools.list(), planningInput);
+    const oldTasks = [...fiveSteps.slice(0, 3), { ...fiveSteps[4], index: 4, dependsOn: [3] }];
+    await cache.set(planName, {
+      key, plan: { tasks: oldTasks }, bindings: { 1: "analyze-jd", 2: "select-highlights", 3: "generate-resume", 4: "review-resume" },
+    });
+
+    const missingWritingDependency = fiveSteps.map((task) => task.index === 4 ? { ...task, dependsOn: [2] } : task);
+    const wrongBindings = { ...fiveBindings, 3: "review-resume", 5: "generate-resume" };
+    const script = scriptedLlm([
+      planCall(missingWritingDependency), planCall(fiveSteps),
+      resolutionCall(wrongBindings), resolutionCall(fiveBindings),
+    ], {
+      "analyze-jd": submit({ company: "Acme", role: "Engineer", keywords: [], requirements: [] }),
+      "select-highlights": submit({ selections: [] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, set);
+    const planningCalls: string[] = [];
+    const runtime = makeRuntime({
+      complete(request) {
+        planningCalls.push(...request.tools.map(({ name }) => name).filter((name) => name === "submit_plan" || name === "submit_resolution"));
+        return script.complete(request);
+      },
+    }, deps, cache);
+    const input = { jdText: "Engineer", jdIsUrl: false, templateId: "t1", language: "English" as const };
+    const workflow = { ...deps, runtime, resumeDrafts: runtime.resumeDrafts };
+    for (let i = 0; i < 2; i++) {
+      const result = await runGeneration(input, workflow);
+      expect(result).toMatchObject({
+        status: "succeeded", typstSource: "= Resume\n",
+        tasks: expect.arrayContaining([
+          expect.objectContaining({ skill: "fit-resume", status: "succeeded", inputTokens: 0, outputTokens: 0 }),
+        ]),
+      });
+    }
+    expect(planningCalls).toEqual(["submit_plan", "submit_plan", "submit_resolution", "submit_resolution"]);
+    expect(script.toolsOfferedTo("fit-resume")).toEqual([]);
+    expect((await cache.get(planName, key))?.bindings).toEqual(fiveBindings);
+  });
+
+  it("projects the actual generation requests to short IDs and one selected experience header", async () => {
+    const deps = fakeToolDeps();
+    const experience = {
+      id: "stored-experience-uuid", title: "Developer", org: "Sample Org", type: "intern",
+      startDate: "2024-01", endDate: "2024-12", location: "",
+    };
+    const ids = ["stored-highlight-uuid-one", "stored-highlight-uuid-two"];
+    deps.data.listExperiences = async () => [{
+      ...experience,
+      highlights: ids.map((id) => ({ id, title: "Go work", summary: "Saved bullet", tags: [], skills: [] })),
+    }];
+    deps.data.getHighlights = async (requested) => {
+      expect(requested).toEqual(ids);
+      return requested.map((id) => ({ id, experience, resumeBullet: "Saved bullet" }));
+    };
+    const scripted = scriptedLlm([planCall(fiveSteps), resolutionCall(fiveBindings)], {
+      "analyze-jd": submit({ company: "Acme", role: "Engineer", keywords: ["Go"], requirements: [] }),
+      "select-highlights": submit({ selections: [
+        { highlightId: "h1", reason: "Matches Go" },
+        { highlightId: "h2", reason: "Matches APIs" },
+      ] }),
+      "generate-resume": submit(resume),
+      "review-resume": submit({ issues: [] }),
+    }, await load());
+    const requests: LlmRequest[] = [];
+    const runtime = makeRuntime({
+      complete(request) {
+        requests.push(request);
+        return scripted.complete(request);
+      },
+    }, deps);
+    const result = await runGeneration(
+      { jdText: "Go engineer", jdIsUrl: false, templateId: "t1", language: "English" },
+      { ...deps, runtime, resumeDrafts: runtime.resumeDrafts },
+    );
+    expect(result.status).toBe("succeeded");
+    const writing = requests.find((request) => request.tools.some(({ name }) => name === "compile_resume_draft"));
+    const text = writing?.messages.find(({ role }) => role === "user")?.content ?? "";
+    expect(text).toContain('"id":"h1","resumeBullet":"Saved bullet","reason":"Matches Go"');
+    expect(text).toContain('"keywords":["Go"]');
+    expect(text.match(/"org":"Sample Org"/g)).toHaveLength(1);
+    expect(text).not.toContain('"selections"');
+    expect(JSON.stringify(requests)).not.toContain("stored-experience-uuid");
+    expect(JSON.stringify(requests)).not.toContain("stored-highlight-uuid");
+    expect(scripted.toolsOfferedTo("select-highlights")).toEqual(["submit_result"]);
   });
 
   it.each([200, 429])("reads a job link inside the analysis loop (HTTP %i)", async (status) => {
@@ -375,7 +593,7 @@ describe("built-in skills", () => {
 
   it("fails the run with the not-a-JD message when analyze-jd reports unusable text", async () => {
     const set = await load();
-    const llm = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+    const llm = scriptedLlm([planCall(fiveSteps), resolutionCall(fiveBindings)], {
       "analyze-jd": submit({ company: "", role: "", keywords: [], requirements: [] }),
       "select-highlights": submit({ selections: [] }),
       "generate-resume": submit(resume),
@@ -387,31 +605,34 @@ describe("built-in skills", () => {
   });
 
   it.each([
-    ["select-highlights", ["read_knowledge", "submit_result"]],
+    ["select-highlights", ["submit_result"]],
     ["review-resume", ["submit_result"]],
   ])("offers %s only its own tools in the built-in plan", async (name, offered) => {
     const set = await load();
     const llm = scriptedLlm([
-      planCall([
-        { index: 1, title: "选定亮点", instruction: "选定亮点", dependsOn: [] },
-        { index: 2, title: "生成简历", instruction: "生成简历", dependsOn: [1] },
-        { index: 3, title: "检查", instruction: "检查", dependsOn: [2] },
-      ]),
-      resolutionCall({ 1: "select-highlights", 2: "generate-resume", 3: "review-resume" }),
+      planCall(fiveSteps),
+      resolutionCall(fiveBindings),
     ], {
+      "analyze-jd": submit({ company: "Acme", role: "Engineer", keywords: [], requirements: [] }),
       "select-highlights": submit({ selections: [] }),
       "generate-resume": submit(resume),
       "review-resume": submit({ issues: [] }),
     }, set);
-    await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
+    const deps = fakeToolDeps();
+    const runtime = makeRuntime(llm, deps);
+    await runGeneration({ jdText: "x", jdIsUrl: false, templateId: "t1", language: "English" }, { ...deps, runtime, resumeDrafts: runtime.resumeDrafts });
     expect(llm.toolsOfferedTo(name)).toEqual(offered);
   });
 
   it("runs refine-resume as a single task", async () => {
     const llm = scriptedLlm([], { "refine-resume": submit(resume) }, await load());
-    const result = await makeRuntime(llm).runSingleTask("refine-resume",
-      { templateId: "t1", jdText: "x", jdIsUrl: false, currentTypstSource: "= Old", message: "更短一些" }, []);
-    expect(result).toMatchObject({ status: "succeeded", output: resume });
+    const deps = fakeToolDeps();
+    const runtime = makeRuntime(llm, deps);
+    const result = await runRefine(
+      { templateId: "t1", jdText: "x", jdIsUrl: false, currentTypstSource: "= Old", message: "更短一些", language: "Chinese" },
+      [], { ...deps, runtime, resumeDrafts: runtime.resumeDrafts },
+    );
+    expect(result).toMatchObject({ status: "succeeded", ...resume });
   });
 
   it("runs extract-highlights as a single task that is offered the knowledge and submission tools", async () => {
@@ -443,13 +664,13 @@ describe("built-in skills", () => {
   it("offers the resume resolver no assistant skill", async () => {
     const requests: LlmRequest[] = [];
     const set = await load();
-    const inner = scriptedLlm([planCall(fourSteps), resolutionCall(fourBindings)], {
+    const inner = scriptedLlm([planCall(fiveSteps), resolutionCall(fiveBindings)], {
       "analyze-jd": submit({ company: "Acme", role: "Backend Engineer", keywords: [], requirements: [] }),
       "select-highlights": submit({ selections: [] }), "generate-resume": submit(resume), "review-resume": submit({ issues: [] }),
     }, set);
     const llm: LlmClient = { complete: (request) => (requests.push(request), inner.complete(request)) };
     await makeRuntime(llm).runPlan("resume-generation", { jdText: "x", jdIsUrl: false, templateId: "t1" });
-    const nameEntry = (name: string) => `\\"name\\": \\"${name}\\"`;
+    const nameEntry = (name: string) => `\\"name\\":\\"${name}\\"`;
     const resolution = JSON.stringify(requests[1].messages);
     expect([resolution.includes(nameEntry("generate-resume")), resolution.includes(nameEntry(ASSISTANT_SKILL))]).toEqual([true, false]);
   });

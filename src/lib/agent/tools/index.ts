@@ -4,6 +4,7 @@ import { createCompileDocumentTool } from "./compileDocument";
 import { createDataTools } from "./dataTools";
 import { createFetchUrlTool, type FetchUrlResult } from "./fetchUrl";
 import { createResumeDrafts } from "./resumeDrafts";
+import { resumeIdsByInput } from "./resumeIds";
 import type { ResumeData } from "./resumeData";
 
 export type ResumeToolDeps = {
@@ -51,6 +52,15 @@ export function buildResumeTools(deps: ResumeToolDeps) {
   const drafts = createResumeDrafts(deps.engine);
   registry.register(drafts.tool);
   function resolveSubmission(skill: { name: string }, output: unknown, ctx: ToolContext) {
+    if (skill.name === "select-highlights" && ctx.input && typeof ctx.input === "object") {
+      const aliases = resumeIdsByInput.get(ctx.input);
+      if (aliases) {
+        for (const { highlightId } of (output as { selections: Array<{ highlightId: string }> }).selections) {
+          aliases.storedHighlightId(highlightId);
+        }
+      }
+      return output;
+    }
     if (skill.name !== "analyze-jd") return drafts.resolveSubmission(skill, output, ctx);
     const input = ctx.input as { jdText?: string; jdIsUrl?: boolean };
     if (input.jdIsUrl) {
@@ -67,5 +77,5 @@ export function buildResumeTools(deps: ResumeToolDeps) {
     }
     return output;
   }
-  return Object.assign(registry, { resolveSubmission });
+  return Object.assign(registry, { resolveSubmission, resumeDrafts: drafts });
 }

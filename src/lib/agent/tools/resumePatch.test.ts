@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyResumePatch } from "./resumePatch";
+import { applyResumePatch, editResumeSource } from "./resumePatch";
 
 const patch = (body: string, operation = "*** Update File: resume.typ") =>
   ["*** Begin Patch", operation, body, "*** End Patch"].join("\n");
@@ -51,5 +51,27 @@ describe("applyResumePatch", () => {
     expect(() => applyResumePatch("a\n", "@@ -1 +1 @@\n-a\n+b")).toThrow("Wrap the patch");
     expect(() => applyResumePatch("a\n", patch("@@\n-a\n+a"))).toThrow("does not change");
     expect(() => applyResumePatch("a\n", patch("@@\n-a"))).toThrow("must contain source");
+  });
+});
+
+describe("literal edits", () => {
+  const edit = (source: string, old_string: string, new_string: string, replace_all = false) =>
+    editResumeSource(source, { file_path: "resume.typ", old_string, new_string, replace_all });
+
+  it("matches exact whitespace and inserts replacement text literally", () => {
+    expect(edit("  a\r\n  b\r\n", "  a\r\n  b", "$& $1")).toBe("$& $1\r\n");
+    expect(() => edit(" a\n", "  a", "b")).toThrow("does not match");
+  });
+
+  it("reports ambiguous matches and allows deleting all matches", () => {
+    expect(() => edit("- bullet\n- bullet\n", "- bullet\n", "")).toThrow("matches 2 locations");
+    expect(edit("- bullet\n- bullet\n", "- bullet\n", "", true)).toBe("");
+    expect(() => edit("abc", "z", "", true)).toThrow("does not match");
+  });
+
+  it("rejects empty matches, no-op edits and other paths", () => {
+    expect(() => edit("abc", "", "z")).toThrow("exact source text");
+    expect(() => edit("abc", "a", "a")).toThrow("does not change");
+    expect(() => editResumeSource("abc", { file_path: "other.typ", old_string: "a", new_string: "x" })).toThrow("resume.typ");
   });
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { errorInfo, type ErrorInfo } from "../errors";
+import type { PlanSkill } from "./skill";
 import type { Plan } from "./types";
 
 export const MAX_PLAN_TASKS = 12;
@@ -70,4 +71,18 @@ export function validatePlan(plan: Plan): ErrorInfo[] {
     return [errorInfo("PLAN_DEPENDENCY_CYCLE", { tasks: left })];
   }
   return [];
+}
+
+export function validateTaskGraph(plan: Plan, graph: PlanSkill["taskGraph"]): ErrorInfo[] {
+  if (!graph) return [];
+  if (plan.tasks.length !== graph.length) {
+    return [errorInfo("PLAN_FORMAT_INVALID", { path: "tasks", detail: `Expected exactly ${graph.length} tasks.` })];
+  }
+  return plan.tasks.flatMap(({ index, dependsOn }) => {
+    const expected = graph[index - 1]?.dependsOn;
+    if (expected && dependsOn.length === expected.length && expected.every((dependency) => dependsOn.includes(dependency))) return [];
+    return [errorInfo("PLAN_FORMAT_INVALID", {
+      path: `task ${index} dependsOn`, detail: `Expected dependencies ${JSON.stringify(expected)}.`,
+    })];
+  });
 }

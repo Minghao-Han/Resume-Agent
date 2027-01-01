@@ -19,8 +19,7 @@ export class ClientCache<C> {
   ) {}
 
   /** The client for the current configuration; throws DATABASE_CONFIG_INVALID (caused by the URL's problem) when the Turso URL is unusable. */
-  current(): C {
-    const selection = this.deps.select();
+  current(selection = this.deps.select()): C {
     if (selection.kind === "invalid") throw new AppError("DATABASE_CONFIG_INVALID", undefined, { causes: [errorInfo(selection.code)] });
     const key = selectionKey(selection);
     const state = this.holder.state;

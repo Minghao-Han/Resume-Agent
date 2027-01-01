@@ -7,9 +7,10 @@ import {
 } from "./generatedPolicy";
 import type { LlmClient } from "./llm";
 import { computeCacheKey, InvalidPlanNameError, type CachedPlan, type PlanCache } from "./planCache";
+import { validatePlan, validateTaskGraph } from "./plan";
 import { createPlan, PlanningError } from "./planner";
-import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskEnv } from "./react";
-import { ResolutionError, resolveSkills } from "./resolver";
+import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskCompletion, type TaskEnv } from "./react";
+import { ResolutionError, resolveSkills, validateGraphBindings } from "./resolver";
 import { runSchedule, type ExecuteTask } from "./scheduler";
 import { findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
 import type { ToolRegistry } from "./tool";
@@ -50,7 +51,8 @@ export type RuntimeDeps = {
 type RunContext = { runId: string; startedAt: number };
 type PlanRunOptions = {
   planningInput?: unknown;
-  prepareTaskInput?: (skill: string, deps: readonly DepResult[]) => Promise<unknown>;
+  prepareTaskInput?: (skill: string, deps: readonly DepResult[], context: { runId: string; taskIndex: number }) => Promise<unknown>;
+  taskCompletion?: (skill: string, input: unknown) => TaskCompletion | undefined;
 };
 type Outcome = { status: "succeeded"; output: unknown } | { status: "failed"; error: ErrorInfo };
 type Bindings = Record<number, string>;
@@ -123,7 +125,7 @@ export class AgentRuntime {
       resultMap.set(RESOLVER_TASK_INDEX, prepared.entry);
       if (!prepared.ok) return await this.finish(run, failed(prepared.error), resultMap);
 
-      const executed = await this.executePlan(run, prepared, input, options.prepareTaskInput);
+      const executed = await this.executePlan(run, prepared, input, options);
       for (const [index, result] of executed) resultMap.set(index, result);
       return await this.finish(run, this.planOutcome(prepared, planSkill, resultMap), resultMap);
     } catch (err) {
@@ -224,7 +226,7 @@ export class AgentRuntime {
     try {
       if (!flags.forceReplan) {
         const key = computeCacheKey(planName, set, tools.list(), planningInput);
-        const cached = this.usableCachedPlan(await this.readCache(planName, key), set);
+        const cached = this.usableCachedPlan(await this.readCache(planName, key), set, planSkill);
         if (cached) {
           publish("PLAN_READY", { plan: cached.plan, fromCache: true });
           publish("SKILLS_RESOLVED", { bindings: cached.bindings, generated: [] });
@@ -237,7 +239,9 @@ export class AgentRuntime {
         bounded(
           async () => {
             if (!set.planning) throw new PlanningError([errorInfo("PLANNING_SKILL_MISSING")]);
-            return createPlan({ planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt, planningInput }, { llm });
+            return createPlan({
+              planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt, planningInput, taskGraph: planSkill.taskGraph,
+            }, { llm });
           },
           STAGE_TIMEOUT_MS,
           PLANNING_TIMEOUT_ERROR,
@@ -253,7 +257,7 @@ export class AgentRuntime {
           () =>
             resolveSkills(
               {
-                plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill,
+                plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill, taskGraph: planSkill.taskGraph,
                 policy: this.deps.generatedSkillPolicy,
               },
               { llm },
@@ -285,8 +289,13 @@ export class AgentRuntime {
   }
 
   /** The cache key covers neither the policy nor the bindings, so a hit must pass the dependency rule again. */
-  private usableCachedPlan(cached: CachedPlan | null, set: SkillSet): CachedPlan | null {
+  private usableCachedPlan(cached: CachedPlan | null, set: SkillSet, planSkill: PlanSkill): CachedPlan | null {
     if (!cached) return null;
+    if (planSkill.taskGraph && (
+      validatePlan(cached.plan).length || validateTaskGraph(cached.plan, planSkill.taskGraph).length ||
+      Object.keys(cached.bindings).length !== planSkill.taskGraph.length ||
+      validateGraphBindings(cached.bindings, planSkill.taskGraph).length
+    )) return null;
     const problems = findTaintedDependencyProblems({
       plan: cached.plan, bindings: cached.bindings, ...dependencyInputsOf(set.steps.values()),
       tools: this.deps.tools.list(), policy: this.deps.generatedSkillPolicy,
@@ -322,7 +331,7 @@ export class AgentRuntime {
     run: RunContext,
     prepared: Extract<Prepared, { ok: true }>,
     input: unknown,
-    prepareTaskInput?: PlanRunOptions["prepareTaskInput"],
+    { prepareTaskInput, taskCompletion }: PlanRunOptions,
   ): Promise<ResultMap> {
     const { plan, bindings, skills } = prepared;
     const env = this.taskEnv();
@@ -333,6 +342,7 @@ export class AgentRuntime {
         this.publishTaskCompleted(run, task.index, result);
         return result;
       }
+      const taskInput = prepareTaskInput ? await prepareTaskInput(skill.name, deps, { runId: run.runId, taskIndex: task.index }) : input;
       return runTask(
         {
           runId: run.runId,
@@ -342,7 +352,8 @@ export class AgentRuntime {
           guidance: skill.prompt,
           knowledge: skills.knowledge,
           instruction: task.instruction,
-          input: prepareTaskInput ? await prepareTaskInput(skill.name, deps) : input,
+          input: taskInput,
+          completion: taskCompletion?.(skill.name, taskInput),
           deps,
         },
         env,

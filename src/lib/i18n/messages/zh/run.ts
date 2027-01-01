@@ -30,7 +30,8 @@ export const run = {
     connectionLost: "连接中断，以下是中断前的进度",
     /** The badge of a task whose skill was written for this run. */
     generatedSkill: "新生成",
-    /** The title of the step that binds skills to tasks; every other title comes from the planning model. */
+    writeResumeTitle: "撰写简历初稿",
+    fitResumeTitle: "调整简历排版",
     resolverTitle: "解析 skill",
   },
   /** The steps listed under an expanded task. */
