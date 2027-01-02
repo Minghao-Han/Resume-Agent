@@ -10,7 +10,6 @@ import { useI18n } from "@/components/I18nProvider";
 import { SettingsRow as Row } from "@/components/SettingsRow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiGet, apiPost, apiPut } from "@/lib/apiClient";
@@ -75,33 +74,32 @@ export default function SettingsPage() {
 
   function renderModelCard() {
     const header = (
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <PlugZap className="size-4 text-primary" /> {t("settings.sections.llm")}
-        </CardTitle>
-        <CardDescription>{t("settings.llm.description")}</CardDescription>
-      </CardHeader>
+      <header className="border-b pb-4">
+        <h2 className="font-display text-2xl font-semibold">
+          {t("settings.sections.llm")}
+        </h2>
+      </header>
     );
 
     if (loadError) {
       return (
-        <Card>
+        <section className="space-y-6">
           {header}
-          <CardContent>
+          <div>
             <Alert variant="destructive">
               <CircleX />
               <AlertTitle>{t("settings.llm.loadFailedTitle")}</AlertTitle>
               <AlertDescription>{loadErrorText(t, loadError.error)}</AlertDescription>
             </Alert>
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       );
     }
     if (!view || !form) {
       return (
-        <Card>
+        <section className="space-y-6">
           {header}
-          <CardContent className="space-y-5" aria-busy="true">
+          <div className="space-y-5" aria-busy="true">
             <Skeleton className="h-9" />
             <Skeleton className="h-9" />
             <div className="grid gap-4 sm:grid-cols-3">
@@ -109,8 +107,8 @@ export default function SettingsPage() {
               <Skeleton className="h-9" />
               <Skeleton className="h-9" />
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       );
     }
 
@@ -180,30 +178,28 @@ export default function SettingsPage() {
     });
 
     return (
-      <Card>
+      <section className="space-y-6">
         {header}
-        <CardContent className="space-y-5">
+        <div className="space-y-5">
           {saved.missing.length > 0 && (
             <p className="text-sm text-warning">{t("settings.llm.missingNotice", { missing: missingLabels(t, saved.missing) })}</p>
           )}
-          <Row
-            label={t("settings.llm.apiFormat.label")}
-            changed={changed.includes("apiFormat")}
-            hint={t("settings.llm.apiFormat.hint")}
-          >
-            <select
-              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-ring disabled:opacity-50"
-              value={current.apiFormat}
-              disabled={saving}
-              onChange={(event) => {
-                const parsed = llmApiFormatSchema.safeParse(event.target.value);
-                if (parsed.success) setForm((fields) => fields && { ...fields, apiFormat: parsed.data });
-              }}
-            >
-              <option value="chat-completions">Chat Completions</option>
-              <option value="responses">Responses</option>
-            </select>
-          </Row>
+          <fieldset disabled={saving} className="space-y-2" aria-describedby="format-hint">
+            <legend className="text-sm font-medium">
+              {t("settings.llm.apiFormat.label")}
+              {changed.includes("apiFormat") && <span className="ml-2 text-xs text-warning">{t("settings.changed")}</span>}
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {llmApiFormatSchema.options.map((format) => (
+                <label key={format} className="flex cursor-pointer items-center gap-2 border-b-2 border-transparent px-2 py-2 text-sm has-checked:border-primary has-checked:bg-accent">
+                  <input type="radio" name="api-format" checked={current.apiFormat === format} className="accent-primary"
+                    onChange={() => setForm((fields) => fields && { ...fields, apiFormat: format })} />
+                  {format === "responses" ? "Responses" : "Chat Completions"}
+                </label>
+              ))}
+            </div>
+            <p id="format-hint" className="text-xs text-muted-foreground">{t("settings.llm.apiFormat.hint")}</p>
+          </fieldset>
           <Row
             label={t("settings.llm.baseUrl.label")}
             changed={changed.includes("baseUrl")}
@@ -249,8 +245,8 @@ export default function SettingsPage() {
               );
             })}
           </div>
-        </CardContent>
-        <CardFooter className="flex-wrap justify-end gap-3 border-t">
+        </div>
+        <footer className="flex items-center pt-4 flex-wrap justify-end gap-3 border-t">
           <span className="mr-auto text-sm text-muted-foreground">{dirty ? t("settings.status.unsaved") : t("settings.status.allSaved")}</span>
           {testNote && <span className="text-xs text-muted-foreground">{testNote}</span>}
           <Button type="button" variant="outline" onClick={test} disabled={testing || testNote !== null}>
@@ -259,19 +255,18 @@ export default function SettingsPage() {
           <Button type="button" onClick={save} disabled={saving || !dirty}>
             {saving && <Loader2 className="animate-spin" />} {saving ? t("settings.actions.saving") : t("settings.actions.save")}
           </Button>
-        </CardFooter>
-      </Card>
+        </footer>
+      </section>
     );
   }
 
   return (
-    <div className="grid h-full grid-cols-[15rem_1fr]">
-      <aside className="flex min-h-0 flex-col border-r">
+    <div className="flex h-full min-w-0 flex-col md:grid md:grid-cols-[12rem_minmax(0,1fr)]">
+      <aside className="shrink-0 border-b px-3 pb-2 md:border-r md:border-b-0">
         <div className="p-4">
           <h1 className="font-display text-lg font-semibold">{t("settings.title")}</h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t("settings.subtitle")}</p>
         </div>
-        <ul className="space-y-1 px-2">
+        <ul className="flex flex-wrap gap-1 md:flex-col">
           {SECTIONS.map(({ key, label, icon: Icon }) => {
             const status = statuses[key];
             return (
@@ -288,11 +283,8 @@ export default function SettingsPage() {
                   <Icon className="mt-0.5 size-4 shrink-0 text-primary" />
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">{t(label)}</span>
-                    <span className={cn("block truncate text-xs", status.attention ? "text-warning" : "text-muted-foreground")} title={status.text}>
-                      {status.text}
-                    </span>
+                    {status.attention && <span className="block text-xs text-warning">{status.text}</span>}
                   </span>
-                  {status.attention && <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />}
                 </button>
               </li>
             );
@@ -301,21 +293,20 @@ export default function SettingsPage() {
       </aside>
 
       <section className="min-h-0 overflow-y-auto">
-        <div className="max-w-3xl px-8 py-8">
+        <div className="mx-auto max-w-3xl px-5 py-7 sm:px-8 sm:py-10">
           {/* The sections stay mounted so switching between them keeps unsaved edits and test results. */}
           <div hidden={section !== "llm"}>{renderModelCard()}</div>
           <div hidden={section !== "database"}>
             <DatabaseSettingsCard onDirtyChange={setDatabaseDirty} onStatusChange={setDatabaseStatus} />
           </div>
           <div hidden={section !== "language"}>
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Languages className="size-4 text-primary" /> {t("settings.sections.language")}
-                </CardTitle>
-                <CardDescription>{t("settings.language.description")}</CardDescription>
-              </CardHeader>
-              <CardContent>
+            <section className="space-y-6">
+              <header className="border-b pb-4">
+                <h2 className="font-display text-2xl font-semibold">
+                  {t("settings.sections.language")}
+                </h2>
+              </header>
+              <div>
                 <div role="radiogroup" aria-label={t("settings.sections.language")} className="grid max-w-md grid-cols-2 gap-3">
                   {LOCALES.map((option) => (
                     <button
@@ -336,8 +327,8 @@ export default function SettingsPage() {
                   ))}
                 </div>
                 <p className="mt-3 text-xs text-muted-foreground">{t("settings.language.hint")}</p>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
           </div>
         </div>
       </section>

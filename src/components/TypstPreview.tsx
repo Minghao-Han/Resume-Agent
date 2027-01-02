@@ -193,14 +193,14 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
                 transformOrigin: "top left",
               }}
               // The sheet is paper: it stays white in dark mode too, like the PDF it previews.
-              className={cn("shadow-md ring-1 ring-border/60 transition-opacity", fitWidth && "[&>svg]:block [&>svg]:h-auto [&>svg]:w-full", error && "opacity-50")}
+              className={cn("ring-1 ring-border/60 transition-opacity", fitWidth && "[&>svg]:block [&>svg]:h-auto [&>svg]:w-full", error && "opacity-50")}
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>
         ) : (
           !error && (
             <div className="w-full max-w-xl p-4" role="status" aria-label={t("preview.loading")}>
-              <div className="aspect-[210/297] w-full space-y-6 rounded-sm bg-white p-10 shadow-md ring-1 ring-border/60 [&_[data-slot=skeleton]]:bg-stone-200">
+              <div className="aspect-[210/297] w-full space-y-6 rounded-sm bg-white p-10 ring-1 ring-border/60 [&_[data-slot=skeleton]]:bg-stone-200">
                 <Skeleton className="mx-auto h-6 w-40" />
                 <Skeleton className="mx-auto h-3 w-64" />
                 {[0, 1, 2].map((block) => (

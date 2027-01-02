@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import CodeMirror from "@uiw/react-codemirror";
 import { cn } from "cn";
-import { Code, Download, Inbox, Search, Trash2 } from "lucide-react";
+import { Code, Download, FileText, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm, UNSAVED_CONFIRM } from "@/components/ConfirmDialog";
 import { caughtErrorInfo, caughtErrorText, useT } from "@/components/I18nProvider";
@@ -195,7 +195,7 @@ export default function ResumesPage() {
     const [beforeLink, afterLink = ""] = t("resumes.loadFailed.hint", { settings: "\n" }).split("\n");
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center" role="alert">
-        <div className="font-display text-lg font-semibold">{t("resumes.loadFailed.title")}</div>
+        <div className="font-display text-2xl font-semibold">{t("resumes.loadFailed.title")}</div>
         <p className="mt-1 max-w-md text-sm break-words text-muted-foreground">{errorText(t, loadError)}</p>
         <p className="mt-1 text-sm text-muted-foreground">
           {beforeLink}
@@ -213,8 +213,8 @@ export default function ResumesPage() {
 
   if (resumes === null) {
     return (
-      <div className="grid h-full grid-cols-[minmax(18rem,22rem)_1fr]" aria-busy="true">
-        <aside className="space-y-3 border-r p-4">
+      <div className="grid h-full min-h-0 grid-rows-[minmax(9rem,30%)_minmax(0,1fr)] lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)] lg:grid-rows-1" aria-busy="true">
+        <aside className="space-y-3 overflow-hidden border-b p-4 lg:border-r lg:border-b-0">
           <Skeleton className="h-7 w-24" />
           <Skeleton className="h-9 w-full" />
           {[0, 1, 2, 3].map((row) => (
@@ -231,11 +231,8 @@ export default function ResumesPage() {
   if (resumes.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center text-center">
-        <span className="flex size-12 items-center justify-center rounded-full bg-accent text-accent-foreground">
-          <Inbox className="size-5" />
-        </span>
-        <div className="mt-4 font-display text-lg font-semibold">{t("resumes.empty.title")}</div>
-        <p className="mt-1 text-sm text-muted-foreground">{t("resumes.empty.hint")}</p>
+        <FileText className="mb-2 size-14 text-muted-foreground" strokeWidth={1} aria-hidden />
+        <div className="mt-4 font-display text-2xl font-semibold">{t("resumes.empty.title")}</div>
         <Button asChild className="mt-4">
           <Link href="/generate">{t("resumes.empty.action")}</Link>
         </Button>
@@ -244,10 +241,10 @@ export default function ResumesPage() {
   }
 
   return (
-    <div className="grid h-full grid-cols-[minmax(18rem,22rem)_1fr]">
-      <aside className="flex min-h-0 flex-col border-r">
-        <div className="space-y-3 p-4">
-          <h1 className="font-display text-lg font-semibold">{t("resumes.title")}</h1>
+    <div className="grid h-full min-h-0 grid-rows-[minmax(9rem,30%)_minmax(0,1fr)] lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)] lg:grid-rows-1">
+      <aside className="flex min-h-0 flex-col border-b lg:border-r lg:border-b-0">
+        <div className="space-y-3 px-4 py-3 lg:py-5">
+          <h1 className="font-display text-2xl font-semibold">{t("resumes.title")}</h1>
           <div className="relative">
             <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -259,7 +256,7 @@ export default function ResumesPage() {
             />
           </div>
         </div>
-        <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+        <ul className="min-h-0 flex-1 divide-y overflow-y-auto px-3 pb-4">
           {visible.map((item) => (
             <li key={item.id}>
               <button
@@ -267,8 +264,8 @@ export default function ResumesPage() {
                 onClick={() => select(item)}
                 aria-current={item.id === currentId}
                 className={cn(
-                  "w-full rounded-md px-3 py-2.5 text-left transition-colors hover:bg-accent",
-                  item.id === currentId && "bg-accent",
+                  "w-full border-l-2 border-transparent px-3 py-3 text-left transition-colors hover:bg-accent",
+                  item.id === currentId && "border-primary bg-accent",
                 )}
               >
                 <div className="truncate text-sm font-medium">{resumeTitle(item)}</div>
@@ -297,7 +294,7 @@ export default function ResumesPage() {
       <section className="flex min-h-0 min-w-0 flex-col bg-muted/50">
         {current ? (
           <>
-            <div className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-6">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background px-4 py-3">
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium">{resumeTitle(current)}</div>
                 <div className="truncate text-xs text-muted-foreground">
@@ -305,7 +302,7 @@ export default function ResumesPage() {
                 </div>
               </div>
               {isEditDirty && <Badge variant="outline">{t("resumes.header.unsaved")}</Badge>}
-              <div className="ml-auto flex shrink-0 gap-2">
+              <div className="ml-auto flex flex-wrap gap-1">
                 {editing ? (
                   <>
                     <Button variant="outline" onClick={discardEdit} disabled={savingEdit}>
@@ -317,11 +314,11 @@ export default function ResumesPage() {
                   </>
                 ) : (
                   <>
-                    <Button variant="outline" onClick={startEditing}>
+                    <Button variant="ghost" onClick={startEditing}>
                       <Code /> {t("resumes.actions.editSource")}
                     </Button>
                     {current.pdfPath ? (
-                      <Button asChild variant="outline">
+                      <Button asChild>
                         <a
                           href={`/api/resumes/${current.id}/pdf`}
                           download={`${sanitizeFilename(resumeTitle(current))}.pdf`}
@@ -330,7 +327,7 @@ export default function ResumesPage() {
                         </a>
                       </Button>
                     ) : (
-                      <Button variant="outline" onClick={() => compileAndDownload(current)} disabled={downloading}>
+                      <Button onClick={() => compileAndDownload(current)} disabled={downloading}>
                         <Download /> {downloading ? t("resumes.actions.generatingPdf") : t("resumes.actions.downloadPdf")}
                       </Button>
                     )}
@@ -347,7 +344,7 @@ export default function ResumesPage() {
                 )}
               </div>
             </div>
-            <div className={cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]", editing && "grid-cols-2")}>
+            <div className={cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]", editing && "max-lg:grid-rows-2 lg:grid-cols-2")}>
               {editing && (
                 <div className="min-h-0 min-w-0 overflow-hidden border-r bg-background" aria-label={t("resumes.sourceLabel")}>
                   <CodeMirror

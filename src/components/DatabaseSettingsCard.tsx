@@ -9,7 +9,6 @@ import { useT } from "@/components/I18nProvider";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiGet, apiPost, apiPut } from "@/lib/apiClient";
@@ -68,41 +67,40 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
   }, []);
 
   const header = (
-    <CardHeader>
-      <CardTitle className="flex items-center gap-2">
-        <Database className="size-4 text-primary" /> {t("settings.sections.database")}
-      </CardTitle>
-      <CardDescription>{t("settings.database.description")}</CardDescription>
-    </CardHeader>
+    <header className="border-b pb-4">
+      <h2 className="font-display text-2xl font-semibold">
+        {t("settings.sections.database")}
+      </h2>
+    </header>
   );
 
   if (loadError) {
     return (
-      <Card>
+      <section className="space-y-6">
         {header}
-        <CardContent>
+        <div>
           <Alert variant="destructive">
             <CircleX />
             <AlertTitle>{t("settings.database.loadFailedTitle")}</AlertTitle>
             <AlertDescription>{loadErrorText(t, loadError.error)}</AlertDescription>
           </Alert>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     );
   }
   if (!view || !form) {
     return (
-      <Card>
+      <section className="space-y-6">
         {header}
-        <CardContent className="space-y-4" aria-busy="true">
+        <div className="space-y-4" aria-busy="true">
           <div className="grid gap-3 sm:grid-cols-2">
             <Skeleton className="h-16" />
             <Skeleton className="h-16" />
           </div>
           <Skeleton className="h-9" />
           <Skeleton className="h-9" />
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     );
   }
 
@@ -171,9 +169,9 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
   const spinner = <Loader2 className="animate-spin" />;
 
   return (
-    <Card>
+    <section className="space-y-6">
       {header}
-      <CardContent className="space-y-5">
+      <div className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-2">
           <SourceTile icon={<HardDrive className="size-4" />} name={t("settings.database.source.local")} detail={view.localUrl} active={view.active === "local"} />
           <SourceTile
@@ -257,14 +255,14 @@ export function DatabaseSettingsCard({ onDirtyChange, onStatusChange }: Props) {
             ))}
           </ul>
         </div>
-      </CardContent>
-      <CardFooter className="justify-end gap-3 border-t">
+      </div>
+      <footer className="flex items-center pt-4 justify-end gap-3 border-t">
         <span className="text-sm text-muted-foreground">{dirty ? t("settings.status.unsaved") : t("settings.status.allSaved")}</span>
         <Button type="button" onClick={save} disabled={busy || !dirty}>
           {saving && spinner} {saving ? t("settings.actions.saving") : t("settings.actions.save")}
         </Button>
-      </CardFooter>
-    </Card>
+      </footer>
+    </section>
   );
 }
 
@@ -274,7 +272,7 @@ function SourceTile({ icon, name, detail, active, unusable = false }: {
 }) {
   const t = useT();
   return (
-    <div className={cn("rounded-lg border p-4", active && "border-primary/40 bg-accent/40", unusable && "border-warning/40")}>
+    <div className={cn("border-l-2 py-2 pl-3", active && "border-primary", unusable && "border-warning/40")}>
       <div className="flex items-center gap-2 text-sm font-medium">
         {icon} {name}
         {active && <Badge className="ml-auto">{t("settings.database.source.active")}</Badge>}

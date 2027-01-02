@@ -62,14 +62,14 @@ export function NavBar() {
   }
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-6 border-b bg-card/70 px-6 backdrop-blur">
+    <header className="flex shrink-0 flex-wrap items-center gap-x-4 border-b bg-background px-4 py-2 md:flex-nowrap md:px-6">
       <button type="button" onClick={() => go("/")} className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
         <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
           <FileText className="size-4" />
         </span>
         <span className="font-display text-lg font-semibold tracking-wide">Resume Tailor</span>
       </button>
-      <nav className="flex items-center gap-1 text-sm">
+      <nav className="order-last flex w-full items-center gap-1 overflow-x-auto whitespace-nowrap text-sm md:order-none md:w-auto">
         {LINKS.map((link) => {
           const active = pathname?.startsWith(link.href);
           const reminder = link.href === SETTINGS_HREF && settingsIncomplete;
@@ -80,7 +80,7 @@ export function NavBar() {
               onClick={() => go(link.href)}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "relative rounded-md px-3 py-1.5 text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                "relative shrink-0 rounded-sm px-3 py-1.5 text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                 active && "bg-accent font-medium text-accent-foreground",
               )}
             >

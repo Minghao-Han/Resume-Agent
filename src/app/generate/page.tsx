@@ -4,7 +4,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import CodeMirror from "@uiw/react-codemirror";
 import { cn } from "cn";
-import { ArrowLeft, Code, Download, FileSearch, Loader2, RefreshCw, Save, TriangleAlert, Wand2 } from "lucide-react";
+import { ArrowLeft, Code, Download, Loader2, RefreshCw, Save, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { ChatPanel, type ChatMessage } from "@/components/ChatPanel";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -31,7 +31,7 @@ import { useIsDarkMode } from "@/lib/useIsDarkMode";
 import { apiGet, apiPost, apiPutBinary } from "@/lib/apiClient";
 import { useReportDirty } from "@/lib/unsavedChanges";
 
-type TemplateSummary = { id: string; name: string; isDefault: boolean };
+type TemplateSummary = { id: string; name: string; typstSource: string; isDefault: boolean };
 
 function looksLikeUrl(text: string) {
   return /^https?:\/\//i.test(text.trim());
@@ -43,12 +43,12 @@ const DATE_LOCALES = { zh: "zh-CN", en: "en-US" } as const;
 function SheetSkeleton({ label }: { label: string }) {
   return (
     <div
-      className="aspect-[210/297] w-full max-w-xl space-y-6 rounded-sm bg-white p-10 shadow-lg ring-1 ring-black/5 [&_[data-slot=skeleton]]:bg-neutral-200"
+      className="aspect-[210/297] w-full max-w-xl space-y-6 rounded-sm bg-white p-6 sm:p-10 ring-1 ring-black/5 [&_[data-slot=skeleton]]:bg-neutral-200"
       role="status"
       aria-label={label}
     >
       <Skeleton className="mx-auto h-6 w-40" />
-      <Skeleton className="mx-auto h-3 w-64" />
+      <Skeleton className="mx-auto h-3 w-2/3" />
       {[0, 1, 2].map((block) => (
         <div key={block} className="space-y-2">
           <Skeleton className="h-4 w-24" />
@@ -250,6 +250,7 @@ export default function GeneratePage() {
 
   const hasResult = typstSource !== "";
   const showSource = leftView === "source" && hasResult;
+  const selectedTemplate = templates?.find((item) => item.id === templateId);
   const noTemplates = templates !== null && templates.length === 0 && templatesError === null;
   // Each of these is one sentence with a link in the middle: the message marks the link's place with a placeholder.
   const [beforeTemplatesLink, afterTemplatesLink = ""] = t("generate.template.none", { templates: "\n" }).split("\n");
@@ -258,10 +259,10 @@ export default function GeneratePage() {
   }).split("\n");
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(22rem,28rem)_minmax(0,1fr)]">
-      <section className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r p-6">
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(22rem,28rem)_minmax(0,1fr)] lg:overflow-hidden">
+      <section className="flex shrink-0 flex-col gap-5 px-5 py-7 lg:min-h-0 lg:overflow-y-auto lg:border-r lg:p-7">
         {hasResult && (
-          <div className="shrink-0 space-y-3 rounded-lg border bg-card p-4">
+          <div className="shrink-0 space-y-3 border-b pb-5">
             <div className="flex items-center gap-2">
               <Input
                 value={label}
@@ -301,7 +302,6 @@ export default function GeneratePage() {
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl font-semibold">{t("generate.header.title")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t("generate.header.subtitle")}</p>
           </div>
           {hasResult && (
             <Button
@@ -375,15 +375,11 @@ export default function GeneratePage() {
                 disabled={generating}
                 placeholder={t("generate.jd.placeholder")}
                 className="h-44 resize-none"
-                aria-describedby="generate-jd-hint"
+                aria-describedby={looksLikeUrl(jdText) ? "generate-jd-hint" : undefined}
               />
-              <p id="generate-jd-hint" className="text-xs text-muted-foreground">
-                {jdText === ""
-                  ? t("generate.jd.hintEmpty")
-                  : looksLikeUrl(jdText)
-                    ? t("generate.jd.hintUrl")
-                    : t("generate.jd.length", { count: jdText.length })}
-              </p>
+              {looksLikeUrl(jdText) && (
+                <p id="generate-jd-hint" className="text-xs text-muted-foreground">{t("generate.jd.hintUrl")}</p>
+              )}
             </div>
 
             {configMissing.length > 0 && (
@@ -412,19 +408,19 @@ export default function GeneratePage() {
 
             {configMissing.length === 0 && <RunProgress key={runKey} view={runView} connectionLost={connectionLost} />}
 
-            <ChatPanel
-              className="min-h-64 flex-1 rounded-lg border bg-card"
+            {hasResult && <ChatPanel
+              className="min-h-64 flex-1 border-t"
               messages={messages}
               isHidden={isGenerateMessage}
               onSend={sendChat}
               sending={generating}
-              placeholder={hasResult ? t("generate.chat.placeholderRefine") : t("generate.chat.placeholderBeforeFirst")}
-            />
+              placeholder={t("generate.chat.placeholderRefine")}
+            />}
           </>
         )}
       </section>
 
-      <section className="flex min-h-0 flex-col bg-muted/50">
+      <section className="flex min-h-[70dvh] flex-col bg-muted/50 lg:min-h-0">
         {hasResult ? (
           <TypstPreview
             source={typstSource}
@@ -432,20 +428,17 @@ export default function GeneratePage() {
             toolbarHost={toolbarHost}
             className={cn("min-h-0 flex-1 transition-opacity", generating && "opacity-60")}
           />
-        ) : (
-          <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto p-8">
-            {generating ? (
-              <SheetSkeleton label={t("generate.preview.generating")} />
-            ) : (
-              <div className="mt-24 flex max-w-xs flex-col items-center text-center">
-                <span className="flex size-12 items-center justify-center rounded-full bg-accent text-accent-foreground">
-                  <FileSearch className="size-5" />
-                </span>
-                <div className="mt-4 font-display text-lg font-semibold">{t("generate.preview.emptyTitle")}</div>
-                <p className="mt-1 text-sm text-muted-foreground">{t("generate.preview.emptyHint")}</p>
-              </div>
-            )}
+        ) : generating ? (
+          <div className="flex flex-1 items-start justify-center overflow-y-auto p-6">
+            <SheetSkeleton label={t("generate.preview.generating")} />
           </div>
+        ) : selectedTemplate ? (
+          <>
+            <h2 className="px-5 pt-4 text-sm font-medium">{t("generate.template.label")} · {selectedTemplate.name}</h2>
+            <TypstPreview source={selectedTemplate.typstSource} fitWidth className="min-h-0 flex-1" />
+          </>
+        ) : (
+          <p className="m-auto p-6 text-sm text-muted-foreground">{t("generate.preview.emptyTitle")}</p>
         )}
       </section>
     </div>
