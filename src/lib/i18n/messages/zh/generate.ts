@@ -19,10 +19,10 @@ export const generate = {
   },
   /** The parts of the usage line under the preview, joined by " · ". */
   usage: {
-    duration: "本次耗时 {seconds} 秒",
-    tokens: "tokens 输入 {input} / 输出 {output}",
+    duration: "{seconds} 秒",
+    tokens: "tokens input {input} / output {output}",
     pages: "{count} 页",
-    fill: "填充约 {percent}%",
+    fill: "{percent}%",
   },
   /** The heading of the left column and the switch between the conversation and the source editor. */
   header: {
