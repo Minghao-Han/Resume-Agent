@@ -137,6 +137,8 @@ describe("resume draft references", () => {
     resolveSubmission(skill, { draftId: first, highlightIds: ["h1"] }, ctx);
     const fit = { ...ctx, taskIndex: 4, input: {}, skillName: "fit-resume" };
     prepareFit(ctx.runId, ctx.taskIndex, first, fit.input, fit.taskIndex);
+    expect(() => resolveSubmission({ name: fit.skillName }, { draftId: first, highlightIds: ["h1"] }, fit))
+      .toThrow("single page");
     const successful = resultSchema.parse(await tool.execute({
       draftId: first, ...edit("First", "Fit"), highlightIds: ["h2"],
     }, fit)).draftId;

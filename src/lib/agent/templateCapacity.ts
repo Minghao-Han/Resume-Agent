@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
 const capacitySchema = z.object({
+  bulletLines: z.number().int().nonnegative().optional(),
   highlightCount: z.number().int().nonnegative(),
   fillRatio: z.number().positive(),
   pageCount: z.number().int().positive(),

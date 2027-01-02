@@ -72,6 +72,9 @@ export function createResumeDrafts(engine: TypstEngine) {
     if (!left.ok) return 0;
     return (right.pageCount ?? Infinity) - (left.pageCount ?? Infinity) ||
       Number(right.layout?.overlap.status === "suspected") - Number(left.layout?.overlap.status === "suspected") ||
+      (left.pageCount !== null && left.pageCount > 1
+        ? (left.layout?.lastPageBottomSpacePt ?? 0) - (right.layout?.lastPageBottomSpacePt ?? 0)
+        : 0) ||
       Math.abs((right.fillRatio ?? 0) - 1) - Math.abs((left.fillRatio ?? 0) - 1);
   }
 
@@ -185,6 +188,12 @@ export function createResumeDrafts(engine: TypstEngine) {
         if (best?.draft.diagnostics.ok) {
           throw new Error(`This draft failed to compile. A previous version compiled successfully: ${best.draftId}.`);
         }
+      }
+      if (skill.name === "fit-resume" && draft.diagnostics.ok && draft.diagnostics.pageCount !== 1) {
+        const best = bestFitDraft(ctx);
+        throw new Error(best?.draft.diagnostics.pageCount === 1
+          ? `Submit the compiled one-page draft ${best.draftId} with its highlight IDs.`
+          : "The compiler has not confirmed a single page. Remove the weakest evidence and compile again.");
       }
       if ("highlightIds" in output) {
         const ids = highlightIdsSchema.parse(output.highlightIds);

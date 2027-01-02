@@ -107,7 +107,7 @@ describe("runGeneration", () => {
     let runNumber = 0;
     const typst = engine({
       compileToSvg: async (source) => ({ svg: page(792), pageCount: source.includes("Second bullet") ? 2 : 1 }),
-      measureAutoHeight: async () => runNumber === 4 ? null : 720,
+      measureAutoHeight: async () => runNumber === 4 ? null : 760,
     });
     const drafts = createResumeDrafts(typst);
     const scope = "saved-library";
@@ -159,11 +159,11 @@ describe("runGeneration", () => {
     expect(await runGeneration(input, workflow)).toMatchObject({ status: "succeeded", fillRatio: null });
     expect(seenCapacities).toEqual([
       undefined,
-      { highlightCount: 1, pageCount: 1, fillRatio: 0.91 },
-      { highlightCount: 1, pageCount: 1, fillRatio: 0.91 },
-      { highlightCount: 1, pageCount: 1, fillRatio: 0.91 },
+      { highlightCount: 1, pageCount: 1, fillRatio: 0.96 },
+      { highlightCount: 1, pageCount: 1, fillRatio: 0.96 },
+      { highlightCount: 1, pageCount: 1, fillRatio: 0.96 },
     ]);
-    expect(records.get(key)).toMatchObject({ highlightCount: 1, pageCount: 1, fillRatio: 0.91 });
+    expect(records.get(key)).toMatchObject({ highlightCount: 1, pageCount: 1, fillRatio: 0.96 });
     expect(store.write).toHaveBeenCalledTimes(2);
   });
 

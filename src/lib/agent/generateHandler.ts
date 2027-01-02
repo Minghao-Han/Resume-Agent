@@ -1,4 +1,5 @@
 // Request handler of the resume generation endpoint: validates, then streams the run over SSE.
+import { withTimeout } from "../withTimeout";
 import { z } from "zod";
 import type { AgentFlags, ChatMessage, EventSubscriber, LlmConfig } from "@/lib/framework";
 import { errorCodeResponse, errorResponse } from "@/lib/apiError";
@@ -48,12 +49,12 @@ function failedResult(error: ErrorInfo): GenerationResult {
 }
 
 export async function handleGenerate(request: Request, deps: GenerateDeps): Promise<Response> {
-  const checked = await checkRunRequest(request, generateBodySchema, deps.settings,
-    (fields) => (fields.includes("jdText") ? "JD_EMPTY" : "INVALID_REQUEST"));
+  const checked = await withTimeout(() => checkRunRequest(request, generateBodySchema, deps.settings,
+    (fields) => (fields.includes("jdText") ? "JD_EMPTY" : "INVALID_REQUEST"))).catch((err: unknown) => ({ ok: false as const, response: errorResponse(err) }));
   if (!checked.ok) return checked.response;
   const { body, config, flags } = checked;
   try {
-    if (!(await deps.templateExists(body.templateId))) return errorCodeResponse("GENERATE_TEMPLATE_NOT_FOUND", 404);
+    if (!(await withTimeout(() => deps.templateExists(body.templateId)))) return errorCodeResponse("GENERATE_TEMPLATE_NOT_FOUND", 404);
   } catch (err) {
     return errorResponse(err);
   }

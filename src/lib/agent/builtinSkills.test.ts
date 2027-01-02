@@ -259,7 +259,7 @@ describe("built-in skills", () => {
     ["analyze-jd", "fast", 3, ["fetch_url"], ["resume-jd-reading"]],
     ["select-highlights", "standard", 4, [], ["resume-jd-reading"]],
     ["generate-resume", "strong", 4, ["compile_resume_draft"], ["resume-typst-writing"]],
-    ["fit-resume", "strong", 7, WRITING_TOOLS, ["resume-one-page-fitting"]],
+    ["fit-resume", "standard", 7, WRITING_TOOLS, ["resume-one-page-fitting"]],
     ["review-resume", "fast", 3, [], []],
     ["refine-resume", "strong", 12, REFINE_TOOLS,
       ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"]],

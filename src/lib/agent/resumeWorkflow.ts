@@ -1,3 +1,4 @@
+import { withTimeout } from "../withTimeout";
 import { z } from "zod";
 import type { AgentRuntime, ChatMessage, ResultMap, RunResult, TaskResult } from "@/lib/framework";
 import { AppError, errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "@/lib/errors";
@@ -9,7 +10,7 @@ import { createResumeIds, resumeIdsByInput } from "./tools/resumeIds";
 import type { createResumeDrafts } from "./tools/resumeDrafts";
 import { templateCapacityKey, type TemplateCapacityStore } from "./templateCapacity";
 import type { ResumeData } from "./tools/resumeData";
-import { checkDocument, compiledSource, type TypstEngine } from "./typstCheck";
+import { checkDocument, compiledSource, type DocumentCheck, type TypstEngine } from "./typstCheck";
 
 export const PLAN_NAME = "resume-generation";
 /** The only skill the app runs through the single-task entry point (fixed here, never taken from a request). */
@@ -89,6 +90,18 @@ function reviewNotes(run: RunResult): GenerationNote[] {
   }
 }
 
+function meetsFitTarget({ ok, pageCount, fillRatio, remainingLines, layout }: Omit<DocumentCheck, "sanitizedSource">) {
+  return ok && pageCount === 1 && fillRatio !== null &&
+    (fillRatio >= 0.95 || (fillRatio >= 0.92 && remainingLines !== null && remainingLines <= 4)) &&
+    layout?.overlap.status !== "suspected";
+}
+
+// Approximate wrapped lines, accounting for wide characters. Compilation decides the actual fit.
+function bulletLines(text = ""): number {
+  const width = Array.from(text.trim()).reduce((sum, char) => sum + (char.codePointAt(0)! >= 0x2e80 ? 2 : 1), 0);
+  return Math.max(1, Math.ceil(width / 90));
+}
+
 async function finalize(
   run: RunResult, deps: WorkflowDeps, options: { flowChecks: boolean; input: GenerationInput },
 ): Promise<GenerationResult> {
@@ -114,10 +127,11 @@ async function finalize(
   let fillRatio: number | null = null;
   const notes: GenerationNote[] = [];
   try {
-    const check = draft?.diagnostics ?? await checkDocument(resume.typstSource, deps.engine);
+    const check = draft?.diagnostics ?? await withTimeout(() => checkDocument(resume.typstSource, deps.engine));
     typstSource = draft?.source ?? compiledSource(resume.typstSource, check);
     pageCount = check.pageCount;
     fillRatio = check.fillRatio;
+    if (options.flowChecks && check.ok && pageCount !== null && pageCount > 1) notes.push({ key: "overPageLimit", items: [String(pageCount)] });
     if (!check.ok) notes.push({ key: "compileFailed", items: check.errors });
   } catch (err) {
     notes.push({ key: "compileCheckFailed", items: [errorDetail(err)] });
@@ -136,13 +150,15 @@ async function finalize(
  */
 export async function runGeneration(input: GenerationInput, deps: WorkflowDeps): Promise<GenerationResult> {
   const generatedAt = Date.now();
-  const [experiences, profile, rawTemplate] = await Promise.all([
+  const [experiences, profile, rawTemplate] = await withTimeout(() => Promise.all([
     deps.data.listExperiences(), deps.data.getProfile(), deps.data.getTemplateSource(input.templateId),
-  ]);
+  ]));
   if (rawTemplate === null) throw new AppError("GENERATE_TEMPLATE_NOT_FOUND");
   const templateSource = sanitizeTemplateSource(rawTemplate);
   const aliases = createResumeIds();
   const candidates = aliases.project(experiences);
+  const lineCosts = new Map(candidates.flatMap(e => e.highlights.map(h => [h.id, bulletLines(h.summary)] as const)));
+  let bulletLineBudget = 20;
   const cache = deps.templateCapacity;
   const cacheKey = cache && templateCapacityKey(cache.scope, input.templateId, rawTemplate);
   const completions = new WeakMap<object, { output: unknown; skipModel: boolean; fallback: () => unknown }>();
@@ -159,8 +175,11 @@ export async function runGeneration(input: GenerationInput, deps: WorkflowDeps):
         runId ??= context?.runId;
         switch (skill) {
           case "select-highlights": {
-            const templateCapacity = cache && cacheKey ? await cache.store.read(cacheKey).catch(() => null) : null;
-            const prepared = { ...input, experiences: candidates, ...(templateCapacity ? {
+            const cached = cache && cacheKey ? await withTimeout(() => cache.store.read(cacheKey), 5_000).catch(() => null) : null;
+            // Older records did not distinguish accepted layouts from recoverable drafts.
+            const templateCapacity = cached?.pageCount === 1 && cached.bulletLines !== undefined ? cached : null;
+            bulletLineBudget = templateCapacity?.bulletLines || bulletLineBudget;
+            const prepared = { ...input, bulletLineBudget, experiences: candidates, ...(templateCapacity ? {
               templateCapacity: {
                 highlightCount: templateCapacity.highlightCount, fillRatio: templateCapacity.fillRatio, pageCount: templateCapacity.pageCount,
               },
@@ -170,7 +189,15 @@ export async function runGeneration(input: GenerationInput, deps: WorkflowDeps):
           }
           case "generate-resume": {
             const selections = upstream.flatMap(({ output }) => selectionsSchema.safeParse(output).data?.selections ?? []);
-            const ids = [...new Set(selections.map(({ highlightId }) => highlightId))].slice(0, MAX_HIGHLIGHT_IDS);
+            let linesLeft = bulletLineBudget;
+            const ids: string[] = [];
+            for (const id of new Set(selections.map(s => s.highlightId))) {
+              const cost = lineCosts.get(id) ?? 1;
+              if (ids.length > 0 && cost > linesLeft) continue;
+              ids.push(id);
+              linesLeft -= cost;
+              if (ids.length === MAX_HIGHLIGHT_IDS) break;
+            }
             const highlights = ids.length ? await deps.data.getHighlights(ids.map(aliases.storedHighlightId), ["resumeBullet"]) : [];
             const details = new Map(highlights.map((highlight) => [aliases.highlightId(highlight.id), highlight]));
             const reasons = new Map(selections.map(({ highlightId, reason }) => [highlightId, reason]));
@@ -207,10 +234,7 @@ export async function runGeneration(input: GenerationInput, deps: WorkflowDeps):
             if (!draft || !drafts) throw new Error("The writing draft is unavailable.");
             const { authoredSource, diagnostics } = draft;
             const fitInput = Object.assign(prepared, { authoredSource, diagnostics });
-            const { ok, pageCount, fillRatio, remainingLines, layout } = diagnostics;
-            const fits = ok && pageCount === 1 && fillRatio !== null &&
-              (fillRatio >= 0.95 || (fillRatio >= 0.92 && remainingLines !== null && remainingLines <= 4)) &&
-              layout?.overlap.status !== "suspected";
+            const fits = meetsFitTarget(diagnostics);
             const acceptWritingDraft = () => drafts.resolveSubmission({ name: FIT_SKILL }, output, {
               ...context, skillName: FIT_SKILL, input: fitInput,
             });
@@ -243,12 +267,15 @@ export async function runGeneration(input: GenerationInput, deps: WorkflowDeps):
     const output = draftOutputSchema.safeParse(run.output).data;
     const fitIndex = sortedEntries(run.resultMap).find(([, task]) => task.skill === FIT_SKILL && task.status === "succeeded")?.[0];
     const selected = output && fitIndex !== undefined ? deps.resumeDrafts?.readFinal(run.runId, fitIndex, output.draftId) : undefined;
-    if (cache && cacheKey && selected?.diagnostics.ok && selected.highlightIds &&
+    if (cache && cacheKey && selected?.highlightIds && meetsFitTarget(selected.diagnostics) &&
         result.status === "succeeded" && result.pageCount !== null && result.pageCount > 0 &&
         result.fillRatio !== null && Number.isFinite(result.fillRatio) && result.fillRatio > 0) {
-      await cache.store.write(cacheKey, {
-        highlightCount: selected.highlightIds.length, pageCount: result.pageCount, fillRatio: result.fillRatio, generatedAt,
-      }).catch(() => {});
+      const { pageCount, fillRatio } = result;
+      const highlightIds = selected.highlightIds;
+      await withTimeout(() => cache.store.write(cacheKey, {
+        bulletLines: highlightIds.reduce((sum, id) => sum + (lineCosts.get(id) ?? 1), 0),
+        highlightCount: highlightIds.length, pageCount, fillRatio, generatedAt,
+      })).catch(() => {});
     }
     return result;
   } finally {
@@ -260,7 +287,7 @@ export async function runGeneration(input: GenerationInput, deps: WorkflowDeps):
 export async function runRefine(
   input: RefineInput, history: ChatMessage[], deps: WorkflowDeps,
 ): Promise<GenerationResult> {
-  const profile = await deps.data.getProfile();
+  const profile = await withTimeout(() => deps.data.getProfile());
   const run = await deps.runtime.runSingleTask(REFINE_SKILL, { ...input, profile }, history);
   try {
     return await finalize(run, deps, { flowChecks: false, input });

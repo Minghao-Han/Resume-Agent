@@ -8,6 +8,7 @@ export const generate: Messages["generate"] = {
     reviewIssues: "The review found these issues:\n{issues}",
     reviewSkipped: "Review skipped: no review-resume task succeeded in this run.",
     reviewFailed: "Couldn't read the review result: {detail}",
+    overPageLimit: "Downloadable draft generated. It still spans {count} pages.",
     compileFailed: "The final source doesn't compile: {errors}",
     compileCheckFailed: "The compile check failed: {detail}",
     issueLine: "- {issue}",

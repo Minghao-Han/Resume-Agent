@@ -3,7 +3,7 @@
   "name": "fit-resume",
   "description": "Fit the submitted draft to one readable page using the current compile diagnostics. Submit the selected draft ID and the saved highlight IDs actually used in that version.",
   "tools": ["compile_resume_draft", "list_supplementary_highlights"],
-  "modelTier": "strong",
+  "modelTier": "standard",
   "maxSteps": 7,
   "inputFields": ["draftId", "authoredSource", "diagnostics", "highlightIds", "highlightPriorities", "company", "role", "explanation", "language"],
   "dependencyFields": [],
