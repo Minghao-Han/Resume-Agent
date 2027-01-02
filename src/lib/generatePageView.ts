@@ -32,6 +32,7 @@ export function usageLine(result: GenerationResult, t: Translate): string {
 export function generationNoteText(note: GenerationNote, t: Translate): string {
   const items = note.items ?? [];
   switch (note.key) {
+    case "overPageLimit": return t("generate.notes.overPageLimit", { count: items[0] });
     case "reviewIssues":
       return t("generate.notes.reviewIssues", { issues: items.map((issue) => t("generate.notes.issueLine", { issue })).join("\n") });
     case "reviewSkipped": return t("generate.notes.reviewSkipped");

@@ -5,7 +5,9 @@ Use the compiler's page count as the first gate. In initial generation, submit a
 ## Overflow
 
 1. Try layout within existing template settings. Keep body text at 10–12 pt and visible line separation. Adjust font size first, then leading. A single leading rule is allowed when no paragraph rule exists. Batch obvious adjustments before compiling.
-2. If readable layout still overflows, trim relevant courses, skills, projects, then work experience. Start with duplicates and low-relevance evidence. Shorten bullets before removing them, preserving outcomes and confirmed numbers. Protect relevant work entries with two bullets or fewer. Keep a project ahead of weaker work only when it uniquely supports a key JD requirement.
+For initial generation: For overflow, try at most one readable layout adjustment. If the next compile still spans multiple pages, remove the weakest redundant bullet and its ID. If a wording edit leaves the page break unchanged, remove a whole low-priority bullet next. Reserve the last edit for content removal when overflow persists. Stop as soon as the one-page target is met.
+
+For refinement, if readable layout still overflows, trim relevant courses, skills, projects, then work experience. Start with duplicates and low-relevance evidence. Shorten bullets before removing them, preserving outcomes and confirmed numbers. Protect relevant work entries with two bullets or fewer. Keep a project ahead of weaker work only when it uniquely supports a key JD requirement.
 
 ## Underfill
 

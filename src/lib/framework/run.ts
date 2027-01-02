@@ -1,3 +1,4 @@
+import { withTimeout } from "../withTimeout";
 import { randomUUID } from "node:crypto";
 import { englishErrorText, errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "../errors";
 import type { AgentFlags } from "./config";
@@ -81,15 +82,7 @@ async function stage<T>(code: ErrorCode, work: () => Promise<T>): Promise<T> {
 
 /** Settles with `work`, or rejects with StageError(`error`) after `ms`. The timer is cleared either way. */
 async function bounded<T>(work: () => Promise<T>, ms: number, error: ErrorInfo): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new StageError(error)), ms);
-  });
-  try {
-    return await Promise.race([work(), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withTimeout(work, ms, () => new StageError(error));
 }
 
 function failed(error: ErrorInfo): Outcome {
@@ -189,7 +182,7 @@ export class AgentRuntime {
   private async loadSkills(): Promise<{ ok: true; set: SkillSet } | { ok: false; error: ErrorInfo }> {
     let set: SkillSet;
     try {
-      set = await this.deps.skillStore.load();
+      set = await withTimeout(() => this.deps.skillStore.load());
     } catch (err) {
       return { ok: false, error: wrapError("SKILL_LOAD_FAILED", err) };
     }
@@ -270,10 +263,10 @@ export class AgentRuntime {
       usage.outputTokens += resolved.usage.outputTokens;
       const { bindings, generated } = resolved.resolution;
 
-      const reloaded = await stage("RESOLUTION_FAILED", async () => {
+      const reloaded = await stage("RESOLUTION_FAILED", () => bounded(async () => {
         for (const skill of generated) await skillStore.saveGenerated(skill);
         return skillStore.load();
-      });
+      }, STAGE_TIMEOUT_MS, RESOLUTION_TIMEOUT_ERROR));
       // The key must come from the reloaded set: the next run's load includes the generated skills.
       const key = computeCacheKey(planName, reloaded, tools.list(), planningInput);
       await this.writeCache(planName, { key, plan, bindings });
@@ -308,7 +301,7 @@ export class AgentRuntime {
   /** A cache read error is a miss; an unusable plan name stays an explicit failure. */
   private async readCache(planName: string, key: string): Promise<CachedPlan | null> {
     try {
-      return await this.deps.planCache.get(planName, key);
+      return await withTimeout(() => this.deps.planCache.get(planName, key));
     } catch (err) {
       if (err instanceof InvalidPlanNameError) throw new StageError(wrapError("PLAN_CACHE_READ_FAILED", err));
       this.warn(`warning: plan cache read failed, planning instead: ${errorDetail(err)}`);
@@ -319,7 +312,7 @@ export class AgentRuntime {
   /** A cache write error is logged and the run goes on; an unusable plan name stays an explicit failure. */
   private async writeCache(planName: string, value: CachedPlan): Promise<void> {
     try {
-      await this.deps.planCache.set(planName, value);
+      await withTimeout(() => this.deps.planCache.set(planName, value));
     } catch (err) {
       if (err instanceof InvalidPlanNameError) throw new StageError(wrapError("PLAN_CACHE_WRITE_FAILED", err));
       this.warn(`warning: plan cache write failed, continuing without caching: ${errorDetail(err)}`);
@@ -342,7 +335,7 @@ export class AgentRuntime {
         this.publishTaskCompleted(run, task.index, result);
         return result;
       }
-      const taskInput = prepareTaskInput ? await prepareTaskInput(skill.name, deps, { runId: run.runId, taskIndex: task.index }) : input;
+      const taskInput = prepareTaskInput ? await withTimeout(() => prepareTaskInput(skill.name, deps, { runId: run.runId, taskIndex: task.index })) : input;
       return runTask(
         {
           runId: run.runId,

@@ -3,7 +3,7 @@
   "name": "select-highlights",
   "description": "Compare the supplied experience highlights with the JD analysis, select the highlights this resume uses, and give a reason for each selection.",
   "tools": [],
-  "inputFields": ["experiences", "templateCapacity", "language"],
+  "inputFields": ["experiences", "bulletLineBudget", "templateCapacity", "language"],
   "modelTier": "standard",
   "maxSteps": 4,
   "inlineKnowledge": true,
