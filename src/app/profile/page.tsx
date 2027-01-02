@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { CircleX, GraduationCap, Loader2, Plus, Trash2, UserRound, Wrench, X } from "lucide-react";
+import { CircleX, Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { caughtErrorText, useT } from "@/components/I18nProvider";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -172,16 +170,15 @@ export default function ProfilePage() {
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-6 px-8 py-10">
+        <div className="mx-auto max-w-4xl space-y-9 px-5 py-8 sm:px-8 sm:py-12">
           <div>
-            <h1 className="font-display text-2xl font-semibold">{t("profile.title")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t("profile.subtitle")}</p>
+            <h1 className="font-display text-3xl font-semibold">{t("profile.title")}</h1>
           </div>
 
           {loading ? (
             <div className="space-y-6" aria-busy="true">
-              <Skeleton className="h-56 rounded-xl" />
-              <Skeleton className="h-64 rounded-xl" />
+              <Skeleton className="h-56 rounded-sm" />
+              <Skeleton className="h-64 rounded-sm" />
             </div>
           ) : loadError !== null ? (
             <Alert variant="destructive">
@@ -194,11 +191,11 @@ export default function ProfilePage() {
             </Alert>
           ) : (
             <>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2"><UserRound className="size-4 text-primary" /> {t("profile.basics.title")}</CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-4 sm:grid-cols-2">
+              <section className="space-y-5 border-t pt-5">
+                <header>
+                  <h2 className="font-display text-xl font-semibold">{t("profile.basics.title")}</h2>
+                </header>
+                <div className="grid gap-4 sm:grid-cols-2">
                   {BASICS.map((field) => {
                     const error = shownError(field.key);
                     const id = `profile-${field.key}`;
@@ -218,30 +215,24 @@ export default function ProfilePage() {
                       </div>
                     );
                   })}
-                </CardContent>
-              </Card>
+                </div>
+              </section>
 
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2"><GraduationCap className="size-4 text-primary" /> {t("profile.education.title")}</CardTitle>
-                  <CardDescription>{t("profile.education.description")}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {profile.educations.length === 0 && (
-                    <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                      {t("profile.education.empty")}
-                    </div>
-                  )}
+              <section className="space-y-5 border-t pt-5">
+                <header>
+                  <h2 className="font-display text-xl font-semibold">{t("profile.education.title")}</h2>
+                </header>
+                <div className="space-y-4">
                   {profile.educations.map((edu, i) => (
-                    <div key={edu.id ?? i} className="rounded-lg border p-4">
+                    <div key={edu.id ?? i} className="border-l-2 pl-4 sm:pl-6">
                       <div className="grid gap-3 sm:grid-cols-6">
                         <EduField className="sm:col-span-3" label={t("profile.education.school")} value={edu.school} onChange={(school) => updateEducation(i, { school })} />
                         <EduField className="sm:col-span-1" label={t("profile.education.degree")} value={edu.degree} onChange={(degree) => updateEducation(i, { degree })} />
                         <EduField className="sm:col-span-2" label={t("profile.education.major")} value={edu.major} onChange={(major) => updateEducation(i, { major })} />
                         <EduField className="sm:col-span-2" label={t("profile.education.region")} placeholder={t("profile.education.regionPlaceholder")} value={edu.region} onChange={(region) => updateEducation(i, { region })} />
-                        <EduField className="sm:col-span-1" label={t("profile.education.start")} placeholder="2022-09" value={edu.startDate} onChange={(startDate) => updateEducation(i, { startDate })} />
-                        <EduField className="sm:col-span-1" label={t("profile.education.end")} placeholder="2026-06" value={edu.endDate} onChange={(endDate) => updateEducation(i, { endDate })} />
-                        <EduField className="sm:col-span-2" label={t("profile.education.gpa")} placeholder="3.8/4.0" value={edu.gpa} onChange={(gpa) => updateEducation(i, { gpa })} />
+                        <EduField className="sm:col-span-1" label={t("profile.education.start")} placeholder="YYYY-MM" value={edu.startDate} onChange={(startDate) => updateEducation(i, { startDate })} />
+                        <EduField className="sm:col-span-1" label={t("profile.education.end")} placeholder="YYYY-MM" value={edu.endDate} onChange={(endDate) => updateEducation(i, { endDate })} />
+                        <EduField className="sm:col-span-2" label={t("profile.education.gpa")} value={edu.gpa} onChange={(gpa) => updateEducation(i, { gpa })} />
                         <label className="block space-y-1.5 text-sm font-medium sm:col-span-6">
                           <span>{t("profile.education.courses")}</span>
                           <Textarea
@@ -263,8 +254,8 @@ export default function ProfilePage() {
                   <Button type="button" variant="outline" onClick={addEducation}>
                     <Plus /> {t("profile.education.add")}
                   </Button>
-                </CardContent>
-              </Card>
+                </div>
+              </section>
             </>
           )}
 
@@ -351,12 +342,12 @@ function SkillsSection() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2"><Wrench className="size-4 text-primary" /> {t("profile.skills.title")}</CardTitle>
-        <CardDescription>{t("profile.skills.description")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <section className="space-y-5 border-t pt-5">
+      <header>
+        <h2 className="font-display text-xl font-semibold">{t("profile.skills.title")}</h2>
+        <p className="mt-2 max-w-prose text-sm text-muted-foreground">{t("profile.skills.description")}</p>
+      </header>
+      <div className="space-y-4">
         {loading ? (
           <div className="flex flex-wrap gap-2" aria-busy="true">
             <Skeleton className="h-6 w-20 rounded-full" />
@@ -372,17 +363,17 @@ function SkillsSection() {
                 <div className="mb-2 text-xs font-medium text-muted-foreground">{category}</div>
                 <div className="flex flex-wrap gap-2">
                   {items.map((skill) => (
-                    <Badge key={skill.id} variant="secondary" className="gap-1 py-1">
+                    <span key={skill.id} className="inline-flex items-center gap-1 border-b py-0.5 text-sm">
                       {skill.name}
                       <button
                         type="button"
                         aria-label={t("profile.skills.removeLabel", { name: skill.name })}
-                        className="rounded-full text-muted-foreground transition-colors hover:text-destructive"
+                        className="p-1 text-muted-foreground transition-colors hover:text-destructive"
                         onClick={() => removeSkill(skill)}
                       >
                         <X className="size-3" />
                       </button>
-                    </Badge>
+                    </span>
                   ))}
                 </div>
               </div>
@@ -398,8 +389,8 @@ function SkillsSection() {
             </form>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
 
