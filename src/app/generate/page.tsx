@@ -62,6 +62,7 @@ function SheetSkeleton({ label }: { label: string }) {
 }
 
 export default function GeneratePage() {
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [jdText, setJdText] = useState("");
   // null while the list is loading.
   const [templates, setTemplates] = useState<TemplateSummary[] | null>(null);
@@ -257,8 +258,46 @@ export default function GeneratePage() {
   }).split("\n");
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(22rem,28rem)_1fr]">
+    <div className="grid h-full min-h-0 grid-cols-[minmax(22rem,28rem)_minmax(0,1fr)]">
       <section className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r p-6">
+        {hasResult && (
+          <div className="shrink-0 space-y-3 rounded-lg border bg-card p-4">
+            <div className="flex items-center gap-2">
+              <Input
+                value={label}
+                onChange={(e) => {
+                  setLabel(e.target.value);
+                  setLabelEdited(true);
+                }}
+                placeholder={t("generate.resume.namePlaceholder")}
+                aria-label={t("generate.resume.nameLabel")}
+                className="min-w-0 flex-1 bg-background"
+              />
+              <span aria-live="polite">
+                {isDirty ? (
+                  <Badge variant="outline">{t("generate.resume.unsaved")}</Badge>
+                ) : (
+                  <Badge variant="outline" className="border-success/50 text-success">{t("generate.resume.saved")}</Badge>
+                )}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={download}>
+                <Download /> {t("generate.actions.downloadPdf")}
+              </Button>
+              <Button onClick={save} disabled={saving || !isDirty}>
+                {saving ? <Loader2 className="animate-spin" /> : <Save />}
+                {saving ? t("generate.actions.saving") : t("generate.actions.save")}
+              </Button>
+            </div>
+            {lastResult && (
+              <div className="break-words text-xs tabular-nums text-muted-foreground">
+                {usageLine(lastResult, t)}
+              </div>
+            )}
+            <div ref={setToolbarHost} />
+          </div>
+        )}
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl font-semibold">{t("generate.header.title")}</h1>
@@ -386,59 +425,12 @@ export default function GeneratePage() {
       </section>
 
       <section className="flex min-h-0 flex-col bg-muted/50">
-        <div className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-6">
-          {hasResult ? (
-            <>
-              <Input
-                value={label}
-                onChange={(e) => {
-                  setLabel(e.target.value);
-                  setLabelEdited(true);
-                }}
-                placeholder={t("generate.resume.namePlaceholder")}
-                aria-label={t("generate.resume.nameLabel")}
-                className="max-w-xs bg-background"
-              />
-              <span aria-live="polite">
-                {isDirty ? (
-                  <Badge variant="outline">{t("generate.resume.unsaved")}</Badge>
-                ) : (
-                  <Badge variant="outline" className="border-success/50 text-success">{t("generate.resume.saved")}</Badge>
-                )}
-              </span>
-              <div className="ml-auto flex gap-2">
-                <Button variant="outline" onClick={download}>
-                  <Download /> {t("generate.actions.downloadPdf")}
-                </Button>
-                <Button onClick={save} disabled={saving || !isDirty}>
-                  {saving ? <Loader2 className="animate-spin" /> : <Save />}
-                  {saving ? t("generate.actions.saving") : t("generate.actions.save")}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <span className="text-sm text-muted-foreground">{t("generate.preview.title")}</span>
-          )}
-        </div>
-
-        {(company || targetRole || lastResult) && (
-          <div className="shrink-0 space-y-0.5 border-b px-6 py-2 text-xs text-muted-foreground">
-            {(company || targetRole) && (
-              <div>
-                {t("generate.target.detected", {
-                  company: company || t("generate.target.unknownCompany"),
-                  role: targetRole || t("generate.target.unknownRole"),
-                })}
-              </div>
-            )}
-            {lastResult && <div className="tabular-nums">{usageLine(lastResult, t)}</div>}
-          </div>
-        )}
-
         {hasResult ? (
           <TypstPreview
             source={typstSource}
-            className={cn("min-h-0 flex-1 p-6 transition-opacity", generating && "opacity-60")}
+            fitWidth
+            toolbarHost={toolbarHost}
+            className={cn("min-h-0 flex-1 transition-opacity", generating && "opacity-60")}
           />
         ) : (
           <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto p-8">

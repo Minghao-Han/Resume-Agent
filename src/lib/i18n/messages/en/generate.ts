@@ -13,10 +13,10 @@ export const generate: Messages["generate"] = {
     issueLine: "- {issue}",
   },
   usage: {
-    duration: "Took {seconds} s",
-    tokens: "tokens: {input} in / {output} out",
+    duration: "{seconds} s",
+    tokens: "tokens input {input} / output {output}",
     pages: { one: "{count} page", other: "{count} pages" },
-    fill: "about {percent}% full",
+    fill: "{percent}%",
   },
   header: {
     title: "Generate resume",

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "cn";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { useT } from "@/components/I18nProvider";
@@ -29,14 +30,17 @@ type Props = {
    * with no way to scroll up to it, cutting off the top of a tall page.
    */
   centered?: boolean;
+  /** Use the scroll area's width as the 100% zoom level. */
+  fitWidth?: boolean;
   /** Extra content at the right end of the zoom toolbar, e.g. a page-count badge. */
+  toolbarHost?: HTMLElement | null;
   toolbarEnd?: ReactNode;
 };
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 4;
 
-export function TypstPreview({ source, className, onCompiled, debounceMs = 300, centered = false, toolbarEnd }: Props) {
+export function TypstPreview({ source, className, onCompiled, debounceMs = 300, centered = false, fitWidth = false, toolbarEnd, toolbarHost }: Props) {
   const t = useT();
   const [svg, setSvg] = useState("");
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -112,38 +116,44 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
 
   const hasPage = svg !== "";
 
-  return (
-    <div className={cn("flex flex-col", className)}>
-      <div className="flex shrink-0 items-center gap-1 border-b px-3 py-1.5 text-sm">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("preview.zoomOut")}
-          disabled={scale <= MIN_SCALE}
-          onClick={() => setScale((s) => Math.max(MIN_SCALE, s * 0.8))}
-        >
-          <Minus />
-        </Button>
-        <span className="w-12 text-center text-xs tabular-nums text-muted-foreground">{Math.round(scale * 100)}%</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("preview.zoomIn")}
-          disabled={scale >= MAX_SCALE}
-          onClick={() => setScale((s) => Math.min(MAX_SCALE, s * 1.2))}
-        >
-          <Plus />
-        </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={resetView}>
-          <RotateCcw /> {t("preview.resetView")}
-        </Button>
+  const toolbar = (
+    <div className={cn("flex shrink-0 items-center gap-1 text-sm", toolbarHost ? "flex-wrap border-t pt-2" : "border-b px-3 py-1.5")}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t("preview.zoomOut")}
+        disabled={scale <= MIN_SCALE}
+        onClick={() => setScale((s) => Math.max(MIN_SCALE, s * 0.8))}
+      >
+        <Minus />
+      </Button>
+      <span className="w-12 text-center text-xs tabular-nums text-muted-foreground">{Math.round(scale * 100)}%</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t("preview.zoomIn")}
+        disabled={scale >= MAX_SCALE}
+        onClick={() => setScale((s) => Math.min(MAX_SCALE, s * 1.2))}
+      >
+        <Plus />
+      </Button>
+      <Button type="button" variant="ghost" size="sm" onClick={resetView}>
+        <RotateCcw /> {t("preview.resetView")}
+      </Button>
+      {toolbarHost === undefined && (
         <span className="ml-auto min-w-0 truncate pl-2 text-xs text-muted-foreground">
           {t("preview.hint")}
         </span>
-        {toolbarEnd}
-      </div>
+      )}
+      {toolbarEnd}
+    </div>
+  );
+
+  return (
+    <div className={cn("flex flex-col", className)}>
+      {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbarHost === undefined && toolbar}
       {error && (
         // Outside the pannable area on purpose: that area captures the pointer for dragging,
         // which would get in the way of selecting and copying the compiler's message.
@@ -171,16 +181,19 @@ export function TypstPreview({ source, className, onCompiled, debounceMs = 300, 
         onPointerLeave={onPointerUp}
       >
         {hasPage ? (
-          <div style={{ width: size.width * scale, height: size.height * scale }} className="p-4">
+          <div
+            style={fitWidth ? { width: `${scale * 100}%` } : { width: size.width * scale, height: size.height * scale }}
+            className={fitWidth ? undefined : toolbarHost === undefined ? "p-4" : "px-4"}
+          >
             <div
-              style={{
+              style={fitWidth ? undefined : {
                 width: size.width,
                 height: size.height,
                 transform: `scale(${scale})`,
                 transformOrigin: "top left",
               }}
               // The sheet is paper: it stays white in dark mode too, like the PDF it previews.
-              className={cn("shadow-md ring-1 ring-border/60 transition-opacity", error && "opacity-50")}
+              className={cn("shadow-md ring-1 ring-border/60 transition-opacity", fitWidth && "[&>svg]:block [&>svg]:h-auto [&>svg]:w-full", error && "opacity-50")}
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>
