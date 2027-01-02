@@ -1,3 +1,4 @@
+import { withTimeout } from "../withTimeout";
 import { randomUUID } from "node:crypto";
 import { englishErrorText, errorDetail, errorInfo, type ErrorCode, type ErrorInfo } from "../errors";
 import type { AgentFlags } from "./config";
@@ -7,14 +8,15 @@ import {
 } from "./generatedPolicy";
 import type { LlmClient } from "./llm";
 import { computeCacheKey, InvalidPlanNameError, type CachedPlan, type PlanCache } from "./planCache";
+import { validatePlan, validateTaskGraph } from "./plan";
 import { createPlan, PlanningError } from "./planner";
-import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskEnv } from "./react";
-import { ResolutionError, resolveSkills } from "./resolver";
+import { DEFAULT_TASK_TIMEOUT_MS, runTask, type TaskCompletion, type TaskEnv } from "./react";
+import { ResolutionError, resolveSkills, validateGraphBindings } from "./resolver";
 import { runSchedule, type ExecuteTask } from "./scheduler";
-import { buildSystemPrompt, findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
+import { findSkillProblems, type PlanSkill, type SkillSet, type SkillStore } from "./skill";
 import type { ToolRegistry } from "./tool";
 import { findToolArgProblems } from "./toolArgs";
-import type { ChatMessage, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
+import type { ChatMessage, DepResult, Plan, PlanTask, ResultMap, TaskResult, Usage } from "./types";
 import { wrapError } from "./wrapError";
 
 export const HISTORY_LIMIT = 20;
@@ -44,9 +46,15 @@ export type RuntimeDeps = {
   newRunId?: () => string; now?: () => number; log?: (line: string) => void;
   /** Binds model-generated skills; write tools stay forbidden to them even without it. */
   generatedSkillPolicy?: GeneratedSkillPolicy;
+  resolveSubmission?: TaskEnv["resolveSubmission"];
 };
 
 type RunContext = { runId: string; startedAt: number };
+type PlanRunOptions = {
+  planningInput?: unknown;
+  prepareTaskInput?: (skill: string, deps: readonly DepResult[], context: { runId: string; taskIndex: number }) => Promise<unknown>;
+  taskCompletion?: (skill: string, input: unknown) => TaskCompletion | undefined;
+};
 type Outcome = { status: "succeeded"; output: unknown } | { status: "failed"; error: ErrorInfo };
 type Bindings = Record<number, string>;
 type Prepared =
@@ -74,15 +82,7 @@ async function stage<T>(code: ErrorCode, work: () => Promise<T>): Promise<T> {
 
 /** Settles with `work`, or rejects with StageError(`error`) after `ms`. The timer is cleared either way. */
 async function bounded<T>(work: () => Promise<T>, ms: number, error: ErrorInfo): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new StageError(error)), ms);
-  });
-  try {
-    return await Promise.race([work(), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withTimeout(work, ms, () => new StageError(error));
 }
 
 function failed(error: ErrorInfo): Outcome {
@@ -103,9 +103,9 @@ export class AgentRuntime {
 
   /**
    * `options.planningInput` is shown to the planner and is part of the plan cache key; the tasks never
-   * see it (they see `input`).
+   * see it. Tasks receive `input` or the per-task input returned by `prepareTaskInput`.
    */
-  async runPlan(planName: string, input: unknown, options: { planningInput?: unknown } = {}): Promise<RunResult> {
+  async runPlan(planName: string, input: unknown, options: PlanRunOptions = {}): Promise<RunResult> {
     const run = this.begin({ plan: planName });
     const resultMap: ResultMap = new Map();
     try {
@@ -118,7 +118,7 @@ export class AgentRuntime {
       resultMap.set(RESOLVER_TASK_INDEX, prepared.entry);
       if (!prepared.ok) return await this.finish(run, failed(prepared.error), resultMap);
 
-      const executed = await this.executePlan(run, prepared, input);
+      const executed = await this.executePlan(run, prepared, input, options);
       for (const [index, result] of executed) resultMap.set(index, result);
       return await this.finish(run, this.planOutcome(prepared, planSkill, resultMap), resultMap);
     } catch (err) {
@@ -141,7 +141,8 @@ export class AgentRuntime {
           taskIndex: SINGLE_TASK_INDEX,
           title: skill.name,
           skill,
-          systemPrompt: buildSystemPrompt(skill, loaded.set),
+          guidance: skill.prompt,
+          knowledge: loaded.set.knowledge,
           instruction: skill.description,
           input,
           deps: [],
@@ -181,7 +182,7 @@ export class AgentRuntime {
   private async loadSkills(): Promise<{ ok: true; set: SkillSet } | { ok: false; error: ErrorInfo }> {
     let set: SkillSet;
     try {
-      set = await this.deps.skillStore.load();
+      set = await withTimeout(() => this.deps.skillStore.load());
     } catch (err) {
       return { ok: false, error: wrapError("SKILL_LOAD_FAILED", err) };
     }
@@ -218,7 +219,7 @@ export class AgentRuntime {
     try {
       if (!flags.forceReplan) {
         const key = computeCacheKey(planName, set, tools.list(), planningInput);
-        const cached = this.usableCachedPlan(await this.readCache(planName, key), set);
+        const cached = this.usableCachedPlan(await this.readCache(planName, key), set, planSkill);
         if (cached) {
           publish("PLAN_READY", { plan: cached.plan, fromCache: true });
           publish("SKILLS_RESOLVED", { bindings: cached.bindings, generated: [] });
@@ -231,7 +232,9 @@ export class AgentRuntime {
         bounded(
           async () => {
             if (!set.planning) throw new PlanningError([errorInfo("PLANNING_SKILL_MISSING")]);
-            return createPlan({ planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt, planningInput }, { llm });
+            return createPlan({
+              planningPrompt: set.planning.prompt, planPrompt: planSkill.prompt, planningInput, taskGraph: planSkill.taskGraph,
+            }, { llm });
           },
           STAGE_TIMEOUT_MS,
           PLANNING_TIMEOUT_ERROR,
@@ -247,7 +250,7 @@ export class AgentRuntime {
           () =>
             resolveSkills(
               {
-                plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill,
+                plan, skills: set, tools: tools.list(), outputSkill: planSkill.outputSkill, taskGraph: planSkill.taskGraph,
                 policy: this.deps.generatedSkillPolicy,
               },
               { llm },
@@ -260,10 +263,10 @@ export class AgentRuntime {
       usage.outputTokens += resolved.usage.outputTokens;
       const { bindings, generated } = resolved.resolution;
 
-      const reloaded = await stage("RESOLUTION_FAILED", async () => {
+      const reloaded = await stage("RESOLUTION_FAILED", () => bounded(async () => {
         for (const skill of generated) await skillStore.saveGenerated(skill);
         return skillStore.load();
-      });
+      }, STAGE_TIMEOUT_MS, RESOLUTION_TIMEOUT_ERROR));
       // The key must come from the reloaded set: the next run's load includes the generated skills.
       const key = computeCacheKey(planName, reloaded, tools.list(), planningInput);
       await this.writeCache(planName, { key, plan, bindings });
@@ -279,8 +282,13 @@ export class AgentRuntime {
   }
 
   /** The cache key covers neither the policy nor the bindings, so a hit must pass the dependency rule again. */
-  private usableCachedPlan(cached: CachedPlan | null, set: SkillSet): CachedPlan | null {
+  private usableCachedPlan(cached: CachedPlan | null, set: SkillSet, planSkill: PlanSkill): CachedPlan | null {
     if (!cached) return null;
+    if (planSkill.taskGraph && (
+      validatePlan(cached.plan).length || validateTaskGraph(cached.plan, planSkill.taskGraph).length ||
+      Object.keys(cached.bindings).length !== planSkill.taskGraph.length ||
+      validateGraphBindings(cached.bindings, planSkill.taskGraph).length
+    )) return null;
     const problems = findTaintedDependencyProblems({
       plan: cached.plan, bindings: cached.bindings, ...dependencyInputsOf(set.steps.values()),
       tools: this.deps.tools.list(), policy: this.deps.generatedSkillPolicy,
@@ -293,7 +301,7 @@ export class AgentRuntime {
   /** A cache read error is a miss; an unusable plan name stays an explicit failure. */
   private async readCache(planName: string, key: string): Promise<CachedPlan | null> {
     try {
-      return await this.deps.planCache.get(planName, key);
+      return await withTimeout(() => this.deps.planCache.get(planName, key));
     } catch (err) {
       if (err instanceof InvalidPlanNameError) throw new StageError(wrapError("PLAN_CACHE_READ_FAILED", err));
       this.warn(`warning: plan cache read failed, planning instead: ${errorDetail(err)}`);
@@ -304,7 +312,7 @@ export class AgentRuntime {
   /** A cache write error is logged and the run goes on; an unusable plan name stays an explicit failure. */
   private async writeCache(planName: string, value: CachedPlan): Promise<void> {
     try {
-      await this.deps.planCache.set(planName, value);
+      await withTimeout(() => this.deps.planCache.set(planName, value));
     } catch (err) {
       if (err instanceof InvalidPlanNameError) throw new StageError(wrapError("PLAN_CACHE_WRITE_FAILED", err));
       this.warn(`warning: plan cache write failed, continuing without caching: ${errorDetail(err)}`);
@@ -316,6 +324,7 @@ export class AgentRuntime {
     run: RunContext,
     prepared: Extract<Prepared, { ok: true }>,
     input: unknown,
+    { prepareTaskInput, taskCompletion }: PlanRunOptions,
   ): Promise<ResultMap> {
     const { plan, bindings, skills } = prepared;
     const env = this.taskEnv();
@@ -326,15 +335,18 @@ export class AgentRuntime {
         this.publishTaskCompleted(run, task.index, result);
         return result;
       }
+      const taskInput = prepareTaskInput ? await withTimeout(() => prepareTaskInput(skill.name, deps, { runId: run.runId, taskIndex: task.index })) : input;
       return runTask(
         {
           runId: run.runId,
           taskIndex: task.index,
           title: task.title,
           skill,
-          systemPrompt: buildSystemPrompt(skill, skills),
+          guidance: skill.prompt,
+          knowledge: skills.knowledge,
           instruction: task.instruction,
-          input,
+          input: taskInput,
+          completion: taskCompletion?.(skill.name, taskInput),
           deps,
         },
         env,
@@ -427,8 +439,8 @@ export class AgentRuntime {
   }
 
   private taskEnv(): TaskEnv {
-    const { llm, tools, bus } = this.deps;
-    return { llm, tools, bus, now: this.now };
+    const { llm, tools, bus, resolveSubmission } = this.deps;
+    return { llm, tools, bus, resolveSubmission, now: this.now };
   }
 
   /** A finite integer >= 1: runSchedule never settles on NaN. */

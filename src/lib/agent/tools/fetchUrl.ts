@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
-import { defineTool, type Tool } from "@/lib/framework";
+import { type ToolContext, type Tool } from "@/lib/framework";
 import { TAG_NETWORK } from "./policy";
 
 export const FETCH_MAX_CHARS = 20000;
@@ -14,7 +14,7 @@ export type FetchUrlDeps = {
   timeoutMs?: number;
 };
 
-export type FetchUrlResult = { url: string; text: string; truncated: boolean } | { error: string };
+export type FetchUrlResult = { url: string; text: string; truncated: boolean } | { error: string; status?: number };
 
 const NO_TEXT_ERROR = "The page has no readable body text (it may require a login, or its content is rendered by scripts). Paste the JD text directly instead.";
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
@@ -235,7 +235,7 @@ async function fetchPage(rawUrl: string, deps: FetchUrlDeps): Promise<FetchUrlRe
 
     if (response.status < 200 || response.status >= 300) {
       await response.body?.cancel().catch(() => undefined);
-      return { error: `The page returned HTTP ${response.status} and cannot be read.` };
+      return { status: response.status, error: `The page returned HTTP ${response.status} and cannot be read.` };
     }
 
     const { type, charset } = mediaType(response);
@@ -256,8 +256,20 @@ async function fetchPage(rawUrl: string, deps: FetchUrlDeps): Promise<FetchUrlRe
   }
 }
 
-export function createFetchUrlTool(deps: FetchUrlDeps): Tool<{ url: string }> {
-  return defineTool({
+export async function fetchJobDescription(url: string, deps: FetchUrlDeps): Promise<FetchUrlResult> {
+  try {
+    return await fetchPage(url, deps);
+  } catch (err) {
+    if (err instanceof Refusal) return { error: err.message };
+    if (err instanceof Error && err.name === "TimeoutError") {
+      return { error: `Reading the page timed out (after more than ${deps.timeoutMs ?? FETCH_TIMEOUT_MS} ms).` };
+    }
+    return { error: `Reading the page failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+export function createFetchUrlTool(deps: FetchUrlDeps) {
+  return {
     name: "fetch_url",
     description:
       "Fetch the job description page at a URL the user gave and return its readable text " +
@@ -265,16 +277,6 @@ export function createFetchUrlTool(deps: FetchUrlDeps): Tool<{ url: string }> {
     inputSchema: z.object({ url: z.string().min(1) }),
     access: "read",
     tags: [TAG_NETWORK],
-    execute: async ({ url }): Promise<FetchUrlResult> => {
-      try {
-        return await fetchPage(url, deps);
-      } catch (err) {
-        if (err instanceof Refusal) return { error: err.message };
-        if (err instanceof Error && err.name === "TimeoutError") {
-          return { error: `Reading the page timed out (after more than ${deps.timeoutMs ?? FETCH_TIMEOUT_MS} ms).` };
-        }
-        return { error: `Reading the page failed: ${err instanceof Error ? err.message : String(err)}` };
-      }
-    },
-  });
+    execute: ({ url }: { url: string }, _ctx: ToolContext) => fetchJobDescription(url, deps),
+  } satisfies Tool<{ url: string }>;
 }

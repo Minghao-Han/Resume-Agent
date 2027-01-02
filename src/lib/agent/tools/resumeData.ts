@@ -4,7 +4,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 /** One line per highlight, enough to choose from: `summary` is the highlight's resumeBullet ("" when none). */
 export type HighlightBrief = { id: string; title: string; summary: string; tags: string[]; skills: string[] };
 export type ExperienceBrief = {
-  id: string; title: string; org: string; type: string; startDate: string; endDate: string; highlights: HighlightBrief[];
+  id: string; title: string; org: string; type: string; startDate: string; endDate: string; location?: string; highlights: HighlightBrief[];
 };
 export type ExperienceHeader = {
   id: string; title: string; org: string; type: string; startDate: string; endDate: string; location: string;
@@ -67,7 +67,7 @@ export function createPrismaResumeData(db: ResumeDb): ResumeData {
         include: { highlights: { orderBy: { sortOrder: "asc" } } },
       });
       return rows.map((e) => ({
-        id: e.id, title: e.title, org: e.org, type: e.type, startDate: e.startDate, endDate: e.endDate,
+        ...headerOf(e),
         highlights: e.highlights.map((h) => ({
           id: h.id, title: h.title, summary: h.resumeBullet, tags: parseList(h.tags), skills: parseList(h.skills),
         })),

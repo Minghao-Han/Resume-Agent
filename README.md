@@ -17,7 +17,7 @@ npm install -g resume-agent
 resume-agent
 ```
 
-That's it. On first run it automatically creates `~/.resume-agent/` (the SQLite database and saved PDFs live there, independent of whatever directory you run the command from), applies any pending database migrations, starts the server, and opens `http://localhost:3000` in your browser. `Ctrl+C` stops it. Custom port/host: `PORT=4000 HOST=0.0.0.0 resume-agent`.
+That's it. On first run it automatically creates `~/.resume-agent/` (the SQLite database and saved PDFs live there, independent of whatever directory you run the command from), applies any pending database migrations, starts the server, and opens `http://localhost:6235` in your browser. `Ctrl+C` stops it. Custom port/host: `PORT=4000 HOST=0.0.0.0 resume-agent`.
 
 Make sure Claude access works before running it — see "About Claude access" below.
 
@@ -39,7 +39,7 @@ npx prisma generate   # re-run this any time schema.prisma changes, or if
                        # src/generated/prisma/ is missing/stale (it's gitignored)
 
 # 4. Run it
-npm run dev        # development, http://localhost:3000
+npm run dev        # development, http://localhost:6235
 # or
 npm run build && npm run start   # production mode, still local-only
 ```

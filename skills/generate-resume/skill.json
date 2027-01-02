@@ -1,23 +1,24 @@
 {
   "kind": "step",
   "name": "generate-resume",
-  "description": "Generate a complete, compilable Typst resume with the template in the run input, from the JD analysis and the selected highlights, and submit the source and a short explanation once the compile check passes.",
-  "tools": ["get_template", "get_highlights", "get_profile", "compile_document", "list_supplementary_highlights"],
+  "description": "Write and compile a complete Typst draft from the template, JD analysis and selected highlights. Submit its draft ID and the IDs of the saved highlights actually used.",
+  "tools": ["compile_resume_draft"],
   "modelTier": "strong",
-  "maxSteps": 12,
-  "references": ["resume-typst-writing", "resume-bullet-writing", "resume-one-page-fitting"],
-  "toolArgs": {
-    "get_highlights": { "fields": ["title", "resumeBullet", "tags", "skills"] }
-  },
+  "maxSteps": 4,
+  "inputFields": ["profile", "templateSource", "highlights", "missingHighlightIds", "language"],
+  "dependencyFields": ["company", "role", "keywords", "requirements"],
+  "references": ["resume-typst-writing"],
+  "inlineKnowledge": true,
   "output": {
     "type": "object",
     "properties": {
-      "typstSource": { "type": "string", "description": "The complete Typst source last compiled: the sanitizedSource of the last compile_document when it returned one, otherwise the source sent to it" },
+      "draftId": { "type": "string", "description": "ID returned by compile_resume_draft for the authored draft" },
       "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
       "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
+      "highlightIds": { "type": "array", "items": { "type": "string" }, "description": "The supplied short IDs of the saved highlights actually used in this draft, in resume order" },
       "explanation": { "type": "string", "description": "2 to 4 sentences, in the language named by the run input's `language` when there is no user message, on what this resume highlights, what trade-offs were made, and the placeholders the user needs to fill in or unresolved compile errors" }
     },
-    "required": ["typstSource", "company", "role", "explanation"],
+    "required": ["draftId", "company", "role", "explanation", "highlightIds"],
     "additionalProperties": false
   }
 }

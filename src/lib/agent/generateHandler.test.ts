@@ -19,8 +19,17 @@ const succeededRun: RunResult = {
   usage: { durationMs: 1, inputTokens: 1, outputTokens: 1 },
 };
 
+const profile = { name: "", phone: "", email: "", location: "", github: "", linkedin: "", educations: [], skills: [] };
+const data: WorkflowDeps["data"] = {
+  listExperiences: async () => [],
+  getProfile: async () => profile,
+  getTemplateSource: async () => "= Template",
+  getHighlights: async () => [],
+};
+
 function workflow(run: () => Promise<RunResult> = async () => succeededRun): WorkflowDeps {
   return {
+    data,
     runtime: { runPlan: run, runSingleTask: run },
     engine: {
       compileToSvg: async () => ({ svg: '<g data-page-height="792"></g>', pageCount: 1 }),
@@ -138,7 +147,7 @@ describe("handleGenerate", () => {
     const res = await handleGenerate(post({ ...body, refine }), fakeDeps({ startRun: () => ({ ...workflow(), runtime: { runPlan: vi.fn(), runSingleTask } }) }));
     await readEvents(res);
     expect(runSingleTask).toHaveBeenCalledWith("refine-resume",
-      { ...body, language: "English", currentTypstSource: "= Old", message: "更短一些" }, refine.history);
+      { ...body, language: "English", currentTypstSource: "= Old", message: "更短一些", profile }, refine.history);
   });
 
   it.each([
@@ -150,7 +159,7 @@ describe("handleGenerate", () => {
     const runPlan = vi.fn().mockResolvedValue(succeededRun);
     const startRun = () => ({ ...workflow(), runtime: { runPlan, runSingleTask: vi.fn() } });
     await readEvents(await handleGenerate(post(body, headers), fakeDeps({ startRun })));
-    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...body, language }, { planningInput: { language } });
+    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...body, language }, { planningInput: { language }, prepareTaskInput: expect.any(Function) });
   });
 
   it("gives a refinement the interface language of the request", async () => {
@@ -158,7 +167,7 @@ describe("handleGenerate", () => {
     const refine = { currentTypstSource: "= Old", message: "shorter" };
     const startRun = () => ({ ...workflow(), runtime: { runPlan: vi.fn(), runSingleTask } });
     await readEvents(await handleGenerate(post({ ...body, refine }, { cookie: "locale=en" }), fakeDeps({ startRun })));
-    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", { ...body, language: "English", ...refine }, []);
+    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", { ...body, language: "English", ...refine, profile }, []);
   });
 
   it("ends the stream with a failed RUN_FINISHED when the run throws", async () => {

@@ -19,7 +19,7 @@ export const taskSummarySchema: z.ZodType<TaskSummary> = z.object({
   steps: z.number(),
 });
 
-export const GENERATION_NOTE_KEYS = ["reviewIssues", "reviewSkipped", "reviewFailed", "compileFailed", "compileCheckFailed"] as const;
+export const GENERATION_NOTE_KEYS = ["overPageLimit", "reviewIssues", "reviewSkipped", "reviewFailed", "compileFailed", "compileCheckFailed"] as const;
 
 /**
  * Something the server has to tell about a generated resume, for the page to word: `key` names a message

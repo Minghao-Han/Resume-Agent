@@ -238,13 +238,14 @@ skill 有两个来源,按名字合并,用户目录优先 **[我的判断]**:
 | `modelTier` | `fast` / `standard` / `strong` |
 | `maxSteps` | ReAct 循环的步数上限 |
 | `output` | 结果格式(JSON Schema) |
-| `references` | 要拼进 system prompt 的 knowledge skill 名字列表 |
+| `references` | 当前步骤可通过 `read_knowledge` 查询的知识条目。首轮只提供名称和短说明，正文等工具调用时才从磁盘读取 |
+| `inlineKnowledge` | 可选。启用时框架在首轮直接附上 `references` 的正文，该步骤无需调用 `read_knowledge` |
 | `generated` | 是否由模型生成(`generated/` 下的 skill 不论文件里怎么写都算生成的) |
 | `toolArgs` | 可选。固定工具的顶层参数:`{ 工具名: { 参数名: 值 } }`,见下 |
 
-system prompt = `SKILL.md` 正文 + 引用的 knowledge 正文 + 框架统一追加的一段(如何提交结果、先简述理由再调工具)。
+首轮 user 消息包含 `SKILL.md` 正文、引用的知识、工具调用前的说明要求，以及当前任务指令和数据。有历史对话时，任务指导先发，当前请求放在历史对话后。System prompt 只包含框架共用规则，包括遵循任务指导、把历史和工具结果当作数据、按工具格式提交以及禁止虚构来源事实。
 
-`SKILL.md` 正文会原样成为 system prompt,所以正文只写固定的祈使句:不写"可选""你可以决定"之类关于"怎么做"的余地,也不写给用户看的"如何修改"说明。给用户的定制说明(怎样覆盖内置 skill、怎样把 bullet 改成从 STAR-Q 重写、怎样关掉一页要求、怎样改流程)只放在 `skills/README.md`:加载器只把含 `skill.json` 的子目录当作 skill,根目录的普通文件被忽略,模型看不到它。
+`SKILL.md` 正文会放进首轮 user 消息的任务指导,所以正文只写固定的祈使句:不写"可选""你可以决定"之类关于"怎么做"的余地,也不写给用户看的"如何修改"说明。给用户的定制说明(怎样覆盖内置 skill、怎样把 bullet 改成从 STAR-Q 重写、怎样关掉一页要求、怎样改流程)只放在 `skills/README.md`:加载器只把含 `skill.json` 的子目录当作 skill,根目录的普通文件被忽略,模型看不到它。
 
 **`toolArgs`(固定的工具参数)**
 
@@ -336,7 +337,7 @@ flowchart TD
 - 名字不得与已有 skill 重复;不覆盖任何人工写的 skill。
 - 写入 `<数据目录>/skills/generated/<name>/`,`generated` 为 true。用户之后可以查看、修改,或挪出该目录转为正式 skill。
 
-解析 skill 的 system prompt 把隔离策略逐条告诉模型;给模型看的工具列表带上每个工具的权限和标记。
+解析 skill 时，首轮 user 消息把隔离策略逐条告诉模型;给模型看的工具列表带上每个工具的权限和标记。
 
 代码校验:每个任务都有绑定;绑定的 skill 存在;生成的 skill 符合上述限制;恰好一个任务绑定到 `outputSkill`。不通过时反馈重试,最多 2 次。依赖规则也适用于之前的运行生成、这次被绑定的 skill。
 
@@ -610,7 +611,7 @@ sequenceDiagram
     A-->>P: SSE 开始
     A->>R: runSingleTask("extract-highlights", 输入, 对话)
     R-->>P: RUN_STARTED、TASK_STARTED(含模型档次)
-    R->>M: system prompt(skill 正文 + 三份 knowledge)+ 对话 + 运行输入
+    R->>M: 框架 system prompt + 首轮 user 消息中的任务指导 + 对话和运行输入
     M-->>R: submit_result { reply, highlights }
     R-->>P: TASK_COMPLETED
     A->>A: zod 校验结果
@@ -783,11 +784,11 @@ flowchart LR
 
 | skill | 档次 | maxSteps | 工具 | 固定的工具参数(`toolArgs`) | 结果 | 引用的 knowledge |
 |---|---|---|---|---|---|---|
-| `analyze-jd` | fast | 3 | `fetch_url`(JD 是链接时恰好调一次,是文本时不调) | 无 | `company`、`role`(不能为空)、`keywords[]`、`requirements[]` | `resume-jd-reading` |
-| `select-highlights` | standard | 4 | `list_experiences`(开头恰好调一次,只凭其中的亮点简介选) | 无 | `selections[]`(`experienceId`、`highlightId`、`reason`) | `resume-jd-reading` |
-| `generate-resume` | strong | 12 | `get_template`、`get_highlights`、`get_profile`、`compile_document`、`list_supplementary_highlights` | `get_highlights.fields` = `title`、`resumeBullet`、`tags`、`skills` | `typstSource`、`company`、`role`、`explanation` | `resume-typst-writing`、`resume-bullet-writing`、`resume-one-page-fitting` |
-| `review-resume` | fast | 3 | `get_template` | 无 | `issues[]`(不符合模板之处;符合时为空) | `resume-typst-writing` |
-| `refine-resume` | strong | 12 | 同 `generate-resume` | 同 `generate-resume` | 同 `generate-resume` | 同 `generate-resume` |
+| `analyze-jd` | fast | 3 | 无 | 无 | `company`、`role`、`keywords[]`、`requirements[]` | `resume-jd-reading` |
+| `select-highlights` | standard | 4 | 无 | 无 | `selections[]` | `resume-jd-reading` |
+| `generate-resume` | strong | 7 | `compile_resume_draft`、`list_supplementary_highlights` | 无 | `draftId`、`company`、`role`、`explanation` | 首轮载入 `resume-typst-writing`、`resume-one-page-fitting` |
+| `review-resume` | fast | 3 | 无 | 无 | `issues[]` | 无 |
+| `refine-resume` | strong | 12 | 生成工具再加 `get_template`、`get_highlights` | 亮点列固定为标题、已保存的 bullet、标签和技能，模板不预填个人信息 | 同 `generate-resume` | 同 `generate-resume` |
 
 `refine-resume` 不在 plan 里,只用于生成后的修改(第 10 节)。
 
@@ -801,17 +802,13 @@ flowchart LR
     T3 --> T4[4 检查]
 ```
 
-各任务第一条消息的内容(框架 `buildMessages`:任务说明、运行输入、所依赖任务的结果):选定亮点只带 JD 分析,经历和亮点简介由它自己调 `list_experiences` 取一次;生成只带 JD 分析和选择结果,不再带整份经历概要,页面填不满时才调 `list_supplementary_highlights`(排除已用的 id)取未用的亮点,再按 id 用 `get_highlights`(固定的列)取回、按同一条 bullet 规则写入;检查只带生成结果(其中有 `typstSource`),自己调 `get_template` 取模板对照。
+应用先解析 JD URL，并读取经历清单、个人资料和模板。URL 抓取失败时直接返回 `JD_URL_UNREADABLE`。框架在任务启动前通过 `prepareTaskInput` 注入数据。分析步骤读 JD 正文，筛选步骤读经历简介，生成步骤读模板、个人资料和按选中 ID 读取的亮点，审阅读同一份模板和上游简历源码。生成步骤遇到篇幅不足时，可调用 `list_supplementary_highlights` 从已读的经历清单查询候补。
 
-**bullet 怎么产生**:由 skill 文件决定,默认**沿用已保存的 bullet**。`generate-resume` 和 `refine-resume` 用 `toolArgs` 把 `get_highlights` 的 `fields` 固定为 `title`、`resumeBullet`、`tags`、`skills`,正文里固定一句"每条 bullet 直接使用 get_highlights 返回的该亮点的 resumeBullet 原文,只允许为贴近 JD 的用词做轻微的措辞调整,不得加入 resumeBullet 里没有的内容"。模型看不到 `fields` 参数,也没有机会改选 STAR 细节。想改成从 STAR-Q 重写,用户同时改这两个 skill 的 `skill.json`(换一组 `fields`)和正文里的那一句;具体写法只在 `skills/README.md` 里。
+默认沿用已保存的 bullet。生成工作流和对话修改都读取 `title`、`resumeBullet`、`tags`、`skills` 四列。应用在对话修改开始前读取个人资料。
 
-`generate-resume` 是最重的一步。它的 skill 正文要求模型:第一轮同时取模板、个人信息和选中的亮点 → 按模板填充内容 → 调 `compile_document` → 看是否报错、是否符合篇幅要求 → 修改 → 再编译,直到能编译且符合篇幅要求,然后提交;没有篇幅要求时能编译通过即达标;快到步数上限时提交最后一次编译通过的版本并说明还差什么。
+篇幅规则由 `resume-one-page-fitting` 提供。生成和修改都用 `compile_resume_draft` 获取页数、填充率和草稿 ID。首次生成发送 `*** Add File: resume.typ` 与全 `+` 行。对话修改发送 `*** Update File: resume.typ` 和无行号的 `@@` 补丁块。初稿编译可尝试模板已有的段落间距设置，返回最佳单页候选的实测数据。后续补丁按模型写出的源码匹配。提交草稿 ID 后，应用返回实际编译的版本。
 
-篇幅要求不写在代码里。内置的默认做法是 `generate-resume` 和 `refine-resume` 引用 knowledge `resume-one-page-fitting`(`pageCount` 为 1 且 `fillRatio` 不低于 0.9)。不需要一页的用户去掉这条引用或改写它即可;`compile_document` 只如实返回页数和填充率,怎么用由 skill 决定。提交的 `typstSource` 是最后一次编译的源码:那次结果带 `sanitizedSource` 时用它,否则用提交编译的原文;应用在后处理里还会再做一次同样的自动修正。旧 `resumeGen.ts`(已删除)里 system prompt 的各条规则(数据隔离、尊重模板、Typst 转义等)迁入 knowledge `resume-typst-writing`,由 `generate-resume` 和 `refine-resume` 共同引用。
-
-它取代旧的 `autoConverge.ts` 重试循环。旧的生成实现(`resumeGen.ts`、`autoConverge.ts`)已随模板分析一起删除(见 9.1)。
-
-`analyze-jd` 自己取 JD,并且失败方式是确定的。`jdIsUrl` 为真时恰好调一次 `fetch_url`,之后不再调;为假时不调任何工具。它先判断拿到的是不是一份真正的职位描述(不是登录或验证码页、"职位已关闭"页、职位列表、只有导航或 cookie 说明的页面)。`fetch_url` 返回错误、内容不是职位描述、或 `jdText` 为空时,正文要求模型先用一句话说明原因(有工具报错时原样复述),再提交 `{"company": "", "role": "", "keywords": [], "requirements": []}`,之后每次被要求重新提交都只提交同样的内容。`role` 在结果格式里是 `minLength: 1`,空的 `role` 通不过,任务在用尽步数(3 步加一次强制提交)后以框架的"步数用尽且未提交合格的结果。"失败,下游任务全部被跳过,所以简历永远不会按一段错误信息去写。成功时的结果格式与以前相同(只是 `role` 不再允许为空),下游不用改。
+`analyze-jd` 判断准备好的文本是否为单个职位的描述。无效文本仍通过空 `role` 拒绝，后续任务会被跳过。
 
 应用(`failureMessage`,纯函数)只在 `analyze-jd` 以"步数用尽且未提交合格的结果。"失败时换成固定的提示:JD 是链接时"无法读取该链接的内容,请改为直接粘贴 JD 文本。";粘贴的文本为空时"没有提供 JD 正文,请粘贴 JD 文本或链接。";粘贴了非空文本时"无法从这段文字里识别出职位描述,请确认粘贴的是完整的 JD。"。`analyze-jd` 的其他失败(模型调用失败"模型调用失败:……"、任务超时、任务执行出错)照原样显示那个任务的错误,不换成 JD 提示。
 
@@ -1035,7 +1032,7 @@ src/lib/framework/        框架,不含简历知识;测试文件 <name>.test.ts 
   config.ts               从键值表解析模型配置和开关
   jsonSchema.ts           zod 与 JSON Schema 互转
   tool.ts                 Tool 类型、注册表
-  skill.ts                skill 的类型、读取、合并、校验、system prompt 拼装
+  skill.ts                skill 的类型、读取、合并、校验、任务指导拼装
   events.ts               事件类型、EventBus(有界队列、订阅者隔离)
   subscribers.ts          控制台和 JSONL 文件两个事件订阅者
   hooks.ts                工具钩子链与两个内置钩子(白名单、截断)
@@ -1199,7 +1196,7 @@ src/app/experience/page.tsx            经历页
 - 新增 skill 配置 `toolArgs`,在 `skill.json` 里固定工具的顶层参数:模型看不到这些参数,调用时固定值覆盖模型给的值,加载时检查,生成的 skill 不能带(owner 要求):bullet 怎么产生要由用户改 skill 文件决定,不由模型在运行时决定,而且模型不得改动自己的指令。
 - 固定参数在钩子和校验之前合并,`TOOL_INVOKED` 记录合并后的参数:事件和日志反映工具真正收到的参数。
 - 内置默认沿用已保存的 bullet(`generate-resume`、`refine-resume` 固定 `fields` 为 `title`、`resumeBullet`、`tags`、`skills`),`select-highlights` 只凭简介选、不取细节(计划 Open decision 8,默认做法由 controller 选定并告知 owner;简介现在由它自己调一次 `list_experiences` 取得,见下文删除 `survey-experiences` 一条):改做法只需改 skill 文件;选亮点用不到细节。
-- 给用户的定制说明只放在 `skills/README.md`,`SKILL.md` 正文只写固定的祈使句:正文会原样成为 system prompt,任何"你可以选择"或"如何修改"的文字都会邀请模型改动自己的指令。
+- 给用户的定制说明只放在 `skills/README.md`,`SKILL.md` 正文只写固定的祈使句:正文会放进首轮 user 消息的任务指导,任何"你可以选择"或"如何修改"的文字都会邀请模型改动自己的指令。
 - 一页要求只写在可去掉的 knowledge `resume-one-page-fitting` 里(`pageCount` 1、`fillRatio` ≥ 0.9),plan 正文和其他 skill 不提页数,代码和界面不判断页数(owner 再次确认):不同用户对篇幅的需求不同。原第 9 节 plan 正文里的"生成一页简历"因此去掉。
 - `get_experience { id }` 换成按亮点取的 `get_highlights { ids, fields }`,`fields` 必填,是亮点九个内容列的子集;`list_experiences` 的亮点简介加 `summary`(owner 要求):选择和取材都以亮点为单位,取哪些列由 skill 决定。
 - `get_highlights` 不返回经历的 `rawInput`、`chatHistory`、`sessionId`(计划 Open decision 5):原始笔记未经核实,另两项是内部数据,旧流程也没给模型看。

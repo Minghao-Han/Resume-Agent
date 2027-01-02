@@ -7,7 +7,7 @@ export {
 export { ChatCompletionsAdapter as OpenAiLlmClient, type ChatCompletionsApi } from "./chatCompletionsAdapter";
 export { createLlmClient } from "./llmFactory";
 export type { LlmClient, LlmMessage, LlmRequest, LlmResponse, LlmToolCall } from "./llm";
-export { defineTool, ToolRegistry, type Tool, type ToolAccess, type ToolContext } from "./tool";
+export { defineTool, TaskFailure, ToolRegistry, type Tool, type ToolAccess, type ToolContext } from "./tool";
 export {
   SkillStore,
   type KnowledgeSkill, type PlanningSkill, type PlanSkill, type SkillFs, type SkillSet, type StepSkill,

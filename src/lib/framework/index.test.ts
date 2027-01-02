@@ -4,7 +4,7 @@ import * as api from "./index";
 describe("framework public API", () => {
   it("exports the runtime facade and its building blocks", () => {
     expect(Object.keys(api).sort()).toEqual([
-      "AgentRuntime", "EventBus", "HISTORY_LIMIT", "OpenAiLlmClient", "PlanCache", "SkillStore", "ToolRegistry",
+      "AgentRuntime", "EventBus", "HISTORY_LIMIT", "OpenAiLlmClient", "PlanCache", "SkillStore", "TaskFailure", "ToolRegistry",
       "consoleSubscriber", "createLlmClient", "defineTool", "jsonlSubscriber", "parseAgentFlags", "parseLlmConfig",
     ]);
   });

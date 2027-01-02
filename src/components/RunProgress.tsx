@@ -152,6 +152,7 @@ export function RunProgress({ view, connectionLost = false }: { view: RunView<Ru
           </span>
         )}
       </div>
+      {failed && view.result?.error && <p role="alert" className="mt-2 text-sm text-destructive">{errorText(t, view.result.error)}</p>}
       {progress && (
         <Progress
           value={(progress.finished / progress.total) * 100}

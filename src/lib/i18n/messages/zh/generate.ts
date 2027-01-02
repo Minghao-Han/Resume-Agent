@@ -12,6 +12,7 @@ export const generate = {
     reviewSkipped: "已跳过检查结果（流程里没有成功的 review-resume 任务）。",
     reviewFailed: "整理检查结果出错：{detail}",
     /** `errors`: the compiler's messages, joined by the clause separator. */
+    overPageLimit: "已生成可下载草稿，仍有 {count} 页。",
     compileFailed: "最终源码未能编译：{errors}",
     compileCheckFailed: "编译检查出错：{detail}",
     /** One line of `issues`. */
@@ -19,10 +20,10 @@ export const generate = {
   },
   /** The parts of the usage line under the preview, joined by " · ". */
   usage: {
-    duration: "本次耗时 {seconds} 秒",
-    tokens: "tokens 输入 {input} / 输出 {output}",
+    duration: "{seconds} 秒",
+    tokens: "tokens input {input} / output {output}",
     pages: "{count} 页",
-    fill: "填充约 {percent}%",
+    fill: "{percent}%",
   },
   /** The heading of the left column and the switch between the conversation and the source editor. */
   header: {

@@ -7,11 +7,21 @@ export type StepSkill = {
   kind: "step"; name: string; description: string; tools: string[];
   modelTier: ModelTier; maxSteps: number; output: JsonSchema;
   references: string[]; generated: boolean; prompt: string;
+  /** Include referenced guides in the initial context when the task needs them for its first action. */
+  inlineKnowledge?: boolean;
+  /** Fields of the run input exposed as text. Tools still receive the full input. */
+  inputFields?: string[];
+  /** Keep dependency results available to the task while projecting their model-visible fields. */
+  dependencyFields?: string[];
   /** Per tool: top-level arguments fixed by the skill file, hidden from the model and merged over its call. */
   toolArgs?: Record<string, Record<string, unknown>>;
 };
-export type PlanSkill = { kind: "plan"; name: string; outputSkill: string; prompt: string };
-export type KnowledgeSkill = { kind: "knowledge"; name: string; description: string; prompt: string };
+export type PlanSkill = {
+  kind: "plan"; name: string; outputSkill: string; prompt: string;
+  /** Exact task binding and dependencies, in task-index order, for built-in workflows. */
+  taskGraph?: { skill: string; dependsOn: number[] }[];
+};
+export type KnowledgeSkill = { kind: "knowledge"; name: string; description: string; readPrompt(): Promise<string> };
 export type PlanningSkill = { kind: "planning"; name: string; prompt: string };
 export type SkillSet = {
   planning: PlanningSkill | null;
@@ -28,13 +38,19 @@ export const stepSkillConfigSchema = z.object({
   maxSteps: z.number().int().positive().default(6),
   output: z.record(z.string(), z.unknown()),
   references: z.array(z.string()).default([]),
+  inlineKnowledge: z.boolean().optional(),
+  inputFields: z.array(z.string().min(1)).optional(),
+  dependencyFields: z.array(z.string().min(1)).optional(),
   generated: z.boolean().default(false),
   toolArgs: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
 });
 
 const skillConfigSchema = z.discriminatedUnion("kind", [
   stepSkillConfigSchema,
-  z.object({ kind: z.literal("plan"), name: z.string().min(1), outputSkill: z.string().min(1) }),
+  z.object({
+    kind: z.literal("plan"), name: z.string().min(1), outputSkill: z.string().min(1),
+    taskGraph: z.array(z.object({ skill: z.string().min(1), dependsOn: z.array(z.number().int().positive()) })).nonempty().optional(),
+  }),
   z.object({ kind: z.literal("knowledge"), name: z.string().min(1), description: z.string() }),
   z.object({ kind: z.literal("planning"), name: z.string().min(1) }),
 ]);
@@ -117,15 +133,14 @@ export class SkillStore {
     if (!parsed.success) {
       throw new SkillLoadError("SKILL_CONFIG_INVALID", { path: configPath, detail: parsed.error.message });
     }
-    const promptPath = `${dir}/${PROMPT_FILE}`;
-    let prompt: string;
-    try {
-      prompt = await this.fs.readFile(promptPath);
-    } catch (e) {
-      throw new SkillLoadError("SKILL_PROMPT_UNREADABLE", { path: promptPath, detail: errorDetail(e) });
-    }
     const config = parsed.data;
     if (humanNames?.has(config.name)) return; // human skills win
+    const readPrompt = () => this.readPrompt(`${dir}/${PROMPT_FILE}`);
+    if (config.kind === "knowledge") {
+      set.knowledge.set(config.name, { ...config, readPrompt });
+      return;
+    }
+    const prompt = await readPrompt();
     switch (config.kind) {
       case "step":
         set.steps.set(config.name, { ...config, generated: generated || config.generated, prompt });
@@ -133,30 +148,19 @@ export class SkillStore {
       case "plan":
         set.plans.set(config.name, { ...config, prompt });
         break;
-      case "knowledge":
-        set.knowledge.set(config.name, { ...config, prompt });
-        break;
       case "planning":
         set.planning = { ...config, prompt };
         break;
     }
   }
-}
 
-export const FRAMEWORK_PROMPT_SUFFIX = [
-  "When you are done, you must call the submit_result tool to submit the result; its arguments must match its schema.",
-  "Before each tool call, first explain in one or two sentences why you are making it.",
-  "Do not invent facts that are not in the tool results.",
-].join("\n");
-
-export function buildSystemPrompt(step: StepSkill, set: SkillSet): string {
-  const parts = [step.prompt];
-  for (const ref of step.references) {
-    const knowledge = set.knowledge.get(ref);
-    if (knowledge) parts.push(`## ${knowledge.name}\n${knowledge.prompt}`);
+  private async readPrompt(path: string): Promise<string> {
+    try {
+      return await this.fs.readFile(path);
+    } catch (e) {
+      throw new SkillLoadError("SKILL_PROMPT_UNREADABLE", { path, detail: errorDetail(e) });
+    }
   }
-  parts.push(FRAMEWORK_PROMPT_SUFFIX);
-  return parts.join("\n\n");
 }
 
 export type OutputSchemaProblem = { kind: "notObject" } | { kind: "invalid"; detail: string };

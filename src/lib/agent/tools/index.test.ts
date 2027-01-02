@@ -26,9 +26,24 @@ const deps = { data: fakeData(), engine: engine(), fetch: vi.fn(), lookup: async
 describe("buildResumeTools", () => {
   it("registers every resume tool exactly once", () => {
     expect(buildResumeTools(deps).list().map((t) => t.name).sort()).toEqual(
-      ["compile_document", "fetch_url", "get_highlights", "get_profile", "get_template", "list_experiences",
+      ["compile_document", "compile_resume_draft", "fetch_url", "get_highlights", "get_profile", "get_template", "list_experiences",
         "list_supplementary_highlights"],
     );
+  });
+
+  it("reads the matching LinkedIn guest posting and allows a separate read of the original page", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(new Response("Backend engineer"));
+    const tools = buildResumeTools({ ...deps, fetch, lookup: async () => ["93.184.216.34"] });
+    const tool = tools.get("fetch_url")!;
+    const jdText = "https://www.linkedin.com/jobs/view/backend-engineer-4506565547/?source=search";
+    const ctx = { runId: "r", taskIndex: 1, skillName: "analyze-jd", input: { jdText, jdIsUrl: true } };
+    const guest = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4506565547";
+    expect(await tool.execute({ url: guest + "1" }, ctx)).toHaveProperty("error");
+    expect(await tool.execute({ url: guest }, ctx)).toHaveProperty("status", 429);
+    expect(await tool.execute({ url: "https://www.linkedin.com/jobs/view/4506565547" }, ctx)).toHaveProperty("text", "Backend engineer");
+    expect(await tool.execute({ url: jdText }, ctx)).toHaveProperty("text", "Backend engineer");
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([guest, jdText]);
   });
 
   it("declares every tool as read access", () => {
@@ -37,13 +52,13 @@ describe("buildResumeTools", () => {
 
   it("tags the tools that can reach the network", () => {
     const tagged = buildResumeTools(deps).list().filter((t) => t.tags?.includes("network")).map((t) => t.name).sort();
-    expect(tagged).toEqual(["compile_document", "fetch_url"]);
+    expect(tagged).toEqual(["compile_document", "compile_resume_draft", "fetch_url"]);
   });
 
   it("tags the tools that read personal data", () => {
     const tagged = buildResumeTools(deps).list().filter((t) => t.tags?.includes("personal-data")).map((t) => t.name).sort();
     expect(tagged).toEqual(
-      ["get_highlights", "get_profile", "get_template", "list_experiences", "list_supplementary_highlights"],
+      ["compile_resume_draft", "get_highlights", "get_profile", "get_template", "list_experiences", "list_supplementary_highlights"],
     );
   });
 

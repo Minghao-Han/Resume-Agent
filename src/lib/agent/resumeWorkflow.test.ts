@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { errorInfo, type ErrorInfo } from "@/lib/errors";
 import type { RunResult, TaskResult, TaskStatus } from "@/lib/framework";
 import { generationResultSchema } from "@/lib/generationEvents";
+import { createResumeDrafts } from "./tools/resumeDrafts";
+import { templateCapacityKey, type TemplateCapacity } from "./templateCapacity";
 import type { TypstEngine } from "./typstCheck";
 import { sanitizeGeneratedTypst } from "./typstOutput";
 import {
@@ -32,8 +34,17 @@ const engine = (over: Partial<TypstEngine> = {}): TypstEngine => ({
   ...over,
 });
 
+const profile = { name: "", phone: "", email: "", location: "", github: "", linkedin: "", educations: [], skills: [] };
+const data: WorkflowDeps["data"] = {
+  listExperiences: async () => [],
+  getProfile: async () => profile,
+  getTemplateSource: async () => "= Template",
+  getHighlights: async () => [],
+};
+
 function deps(run: RunResult): WorkflowDeps {
   return {
+    data,
     runtime: { runPlan: async () => run, runSingleTask: async () => run },
     engine: engine(),
   };
@@ -53,10 +64,107 @@ const MODEL_FAILED = errorInfo("MODEL_CALL_FAILED", { detail: "connect ECONNREFU
 const input: GenerationInput = { jdText: "https://jobs.example.com/1", jdIsUrl: true, templateId: "t1", language: "Chinese" };
 
 describe("runGeneration", () => {
+  it("passes the submitted URL to analysis and prepares saved data before the run and reads selected highlights for generation", async () => {
+    const listExperiences = vi.fn().mockResolvedValue([{ id: "experience-1", highlights: [{ id: "selected" }, { id: "missing" }] }]);
+    const getProfile = vi.fn().mockResolvedValue(profile);
+    const getHighlights = vi.fn().mockResolvedValue([{ id: "selected", experience: { id: "experience-1" } }]);
+    const runPlan: WorkflowDeps["runtime"]["runPlan"] = async (_name, _input, options) => {
+      expect(listExperiences).toHaveBeenCalledOnce();
+      expect(getProfile).toHaveBeenCalledOnce();
+      const prepare = options!.prepareTaskInput!;
+      expect(await prepare("analyze-jd", [], { runId: "run", taskIndex: 1 })).toMatchObject({ jdText: input.jdText, jdIsUrl: true });
+      expect(await prepare("select-highlights", [], { runId: "run", taskIndex: 1 })).toMatchObject({ experiences: [{ id: "e1", highlights: [{ id: "h1" }, { id: "h2" }] }] });
+      expect(await prepare("generate-resume", [{
+        index: 2, title: "Selection", output: { selections: [{ highlightId: "h1" }, { highlightId: "h2" }] },
+      }], { runId: "run", taskIndex: 3 })).toMatchObject({
+        profile: { ...profile, skills: [] }, templateSource: "= Template", highlights: [{ experience: { id: "e1" }, highlights: [{ id: "h1" }] }], missingHighlightIds: ["h2"],
+      });
+      expect(await prepare("review-resume", [], { runId: "run", taskIndex: 1 })).toMatchObject({ templateSource: "= Template" });
+      expect(await prepare("custom-step", [], { runId: "run", taskIndex: 1 })).toEqual(input);
+      return runResult(fullMap);
+    };
+    const setup = deps(runResult(fullMap));
+    const result = await runGeneration(input, {
+      ...setup, data: { ...data, listExperiences, getProfile, getHighlights },
+      runtime: { ...setup.runtime, runPlan },
+    });
+    expect(result.status).toBe("succeeded");
+    expect(getHighlights).toHaveBeenCalledWith(["selected", "missing"], ["resumeBullet"]);
+  });
+
   it.each(["Chinese", "English"] as const)("gives the %s interface language to every task and to the planner", async (language) => {
     const runPlan = vi.fn().mockResolvedValue(runResult(fullMap));
     await runGeneration({ ...input, language }, { ...deps(runResult([])), runtime: { runPlan, runSingleTask: vi.fn() } });
-    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...input, language }, { planningInput: { language } });
+    expect(runPlan).toHaveBeenCalledWith("resume-generation", { ...input, language }, { planningInput: { language }, prepareTaskInput: expect.any(Function) });
+  });
+
+  it("feeds the selected version's capacity into the next generation and leaves it intact after a failed run or missing measurement", async () => {
+    const records = new Map<string, TemplateCapacity>();
+    const store = {
+      read: vi.fn(async (key: string) => records.get(key) ?? null),
+      write: vi.fn(async (key: string, stats: TemplateCapacity) => { records.set(key, stats); }),
+    };
+    let runNumber = 0;
+    const typst = engine({
+      compileToSvg: async (source) => ({ svg: page(792), pageCount: source.includes("Second bullet") ? 2 : 1 }),
+      measureAutoHeight: async () => runNumber === 4 ? null : 760,
+    });
+    const drafts = createResumeDrafts(typst);
+    const scope = "saved-library";
+    const key = templateCapacityKey(scope, input.templateId, "= Template");
+    const seenCapacities: unknown[] = [];
+    const profile = await data.getProfile();
+    const savedExperience = { id: "experience", title: "Developer", org: "Example", type: "intern", startDate: "", endDate: "", location: "" };
+    const sources: WorkflowDeps["data"] = {
+      ...data,
+      listExperiences: async () => [{
+        ...savedExperience,
+        highlights: ["First bullet", "Second bullet"].map((summary) => ({ id: summary, summary, title: summary, tags: [], skills: [] })),
+      }],
+      getHighlights: async (ids) => ids.map((id) => ({ id, experience: savedExperience, resumeBullet: id })),
+      getProfile: async () => profile,
+    };
+    const runPlan: WorkflowDeps["runtime"]["runPlan"] = async (_name, _input, options) => {
+      const runId = `run-${++runNumber}`;
+      const prepare = options!.prepareTaskInput!;
+      const selected = await prepare("select-highlights", [], { runId, taskIndex: 2 });
+      seenCapacities.push((selected as { templateCapacity?: unknown }).templateCapacity);
+      if (runNumber === 3) {
+        return runResult([], { runId, status: "failed", error: errorInfo("TASK_FAILED") });
+      }
+      const selections = { selections: [{ highlightId: "h1" }, { highlightId: "h2" }] };
+      const writingInput = await prepare("generate-resume", [{ index: 2, title: "Select", output: selections }], { runId, taskIndex: 3 });
+      const writingContext = { runId, taskIndex: 3, skillName: "generate-resume", input: writingInput };
+      const initial = await drafts.tool.execute({ source: "= Resume\nFirst bullet", highlightIds: ["h1"] }, writingContext);
+      const initialId = (initial as { draftId: string }).draftId;
+      const writing = drafts.resolveSubmission({ name: "generate-resume" }, {
+        draftId: initialId, company: "Example", role: "Developer", explanation: "First draft", highlightIds: ["h1"],
+      }, writingContext);
+      const fittingInput = await prepare("fit-resume", [{ index: 3, title: "Write", output: writing }], { runId, taskIndex: 4 });
+      expect(fittingInput).toMatchObject({ authoredSource: "= Resume\nFirst bullet", highlightIds: ["h1"] });
+      const fittingContext = { runId, taskIndex: 4, skillName: "fit-resume", input: fittingInput };
+      await drafts.tool.execute({
+        draftId: initialId, file_path: "resume.typ", old_string: "First bullet", new_string: "First bullet\nSecond bullet", highlightIds: ["h1", "h2"],
+      }, fittingContext);
+      const fitted = drafts.resolveSubmission({ name: "fit-resume" }, writing, fittingContext);
+      const reviewInput = await prepare("review-resume", [{ index: 4, title: "Fit", output: fitted }], { runId, taskIndex: 5 });
+      expect(reviewInput).toMatchObject({ typstSource: "= Resume\nFirst bullet" });
+      return runResult([[4, taskResult("fit-resume", fitted)]], { runId, output: fitted });
+    };
+    const workflow = { ...deps(runResult([])), data: sources, engine: typst, resumeDrafts: drafts,
+      templateCapacity: { scope, store }, runtime: { runPlan, runSingleTask: vi.fn() } };
+    expect(await runGeneration(input, workflow)).toMatchObject({ status: "succeeded", typstSource: "= Resume\nFirst bullet" });
+    expect(await runGeneration(input, workflow)).toMatchObject({ status: "succeeded" });
+    expect(await runGeneration(input, workflow)).toMatchObject({ status: "failed" });
+    expect(await runGeneration(input, workflow)).toMatchObject({ status: "succeeded", fillRatio: null });
+    expect(seenCapacities).toEqual([
+      undefined,
+      { highlightCount: 1, pageCount: 1, fillRatio: 0.96 },
+      { highlightCount: 1, pageCount: 1, fillRatio: 0.96 },
+      { highlightCount: 1, pageCount: 1, fillRatio: 0.96 },
+    ]);
+    expect(records.get(key)).toMatchObject({ highlightCount: 1, pageCount: 1, fillRatio: 0.96 });
+    expect(store.write).toHaveBeenCalledTimes(2);
   });
 
   it("returns the resume with page info and the review issues", async () => {
@@ -184,7 +292,7 @@ describe("runRefine", () => {
     const history = [{ role: "user" as const, content: "JD" }, { role: "assistant" as const, content: "说明" }];
     const refine = { ...input, currentTypstSource: "= Old", message: "更短一些" };
     const result = await runRefine(refine, history, { ...deps(runResult([])), runtime: { runPlan: vi.fn(), runSingleTask } });
-    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", refine, history);
+    expect(runSingleTask).toHaveBeenCalledWith("refine-resume", { ...refine, profile }, history);
     expect(result.explanation).toBe("选了两段后端经历。");
     expect(result.notes).toEqual([]);
   });

@@ -27,11 +27,11 @@ const task = (fields: Partial<TaskView> = {}): TaskView => ({
 
 describe("usageLine", () => {
   it("shows time, tokens, pages and fill", () => {
-    expect(usageLine(succeeded, t)).toBe("本次耗时 84.2 秒 · tokens 输入 41,230 / 输出 6,870 · 1 页 · 填充约 93%");
+    expect(usageLine(succeeded, t)).toBe("84.2 秒 · tokens input 41,230 / output 6,870 · 1 页 · 93%");
   });
 
   it("leaves out pages and fill when they are unknown", () => {
-    expect(usageLine({ ...succeeded, pageCount: null, fillRatio: null }, t)).toBe("本次耗时 84.2 秒 · tokens 输入 41,230 / 输出 6,870");
+    expect(usageLine({ ...succeeded, pageCount: null, fillRatio: null }, t)).toBe("84.2 秒 · tokens input 41,230 / output 6,870");
   });
 });
 

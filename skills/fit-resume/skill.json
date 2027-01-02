@@ -1,0 +1,24 @@
+{
+  "kind": "step",
+  "name": "fit-resume",
+  "description": "Fit the submitted draft to one readable page using the current compile diagnostics. Submit the selected draft ID and the saved highlight IDs actually used in that version.",
+  "tools": ["compile_resume_draft", "list_supplementary_highlights"],
+  "modelTier": "standard",
+  "maxSteps": 7,
+  "inputFields": ["draftId", "authoredSource", "diagnostics", "highlightIds", "highlightPriorities", "company", "role", "explanation", "language"],
+  "dependencyFields": [],
+  "references": ["resume-one-page-fitting"],
+  "inlineKnowledge": true,
+  "output": {
+    "type": "object",
+    "properties": {
+      "draftId": { "type": "string", "description": "The supplied draft ID or an ID returned by compile_resume_draft for the selected version" },
+      "company": { "type": "string", "description": "The target company name; an empty string when unknown" },
+      "role": { "type": "string", "description": "The target role name; an empty string when unknown" },
+      "highlightIds": { "type": "array", "items": { "type": "string" }, "description": "The short IDs of the saved highlights actually used in the selected version, in resume order" },
+      "explanation": { "type": "string", "description": "2 to 4 sentences, in the run input's `language`, describing the resume's focus and any material layout trade-offs, placeholders or unresolved compile errors" }
+    },
+    "required": ["draftId", "company", "role", "explanation", "highlightIds"],
+    "additionalProperties": false
+  }
+}

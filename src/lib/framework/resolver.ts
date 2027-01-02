@@ -4,7 +4,7 @@ import {
   dependencyInputsOf, findGeneratedToolProblems, findTaintedDependencyProblems, type GeneratedSkillPolicy,
 } from "./generatedPolicy";
 import type { LlmClient } from "./llm";
-import { findOutputSchemaProblem, GENERATED_NAME_PATTERN, stepSkillConfigSchema, type SkillSet, type StepSkill } from "./skill";
+import { findOutputSchemaProblem, GENERATED_NAME_PATTERN, stepSkillConfigSchema, type PlanSkill, type SkillSet, type StepSkill } from "./skill";
 import { callStructuredTool, DEFAULT_MAX_ATTEMPTS, type ParseResult } from "./structuredCall";
 import type { Tool } from "./tool";
 import type { Plan, Usage } from "./types";
@@ -14,7 +14,7 @@ export const GENERATED_MAX_STEPS = 8;
 
 export type Resolution = { bindings: Record<number, string>; generated: StepSkill[] };
 export type ResolveInput = {
-  plan: Plan; skills: SkillSet; tools: Tool[]; outputSkill: string; policy?: GeneratedSkillPolicy;
+  plan: Plan; skills: SkillSet; tools: Tool[]; outputSkill: string; policy?: GeneratedSkillPolicy; taskGraph?: PlanSkill["taskGraph"];
 };
 
 /** Skill resolution failed; `problems` (the error's causes) are what was wrong with the last submission. */
@@ -34,10 +34,16 @@ const submissionSchema = z.object({
   ),
 });
 
+export function validateGraphBindings(bindings: Record<number, string>, graph: PlanSkill["taskGraph"]): ErrorInfo[] {
+  return graph?.flatMap(({ skill }, offset) => bindings[offset + 1] === skill ? [] : [
+    errorInfo("RESOLUTION_FORMAT_INVALID", { path: `binding for task ${offset + 1}`, detail: `Expected skill "${skill}".` }),
+  ]) ?? [];
+}
+
 /** Returns every problem found; empty when the resolution may be used. Trusts nothing in it. */
 export function validateResolution(resolution: Resolution, input: ResolveInput): ErrorInfo[] {
   const { plan, skills, tools, outputSkill, policy } = input;
-  const problems: ErrorInfo[] = [];
+  const problems = validateGraphBindings(resolution.bindings, input.taskGraph);
   const generatedNames = new Set(resolution.generated.map((s) => s.name));
   const taskIndexes = new Set(plan.tasks.map((t) => t.index));
   const bindings = Object.entries(resolution.bindings).map(([index, skill]) => ({ index: Number(index), skill }));
@@ -124,7 +130,7 @@ function parseSubmission(args: unknown, input: ResolveInput): ParseResult<Resolu
   return problems.length === 0 ? { ok: true, value: resolution } : { ok: false, problems };
 }
 
-function systemPrompt(outputSkill: string, policy?: GeneratedSkillPolicy): string {
+function resolutionGuidance(outputSkill: string, policy?: GeneratedSkillPolicy): string {
   const isolation = (policy?.isolate ?? []).map(
     ({ sink, source }) =>
       `- A generated skill may not use tools tagged "${sink}" together with tools tagged "${source}"; a task bound to a generated skill with "${sink}" tools may not depend, directly or indirectly, on a task that uses "${source}" tools.`,
@@ -144,10 +150,12 @@ function userPrompt(input: ResolveInput): string {
   const tools = input.tools.map((t) => ({ name: t.name, description: t.description, access: t.access, tags: t.tags ?? [] }));
   const knowledge = [...input.skills.knowledge.values()].map((k) => ({ name: k.name, description: k.description }));
   return [
-    `plan:\n${JSON.stringify(input.plan, null, 2)}`,
-    `Existing step skills:\n${JSON.stringify(steps, null, 2)}`,
-    `Available tools:\n${JSON.stringify(tools, null, 2)}`,
-    `knowledge skill:\n${JSON.stringify(knowledge, null, 2)}`,
+    `Task guidance:\n${resolutionGuidance(input.outputSkill, input.policy)}`,
+    `plan:\n${JSON.stringify(input.plan)}`,
+    ...(input.taskGraph ? [`Required skill bindings by task index (starting at 1): ${JSON.stringify(input.taskGraph.map(({ skill }) => skill))}`] : []),
+    `Existing step skills:\n${JSON.stringify(steps)}`,
+    `Available tools:\n${JSON.stringify(tools)}`,
+    `knowledge skill:\n${JSON.stringify(knowledge)}`,
   ].join("\n\n");
 }
 
@@ -158,7 +166,6 @@ export async function resolveSkills(
   const { value, usage } = await callStructuredTool({
     llm: env.llm,
     tier: "standard",
-    system: systemPrompt(input.outputSkill, input.policy),
     user: userPrompt(input),
     tool: {
       name: SUBMIT_RESOLUTION,

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Tool } from "@/lib/framework";
+import { createResumeIds, resumeIdsByInput } from "./resumeIds";
 import { createDataTools, MAX_EXCLUDED_HIGHLIGHT_IDS } from "./dataTools";
 import {
   HIGHLIGHT_FIELDS, type ExperienceBrief, type HighlightBrief, type HighlightDetail, type Profile, type ResumeData,
@@ -47,6 +48,22 @@ const schema = byName(createDataTools(fakeData()), "get_highlights").inputSchema
 const supplementarySchema = byName(createDataTools(fakeData()), "list_supplementary_highlights").inputSchema;
 
 describe("data tools", () => {
+  it("resolves supplementary exclusions and appends short IDs to the current snapshot", async () => {
+    const saved = experience("stored-experience", ["stored-selected", "stored-extra"]);
+    const aliases = createResumeIds();
+    aliases.project([{ ...saved, highlights: saved.highlights.slice(0, 1) }]);
+    const input = {};
+    resumeIdsByInput.set(input, aliases);
+    const tool = byName(createDataTools(fakeData({ experiences: [saved] })), "list_supplementary_highlights");
+    const task = { ...ctx, input };
+    await expect(tool.execute({ excludeHighlightIds: ["h1"] }, task)).resolves.toMatchObject({
+      experiences: [{ id: "e1", highlights: [{ id: "h2" }] }],
+    });
+    expect(aliases.storedHighlightId("h2")).toBe("stored-extra");
+    await expect(tool.execute({ excludeHighlightIds: ["e1"] }, task)).rejects.toThrow("Unknown highlight ID");
+    expect(() => createResumeIds().storedHighlightId("h2")).toThrow("Unknown highlight ID");
+  });
+
   it("declares every data tool as read-only personal data", () => {
     const tools = createDataTools(fakeData());
     expect(tools).toHaveLength(5);
@@ -108,6 +125,20 @@ describe("data tools", () => {
     expect(await tool.execute({}, ctx)).toEqual({ source: '#let name = "New Name"\n= Resume' });
   });
 
+  it("returns a template without saved profile values when requested by the skill", async () => {
+    const data = fakeData({
+      template: '#let name = "Sample"\n#let email = "sample@example.test"\n= Resume',
+      profile: { name: "Saved Name", email: "saved@example.test" },
+    });
+    const tools = createDataTools(data);
+    expect(await byName(tools, "get_template").execute({ prefillPersonalFields: false }, ctx))
+      .toEqual({ source: '#let name = ""\n#let email = ""\n= Resume' });
+    expect(data.getProfile).not.toHaveBeenCalled();
+    expect(await byName(tools, "get_profile").execute({}, ctx)).toMatchObject({
+      profile: { name: "Saved Name", email: "saved@example.test" },
+    });
+  });
+
   it("reports a run input without a template id as an error result", async () => {
     const tool = byName(createDataTools(fakeData()), "get_template");
     expect(await tool.execute({}, { ...ctx, input: {} })).toEqual({ error: "The run input is missing templateId." });
@@ -126,6 +157,11 @@ describe("list_supplementary_highlights", () => {
 
   it("lists every highlight that is not excluded, with its experience header", async () => {
     expect(await run([experience("e1", ["h1", "h2"])], ["h1"])).toEqual({ experiences: [experience("e1", ["h2"])] });
+  });
+
+  it("includes the saved bullet and location in a single result", async () => {
+    const entry = { ...experience("e1", ["h1"]), location: "Pittsburgh, PA" };
+    expect(await run([entry], [])).toEqual({ experiences: [entry] });
   });
 
   it("leaves out an experience whose highlights are all excluded", async () => {

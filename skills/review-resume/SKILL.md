@@ -1,13 +1,13 @@
 # Review the resume (review-resume)
 
-You check whether the Typst resume source generated upstream (the `typstSource` in the generation task's result) follows this run's template, and list where it does not, for the user's reference. Only report: never modify the resume and never regenerate it. Never check facts: whether names, dates, numbers, skills or bullets agree with the user's saved data is not part of this step.
+You check whether the selected Typst source supplied as `typstSource` in the run input follows this run's template, and list where it does not, for the user's reference. Only report: never modify the resume and never regenerate it. Never check facts: whether names, dates, numbers, skills or bullets agree with the user's saved data is not part of this step.
 
-1. **Fetch the template**: call `get_template` once to get this run's template source. Never call it again.
+1. **Read the template**: use the run input's `templateSource`.
 2. **Compare the generated source with the template**, item by item:
    - **Imports and preamble**: every `#import` line of the template is present and unchanged; the template's document setup (such as `#show: resume.with(...)`) and its `#show` and `#set` rules keep the same structure.
    - **Entries**: education, experience and project entries are written with the template's own functions (such as `edu(...)`, `work(...)`, `project(...)`), called the way the template calls them and with no argument the template's calls do not use; no template function is redefined, and no entry is rebuilt in raw markup when the template has a function for it.
-   - **Styling**: no heading, spacing, font or layout styling that the template does not have. Changed values in the template's existing `#set text(...)` and `#set par(...)` rules or in its own parameters are allowed, and so is the single `#set par(leading: ...)` line the attached Typst writing rules allow when the template has no `#set par` rule.
-   - **Leftover template content**: no sample content of the template remains in the generated source (example names, contact details, schools, employers, dates or bullets that appear in the template's own entries). The template's `#let` personal-field bindings were already filled from the saved profile, so the same values in both are not leftovers.
+   - **Styling**: no heading, spacing, font or layout styling that the template does not have. Changed values in the template's existing `#set text(...)` and `#set par(...)` rules or in its own parameters are allowed, and so is a single `#set par(leading: ...)` line when the template has no `#set par` rule.
+   - **Leftover template content**: no sample content of the template remains in the generated source (example names, contact details, schools, employers, dates or bullets that appear in the template's own entries). The template's recognized personal bindings are blanked. Use those bindings for structure checks and do not compare them as example values.
    - **Section order**: the sections the template has appear in the template's order.
 3. **Submit** the issues found.
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, type Tool } from "@/lib/framework";
 import { sanitizeTemplateSource } from "../templateSanitize";
+import { resumeIdsByInput } from "./resumeIds";
 import { TAG_PERSONAL_DATA } from "./policy";
 import { HIGHLIGHT_FIELDS, type ExperienceBrief, type HighlightBrief, type ResumeData } from "./resumeData";
 
@@ -33,7 +34,8 @@ function supplementaryHighlights(experiences: ExperienceBrief[], excluded: strin
   const skip = new Set(excluded);
   return experiences.flatMap((e) => {
     const remaining = e.highlights.filter((h) => !skip.has(h.id));
-    return remaining.length > 0 ? [briefOf(e, remaining)] : [];
+    if (remaining.length === 0) return [];
+    return [{ ...briefOf(e, remaining), ...(e.location ? { location: e.location } : {}) }];
   });
 }
 
@@ -51,20 +53,22 @@ export function createDataTools(data: ResumeData): Tool[] {
         "highlight's id, title, a one-line summary, tags and skills. No STAR details. " +
         "After choosing, fetch details by highlight id with get_highlights.",
       inputSchema: z.object({}),
-      execute: async () => ({ experiences: await data.listExperiences() }),
+      execute: async () => ({ experiences: (await data.listExperiences()).map((e) => briefOf(e, e.highlights)) }),
     }),
     defineTool({
       ...common,
       name: "list_supplementary_highlights",
       description:
         "Briefly list the saved highlights NOT already on the resume: pass the ids already used in " +
-        "excludeHighlightIds. Same shape as list_experiences (experience header, and per highlight its id, title, " +
-        "one-line summary, tags and skills; no STAR details); experiences with no remaining highlight are left out. " +
-        "Fetch details by highlight id with get_highlights.",
+        "excludeHighlightIds. Returns experience headers, including saved locations, and each highlight's id, " +
+        "title, tags, skills and saved resumeBullet in summary. Use the returned summary directly; do not fetch it again.",
       inputSchema: supplementarySchema,
-      execute: async ({ excludeHighlightIds }) => ({
-        experiences: supplementaryHighlights(await data.listExperiences(), excludeHighlightIds),
-      }),
+      execute: async ({ excludeHighlightIds }, ctx) => {
+        const aliases = ctx.input && typeof ctx.input === "object" ? resumeIdsByInput.get(ctx.input) : undefined;
+        const excluded = aliases ? excludeHighlightIds.map(aliases.storedHighlightId) : excludeHighlightIds;
+        const experiences = supplementaryHighlights(await data.listExperiences(), excluded);
+        return { experiences: aliases ? aliases.project(experiences) : experiences };
+      },
     }),
     defineTool({
       ...common,
@@ -93,14 +97,15 @@ export function createDataTools(data: ResumeData): Tool[] {
       ...common,
       name: "get_template",
       description:
-        "Read this run's resume template (Typst source), with personal fields rewritten from the saved profile.",
-      inputSchema: z.object({}),
-      execute: async (_args, ctx) => {
+        "Read this run's resume template. Recognized personal fields are cleared or prefilled according to the skill's settings.",
+      inputSchema: z.object({ prefillPersonalFields: z.boolean().optional() }),
+      execute: async ({ prefillPersonalFields }, ctx) => {
         const input = templateInputSchema.safeParse(ctx.input);
         if (!input.success) return { error: "The run input is missing templateId." };
         const source = await data.getTemplateSource(input.data.templateId);
         if (source === null) return { error: "The template does not exist." };
-        return { source: sanitizeTemplateSource(source, await data.getProfile()) };
+        const profile = prefillPersonalFields === false ? undefined : await data.getProfile();
+        return { source: sanitizeTemplateSource(source, profile) };
       },
     }),
   ];

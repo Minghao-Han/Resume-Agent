@@ -1,5 +1,12 @@
 {
   "kind": "plan",
   "name": "resume-generation",
-  "outputSkill": "generate-resume"
+  "outputSkill": "fit-resume",
+  "taskGraph": [
+    { "skill": "analyze-jd", "dependsOn": [] },
+    { "skill": "select-highlights", "dependsOn": [1] },
+    { "skill": "generate-resume", "dependsOn": [1, 2] },
+    { "skill": "fit-resume", "dependsOn": [3] },
+    { "skill": "review-resume", "dependsOn": [4] }
+  ]
 }

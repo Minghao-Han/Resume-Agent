@@ -1,5 +1,7 @@
 "use client";
 
+import { fixBasicResumeHeadings } from "./agent/typstOutput";
+
 // Imported lazily / configured once per browser session — typst.ts keeps a
 // lazily-initialized global compiler+renderer behind $typst, so we only need
 // to point it at the locally-hosted wasm assets a single time, and every
@@ -92,13 +94,13 @@ function addPageGaps(svg: string): { svg: string; pageCount: number; width: numb
 
 export async function compileTypstSvg(source: string): Promise<TypstCompileResult> {
   const { $typst } = await getTypst();
-  const rawSvg = await $typst.svg({ mainContent: source });
+  const rawSvg = await $typst.svg({ mainContent: fixBasicResumeHeadings(source) });
   return addPageGaps(rawSvg);
 }
 
 export async function compileTypstPdf(source: string): Promise<Uint8Array> {
   const { $typst } = await getTypst();
-  const pdf = await $typst.pdf({ mainContent: source });
+  const pdf = await $typst.pdf({ mainContent: fixBasicResumeHeadings(source) });
   if (!pdf) throw new Error("Typst compiler returned no PDF output.");
   return pdf;
 }

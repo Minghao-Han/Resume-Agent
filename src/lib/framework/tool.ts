@@ -3,8 +3,11 @@ import { AppError } from "../errors";
 import { toJsonSchema } from "./jsonSchema";
 import type { LlmToolSpec } from "./types";
 
+/** Ends the current task when a tool or submission cannot proceed. */
+export class TaskFailure extends AppError {}
+
 export type ToolAccess = "read" | "write";
-export type ToolContext = { runId: string; taskIndex: number; input: unknown };
+export type ToolContext = { runId: string; taskIndex: number; skillName?: string; input: unknown };
 
 export interface Tool<I = unknown> {
   name: string;

@@ -90,7 +90,7 @@ function makeRequest(overrides: Partial<TaskRequest> = {}): TaskRequest {
     taskIndex: 1,
     title: "Look it up",
     skill,
-    systemPrompt: "You are a test agent.",
+    guidance: "You are a test agent.",
     instruction: "Find the answer.",
     input: { q: "x" },
     deps: [],
@@ -103,6 +103,42 @@ afterEach(() => {
 });
 
 describe("runTask", () => {
+  it("offers only referenced knowledge and reads it only when requested", async () => {
+    const readStyle = vi.fn().mockResolvedValue("Specific writing advice.");
+    const readOther = vi.fn().mockResolvedValue("Unrelated advice.");
+    const base = makeRequest();
+    const request: TaskRequest = {
+      ...base,
+      skill: { ...base.skill, references: ["style"] },
+      knowledge: new Map([
+        ["style", { kind: "knowledge", name: "style", description: "Writing style", readPrompt: readStyle }],
+        ["other", { kind: "knowledge", name: "other", description: "Unrelated guide", readPrompt: readOther }],
+      ]),
+    };
+    const submit = res({ toolCalls: [toolCall("submit_result", { answer: "ok" })] });
+    const withoutRead = scriptedLlm([submit]);
+    expect((await runTask(request, makeEnv(withoutRead).env)).status).toBe("succeeded");
+    expect(readStyle).not.toHaveBeenCalled();
+    expect(JSON.stringify(withoutRead.requests[0])).toContain("Writing style");
+    expect(JSON.stringify(withoutRead.requests[0])).not.toMatch(/Specific writing advice|Unrelated guide/);
+
+    const withRead = scriptedLlm([
+      res({ toolCalls: [toolCall("read_knowledge", { names: ["style"] })] }),
+      submit,
+    ]);
+    expect((await runTask(request, makeEnv(withRead).env)).status).toBe("succeeded");
+    expect(withRead.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: "## style\nSpecific writing advice." });
+    expect(readStyle).toHaveBeenCalledOnce();
+
+    const inline = scriptedLlm([submit]);
+    const withInlineGuides = { ...request, skill: { ...request.skill, inlineKnowledge: true } };
+    expect((await runTask(withInlineGuides, makeEnv(inline).env)).status).toBe("succeeded");
+    expect(inline.requests[0].messages[1].content).toContain("## style\nSpecific writing advice.");
+    expect(inline.requests[0].tools?.map((tool) => tool.name)).not.toContain("read_knowledge");
+    expect(readStyle).toHaveBeenCalledTimes(2);
+    expect(readOther).not.toHaveBeenCalled();
+  });
+
   it("runs a tool, then succeeds when a valid result is submitted", async () => {
     const llm = scriptedLlm([
       res({ text: "look it up", toolCalls: [toolCall("echo", { text: "a" })] }),
@@ -113,6 +149,11 @@ describe("runTask", () => {
     await env.bus.flush();
     expect(result).toMatchObject({ status: "succeeded", output: { answer: "a" }, steps: 2 });
     expect(events).toEqual(["TASK_STARTED", "AGENT_THINKING", "TOOL_INVOKED", "TOOL_OBSERVATION", "TASK_COMPLETED"]);
+    const [first, second] = llm.requests;
+    expect(first.messages[0].content).not.toContain("You are a test agent.");
+    expect(first.messages[1]).toMatchObject({ role: "user", content: expect.stringContaining("You are a test agent.") });
+    expect(second.messages.filter((message) => message.content.includes("You are a test agent."))).toEqual([first.messages[1]]);
+
   });
 
   it("refuses a tool outside the skill whitelist and lets the task continue", async () => {

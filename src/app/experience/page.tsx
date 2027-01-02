@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { cn } from "cn";
-import { AtSign, ChevronDown, Plus, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
+import { AtSign, BriefcaseBusiness, FolderOpen, ChevronDown, Plus, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { ChatPanel, type ChatMessage, type ChatPanelHandle, type MentionItem } from "@/components/ChatPanel";
 import { UNSAVED_CONFIRM, useConfirm } from "@/components/ConfirmDialog";
@@ -13,7 +13,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/apiClient";
@@ -23,7 +22,7 @@ import {
   applyDistillOutcome, CHAT_ACTIVITY, chatRequest, distillOutcome, EXTRACT_ACTIVITY, extractMessage, extractRequest,
   isExtractMessage, reduceDistillRunView, replyIndex, streamDistill, withChatMessage, type DistillRequest,
 } from "@/lib/experienceDistill";
-import { experienceName, highlightMentionLabel, STARQ_FIELDS, typeLabel, type ExperienceType } from "@/lib/experienceView";
+import { experienceIdentityFields, experienceName, highlightMentionLabel, STARQ_FIELDS, typeLabel, type ExperienceType } from "@/lib/experienceView";
 import type { WireEvent } from "@/lib/generationEvents";
 import { generateErrorOutcome } from "@/lib/generatePageView";
 import type { Translate } from "@/lib/i18n/translate";
@@ -32,19 +31,14 @@ import { initialRunView, type RunView } from "@/lib/runView";
 import { missingLabels } from "@/lib/settings/settingsView";
 import { useReportDirty } from "@/lib/unsavedChanges";
 
-type ExperienceSummary = {
+type Highlight = HighlightResult & { id?: string };
+
+type Experience = {
   id: string;
   title: string;
   org: string;
   type: ExperienceType;
   updatedAt: string;
-  /** The list endpoint sends the highlights too; the list only counts them. */
-  highlights?: unknown[];
-};
-
-type Highlight = HighlightResult & { id?: string };
-
-type Experience = Omit<ExperienceSummary, "highlights"> & {
   startDate: string;
   endDate: string;
   location: string;
@@ -81,7 +75,7 @@ const EMPTY: Experience = {
 
 export default function ExperiencePage() {
   // null while the list has not arrived yet.
-  const [list, setList] = useState<ExperienceSummary[] | null>(null);
+  const [list, setList] = useState<Experience[] | null>(null);
   const [listError, setListError] = useState<ErrorInfo | null>(null);
   const [current, setCurrent] = useState<Experience>(EMPTY);
   const [savedSnapshot, setSavedSnapshot] = useState<Experience>(EMPTY);
@@ -103,6 +97,7 @@ export default function ExperiencePage() {
   const draftRef = useRef(0);
   // Counts loads, so that only the latest one opened is shown.
   const loadRef = useRef(0);
+  const listLoadRef = useRef(0);
   const confirm = useConfirm();
   const t = useT();
 
@@ -113,36 +108,44 @@ export default function ExperiencePage() {
     return !isDirty || (await confirm(UNSAVED_CONFIRM));
   }
 
-  async function refreshList() {
-    try {
-      setList(await apiGet<ExperienceSummary[]>("/api/experiences"));
-      setListError(null);
-    } catch (err) {
-      setListError(caughtErrorInfo(err));
-    }
-  }
-
-  useEffect(() => {
-    refreshList();
-  }, []);
-
-  // Leaving the page stops reading the stream; the server finishes the run and drops the result.
-  useEffect(() => () => abortRef.current?.abort(), []);
-
   /** A turn's result belongs to the experience it was started for: switching away drops it. */
-  function stopReading() {
+  const stopReading = useCallback(() => {
     abortRef.current?.abort();
     setActivities({});
     setConfigMissing([]);
-  }
+  }, []);
 
-  function replaceDraft(next: Experience) {
+  const replaceDraft = useCallback((next: Experience) => {
     draftRef.current += 1;
     stopReading();
     setCurrent(next);
     setSavedSnapshot(next);
     setOpenCard(null);
-  }
+  }, [stopReading]);
+
+  const refreshList = useCallback(async (openFirst = false) => {
+    const request = ++listLoadRef.current;
+    const selection = loadRef.current;
+    try {
+      const experiences = await apiGet<Experience[]>("/api/experiences");
+      if (listLoadRef.current !== request) return;
+      if (openFirst && loadRef.current === selection) replaceDraft(experiences[0] ?? EMPTY);
+      setList(experiences);
+      setListError(null);
+    } catch (err) {
+      if (listLoadRef.current === request) setListError(caughtErrorInfo(err));
+    }
+  }, [replaceDraft]);
+
+  useEffect(() => {
+    void refreshList(true);
+    return () => {
+      listLoadRef.current += 1;
+    };
+  }, [refreshList]);
+
+  // Leaving the page stops reading the stream; the server finishes the run and drops the result.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   async function startNew() {
     if (!(await confirmDiscardIfDirty())) return;
@@ -307,6 +310,7 @@ export default function ExperiencePage() {
 
   async function deleteCurrent() {
     const target = current;
+    const selection = loadRef.current;
     if (!target.id) return;
     const confirmed = await confirm({
       title: t("experience.deleteConfirm.title", { name: experienceName(target, t) }),
@@ -322,9 +326,11 @@ export default function ExperiencePage() {
       toast.error(t("experience.toast.deleteFailed", { reason: caughtErrorText(t, err) }));
       return;
     }
-    loadRef.current += 1;
-    setLoadingId(null);
-    replaceDraft(EMPTY);
+    const remaining = list?.filter((item) => item.id !== target.id) ?? [];
+    setList(remaining);
+    if (loadRef.current === selection) {
+      replaceDraft(remaining[0] ?? EMPTY);
+    }
     toast.success(t("experience.toast.deleted", { name: experienceName(target, t) }));
     await refreshList();
   }
@@ -335,18 +341,18 @@ export default function ExperiencePage() {
   const [beforeLink, afterLink = ""] = t("chat.modelMissing.notice", { missing: missingLabels(t, configMissing), settings: "\n" }).split("\n");
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[15rem_minmax(0,1fr)_minmax(20rem,26rem)]">
-      <aside className="flex min-h-0 flex-col border-r">
+    <div className="grid h-full min-h-0 content-start overflow-auto xl:content-stretch xl:grid-cols-[13rem_minmax(0,1fr)_minmax(17rem,23rem)] xl:overflow-hidden">
+      <aside className="flex min-h-0 flex-col border-b xl:border-r xl:border-b-0">
         <div className="flex items-center justify-between p-4">
           <h1 className="font-display text-lg font-semibold">{t("experience.list.title")}</h1>
-          <Button size="sm" variant="outline" onClick={startNew}>
+          <Button size="sm" variant="outline" onClick={startNew} disabled={list === null}>
             <Plus /> {t("experience.list.new")}
           </Button>
         </div>
         {listError !== null && (
           <div className="mx-2 mb-2 rounded-md border border-destructive/40 p-3 text-sm">
             <p className="text-destructive">{t("experience.list.loadFailed", { reason: errorText(t, listError) })}</p>
-            <Button size="sm" variant="outline" className="mt-2" onClick={refreshList}>
+            <Button size="sm" variant="outline" className="mt-2" onClick={() => refreshList(list === null)}>
               {t("common.retry")}
             </Button>
           </div>
@@ -362,10 +368,12 @@ export default function ExperiencePage() {
           <p className="px-4 text-sm text-muted-foreground">{t("experience.list.empty")}</p>
         )}
         {list !== null && list.length > 0 && (
-          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+          <ul className="max-h-52 min-h-0 flex-1 divide-y overflow-y-auto px-3 pb-3 xl:max-h-none">
             {list.map((item) => {
               const selected = item.id === (loadingId ?? current.id);
-              const count = item.highlights?.length ?? 0;
+              const count = item.highlights.length;
+              const [primary, secondary] = experienceIdentityFields(item.type).map(({ key }) => item[key]);
+              const subtitle = primary && (secondary || (item.type === "intern" ? t("experience.list.noTitle") : ""));
               return (
                 <li key={item.id}>
                   <button
@@ -373,15 +381,14 @@ export default function ExperiencePage() {
                     onClick={() => loadExperience(item.id)}
                     aria-current={selected}
                     className={cn(
-                      "w-full rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
-                      selected && "bg-accent",
+                      "w-full border-l-2 border-transparent px-3 py-3 text-left text-sm transition-colors hover:bg-accent",
+                      selected && "border-primary bg-accent",
                     )}
                   >
-                    {/* Projects often have no organization: the title then takes the first line. */}
-                    <div className="truncate font-medium">{item.org || item.title || t("experience.unnamed")}</div>
-                    {item.org && <div className="truncate text-xs text-muted-foreground">{item.title || t("experience.list.noTitle")}</div>}
+                    <div className="truncate font-medium">{primary || secondary || t("experience.unnamed")}</div>
+                    {subtitle && <div className="truncate text-xs text-muted-foreground">{subtitle}</div>}
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Badge variant="outline" className="px-1.5 py-0 text-[10px]">{typeLabel(item.type, t)}</Badge>
+                      <span>{typeLabel(item.type, t)}</span><span aria-hidden>·</span>
                       {count > 0 ? t("experience.list.highlightCount", { count }) : t("experience.list.notDistilled")}
                     </div>
                   </button>
@@ -393,7 +400,7 @@ export default function ExperiencePage() {
       </aside>
 
       <section className="flex min-h-0 flex-col">
-        {loadingId !== null ? (
+        {list === null && listError !== null ? null : list === null || loadingId !== null ? (
           <div className="min-h-0 flex-1 space-y-6 p-6" aria-busy="true" aria-label={t("experience.form.loading")}>
             <div className="grid grid-cols-2 gap-3">
               <Skeleton className="h-9" />
@@ -406,35 +413,39 @@ export default function ExperiencePage() {
             <Skeleton className="h-20" />
           </div>
         ) : (
-          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-6">
+          <div className="min-h-0 flex-1 space-y-8 px-4 py-6 sm:px-6 xl:overflow-y-auto">
             <div className="grid grid-cols-6 gap-3">
-              <div className="col-span-3 space-y-1.5">
-                <Label htmlFor="exp-org">{t("experience.form.org")}</Label>
-                <Input id="exp-org" value={current.org} onChange={(e) => update({ org: e.target.value })} placeholder={t("experience.form.orgPlaceholder")} />
-              </div>
-              <div className="col-span-3 space-y-1.5">
-                <Label htmlFor="exp-title">{t("experience.form.title")}</Label>
-                <Input id="exp-title" value={current.title} onChange={(e) => update({ title: e.target.value })} placeholder={t("experience.form.titlePlaceholder")} />
-              </div>
-              <div className="col-span-1 space-y-1.5">
-                <Label htmlFor="exp-type">{t("experience.form.type")}</Label>
-                <Select value={current.type} onValueChange={(value) => update({ type: value as ExperienceType })}>
-                  <SelectTrigger id="exp-type" className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="intern">{typeLabel("intern", t)}</SelectItem>
-                    <SelectItem value="project">{typeLabel("project", t)}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="col-span-1 space-y-1.5">
+              <fieldset className="col-span-full mb-2">
+                <legend className="mb-2 text-sm font-medium">{t("experience.form.type")}</legend>
+                <div className="flex flex-wrap gap-1">
+                  {(["intern", "project"] as const).map((type) => {
+                    const Icon = type === "intern" ? BriefcaseBusiness : FolderOpen;
+                    return (
+                      <label key={type} className="cursor-pointer">
+                        <input type="radio" name="experience-type" value={type} checked={current.type === type} onChange={() => update({ type })} className="peer sr-only" />
+                        <span className="flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground peer-checked:border-primary peer-checked:bg-accent peer-checked:text-foreground peer-focus-visible:outline-2">
+                          <Icon className="size-4" />{typeLabel(type, t)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              {experienceIdentityFields(current.type).map(({ key, label }) => (
+                <div key={key} className="col-span-3 space-y-1.5">
+                  <Label htmlFor={`exp-${key}`}>{t(label)}</Label>
+                  <Input id={`exp-${key}`} value={current[key]} onChange={(e) => update({ [key]: e.target.value })} />
+                </div>
+              ))}
+              <div className="col-span-3 space-y-1.5 sm:col-span-2">
                 <Label htmlFor="exp-start">{t("experience.form.start")}</Label>
                 <Input id="exp-start" value={current.startDate} onChange={(e) => update({ startDate: e.target.value })} placeholder={t("experience.form.startPlaceholder")} />
               </div>
-              <div className="col-span-1 space-y-1.5">
+              <div className="col-span-3 space-y-1.5 sm:col-span-2">
                 <Label htmlFor="exp-end">{t("experience.form.end")}</Label>
                 <Input id="exp-end" value={current.endDate} onChange={(e) => update({ endDate: e.target.value })} placeholder={t("experience.form.endPlaceholder")} />
               </div>
-              <div className="col-span-3 space-y-1.5">
+              <div className="col-span-6 space-y-1.5 sm:col-span-2">
                 <Label htmlFor="exp-location">{t("experience.form.location")}</Label>
                 <Input id="exp-location" value={current.location} onChange={(e) => update({ location: e.target.value })} placeholder={t("experience.form.locationPlaceholder")} />
               </div>
@@ -464,7 +475,7 @@ export default function ExperiencePage() {
             </div>
 
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-lg font-semibold">{t("experience.highlights.title")}</h2>
                 <span className="text-sm text-muted-foreground">{t("experience.highlights.count", { count: current.highlights.length })}</span>
                 {missingNumbers > 0 && (
@@ -478,7 +489,7 @@ export default function ExperiencePage() {
               </div>
 
               {hasHighlights ? (
-                <div className="mt-3 space-y-3">
+                <div className="mt-3 divide-y border-y">
                   {current.highlights.map((h, i) => (
                     <HighlightCard
                       key={h.id ?? i}
@@ -493,7 +504,7 @@ export default function ExperiencePage() {
                   ))}
                 </div>
               ) : (
-                <div className="mt-3 rounded-lg border border-dashed p-8 text-center">
+                <div className="mt-3 border-t py-5">
                   <div className="font-medium">{t("experience.highlights.emptyTitle")}</div>
                   <p className="mt-1 text-sm text-muted-foreground">{t("experience.highlights.emptyHint")}</p>
                 </div>
@@ -502,7 +513,7 @@ export default function ExperiencePage() {
           </div>
         )}
 
-        <div className="flex shrink-0 items-center gap-3 border-t bg-card/60 px-6 py-3">
+        {list !== null && <div className="flex shrink-0 items-center gap-3 border-t bg-card/60 px-6 py-3">
           {current.id && (
             <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={deleteCurrent} disabled={saving || loadingId !== null}>
               <Trash2 /> {t("experience.footer.delete")}
@@ -511,13 +522,13 @@ export default function ExperiencePage() {
           <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
             {t(isDirty ? "experience.footer.dirty" : current.id ? "experience.footer.saved" : "experience.footer.fresh")}
           </span>
-          <Button onClick={save} disabled={saving || !isDirty || loadingId !== null}>
+          <Button variant={hasHighlights ? "default" : "outline"} onClick={save} disabled={saving || !isDirty || loadingId !== null}>
             {t(saving ? "experience.footer.saving" : "experience.footer.save")}
           </Button>
-        </div>
+        </div>}
       </section>
 
-      <aside className="flex min-h-0 flex-col border-l bg-muted/40">
+      <aside className="flex h-[32rem] min-h-0 flex-col border-t bg-muted/40 xl:h-auto xl:border-t-0 xl:border-l">
         <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
           <span className="font-medium">{t("experience.chat.title")}</span>
           {current.chatHistory.length > 0 && (
@@ -540,7 +551,7 @@ export default function ExperiencePage() {
             {afterLink}
           </p>
         )}
-        <ChatPanel
+        {list !== null && <ChatPanel
           ref={chatRef}
           className="min-h-0 flex-1"
           messages={current.chatHistory}
@@ -562,7 +573,7 @@ export default function ExperiencePage() {
           }}
           pending={<InlineActivity view={liveView} phrases={livePhrases} live />}
           scrollKey={liveView.lastSeq}
-        />
+        />}
       </aside>
     </div>
   );
@@ -607,8 +618,8 @@ function HighlightCard({
   }
 
   return (
-    <div className="rounded-lg border bg-card">
-      <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={bodyId} className="block w-full min-w-0 rounded-lg p-4 text-left">
+    <div className="min-w-0">
+      <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={bodyId} className="block w-full min-w-0 px-1 py-4 text-left hover:bg-muted">
         <div className="flex items-center gap-2">
           <span className="min-w-0 truncate font-medium">{highlight.title || t("experience.highlight.unnamed")}</span>
           {noNumber && <Badge variant="outline" className="border-warning/50 text-warning">{t("experience.highlight.noNumbers")}</Badge>}
@@ -620,7 +631,7 @@ function HighlightCard({
         {!open && <p className="mt-1 truncate text-sm text-muted-foreground">{highlight.resumeBullet || t("experience.highlight.noBullet")}</p>}
       </button>
       {open && (
-        <div id={bodyId} className="space-y-4 border-t p-4">
+        <div id={bodyId} className="space-y-4 pb-5">
           <div className="space-y-1.5">
             <Label htmlFor={`highlight-${index}-title`}>{t("experience.highlight.title")}</Label>
             <Input id={`highlight-${index}-title`} value={highlight.title} onChange={(e) => onChange({ title: e.target.value })} />

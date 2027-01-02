@@ -1,8 +1,9 @@
 # Workflow: generate a resume for a JD (resume-generation)
 
-The input of this run is `{ jdText, jdIsUrl, templateId }`: `jdText` is the job description (JD), `jdIsUrl` says whether it is a link, and `templateId` is the resume template used this time. Follow the steps below to generate a Typst resume tailored to this JD.
+Plan these five tasks with the specified direct dependencies. The application supplies each task with the materials it needs.
 
-1. **Analyse the JD**: get the JD (when the run input's `jdIsUrl` is true, `jdText` is a link and the web page is fetched; otherwise `jdText` itself is the JD text), and extract the target company, role, keywords and requirements.
-2. **Select highlights**: list the user's saved experiences with their highlight summaries, compare them with the JD analysis from step 1, and select the highlights this resume uses.
-3. **Generate the resume**: from the JD analysis of step 1 and the highlights selected in step 2, generate the complete Typst resume with the template given in the run input.
-4. **Review the resume**: check the Typst source generated in step 3 against the template given in the run input, and list where it does not follow the template.
+1. **Analyse the JD** (`analyze-jd`, depends on `[]`): read the submitted job description or link and extract the target company, role, keywords and requirements.
+2. **Select highlights** (`select-highlights`, depends on `[1]`): compare the saved highlights with the JD analysis and choose those relevant to the role.
+3. **Write the first draft** (`generate-resume`, depends on `[1, 2]`): write and compile a complete first draft using the template, profile, selected highlights and JD analysis. Submit its draft ID.
+4. **Fit the layout** (`fit-resume`, depends on `[3]`): inspect the current draft and compile diagnostics, make any necessary edits and select the final draft ID.
+5. **Review the resume** (`review-resume`, depends on `[4]`): check the selected final Typst source against the template and report any issues.

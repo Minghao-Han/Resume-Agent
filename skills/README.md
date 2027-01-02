@@ -4,14 +4,14 @@
 
 ## 目录是什么
 
-每个子目录是一个 skill,由 `skill.json`(配置)和 `SKILL.md`(正文,会原样成为模型的 system prompt)组成。按 `skill.json` 里的 `kind` 分四类:
+每个子目录是一个 skill,由 `skill.json`(配置)和 `SKILL.md`(正文,作为首轮 user 消息里的任务指导)组成。按 `skill.json` 里的 `kind` 分四类:
 
 | 类型 | 目录 | 作用 |
 |---|---|---|
 | planning | `planning` | 告诉模型怎样把一段自然语言流程拆成任务(plan)。 |
-| plan | `resume-generation` | 用自然语言写的"按 JD 生成简历"流程。`outputSkill` 指定由哪个 step skill 给出最终结果(`generate-resume`)。 |
-| step | `analyze-jd`、`select-highlights`、`generate-resume`、`review-resume`、`refine-resume`、`extract-highlights`、`assistant` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill;`assistant` 是助手抽屉(点导航栏的"助手"按钮打开)每一轮所跑的 skill。 |
-| knowledge | `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`、`star-q-extraction`、`resume-highlight-extraction` | 写作知识。step skill 在 `references` 里列出它们,正文会附在该 step skill 的 system prompt 后面。后两份(STAR-Q 拆分、找亮点与核实)只给 `extract-highlights` 用。 |
+| plan | `resume-generation` | 用自然语言写的"按 JD 生成简历"流程。`outputSkill` 指定由哪个 step skill 给出最终结果(`fit-resume`)。 |
+| step | `analyze-jd`、`select-highlights`、`generate-resume`、`fit-resume`、`review-resume`、`refine-resume`、`extract-highlights`、`assistant` | 具体执行一个任务:可用的工具、模型档位、最多步数、结果格式,以及固定的工具参数(`toolArgs`)。`refine-resume` 用于在生成后按用户的要求修改简历;`extract-highlights` 是经历页(`/experience`)每一轮提取或对话所跑的 skill;`assistant` 是助手抽屉(点导航栏的"助手"按钮打开)每一轮所跑的 skill。 |
+| knowledge | `resume-jd-reading`、`resume-bullet-writing`、`resume-typst-writing`、`resume-one-page-fitting`、`star-q-extraction`、`resume-highlight-extraction` | 写作知识。step skill 在 `references` 里列出可查条目。设置 `inlineKnowledge` 时正文随任务发给模型。其他情况由模型按需调用 `read_knowledge`。后两份(STAR-Q 拆分、找亮点与核实)只给 `extract-highlights` 用。 |
 
 **怎样改**:最简单的是点导航栏的"助手"按钮,在助手抽屉里用对话让它改(见下文「助手抽屉」);也可以手动改文件。安装版不要直接改这里的文件(升级时会被覆盖)。把要改的 skill 目录整个复制到数据目录(`RESUME_AGENT_DATA_DIR`)的 `skills/` 下再改;数据目录里的 skill 与内置 skill 同名时,数据目录里的那份生效。从源码运行且没有设置数据目录时,数据目录就是仓库根目录,直接改这里即可。
 
@@ -19,50 +19,29 @@
 
 改完不用重启,下次运行时生效。
 
-## 生成流程的四步
+## 生成流程的五步
 
-`resume-generation` 的流程是:分析 JD(`analyze-jd`,JD 是链接时先抓取网页)→ 选定亮点(`select-highlights`)→ 生成简历(`generate-resume`)→ 检查(`review-resume`)。
+`resume-generation` 的流程是:分析 JD(`analyze-jd`,JD 是链接时先抓取网页)→ 选定亮点(`select-highlights`)→ 撰写首稿(`generate-resume`)→ 排版(`fit-resume`)→ 检查(`review-resume`)。
 
-- **分析 JD**自己取 JD:输入是链接时调一次 `fetch_url`,是文本时不调工具。它先判断拿到的是不是一份真正的职位描述(不是登录或验证码页、"职位已关闭"页、职位列表、只有导航或 cookie 说明的页面);不是、抓取出错或 JD 为空时,它提交一个通不过结果格式的结果(`role` 为空),任务失败,后面的步骤都被跳过,页面显示一句固定的提示(链接:"无法读取该链接的内容,请改为直接粘贴 JD 文本。";空文本:"没有提供 JD 正文,请粘贴 JD 文本或链接。";其他文本:"无法从这段文字里识别出职位描述,请确认粘贴的是完整的 JD。")。模型调用本身出错时显示的是那条错误。以前单独有一步 `read-jd` 让模型把抓到的网页原样抄一遍再交给分析,实测一次就花了 7115 个输出 token、21 秒,已删除。
-
-- **选定亮点**自己调一次 `list_experiences`,拿到全部经历和亮点简介后按 JD 挑选。以前单独有一步 `survey-experiences` 把经历库原样抄一遍再交给下一步,白白花 token,已删除。
-- **生成简历**不再拿到整份经历库概要。只有编译后按篇幅要求页面填不满时,它才调用 `list_supplementary_highlights`(传入已经用在简历上的亮点 id,返回其余亮点的简介),再用 `get_highlights` 取回要补的亮点;其他情况不调用。`refine-resume` 也有这个工具,规则相同。
-- 以前生成后还有一项"关键词覆盖检查"(对照 JD 和亮点标签找简历没覆盖的关键词),已按 owner 的决定删除。
-- **检查**只看生成的 Typst 源码是否符合模板:导入和开头的设置是否保留、条目是否用模板自己的函数写、有没有模板里没有的样式、有没有残留模板里的示例内容、各节顺序是否与模板一致。它只取模板(`get_template`),不再取亮点和个人信息,也不核对事实。发现的问题附在对话里的说明后面。
-- `compile_document` 只在自动修正(比如把 `**粗体**` 改成 Typst 写法、给 `$` 加转义)真的改动了源码时才返回修正后的源码 `sanitizedSource`,否则不回传整份源码。
+- 应用先读取经历清单、个人资料和模板。
+- **分析 JD**读取职位描述。JD 为链接时，分析步骤调用网页读取工具。读取失败时提示粘贴正文。不符合要求的 JD 会终止后续步骤。
+- **选定亮点**用应用提供的经历简介和 JD 分析挑选素材。应用按选中的 ID 读取详细亮点，与模板和个人资料一起交给生成步骤。
+- **撰写首稿**按模板和已保存的 bullet 写作并编译，提交草稿 ID 和实际使用的亮点 ID。
+- **排版**使用标准模型，根据选定版本的源码和编译诊断调整篇幅和重叠问题。草稿偏短时可调用 `list_supplementary_highlights` 查询候补，最终提交所选版本及其亮点 ID。
+- **检查**对照应用提供的模板和生成后的源码，报告模板符合性问题。
+- 生成初稿时向 `compile_resume_draft` 提交完整 `source`。对话修改先用空参数载入当前简历。后续修改用草稿 ID、`file_path`、`old_string` 和 `new_string` 指定逐字替换。初稿编译可在本地尝试调整段距，最终提交草稿 ID。
 
 ## bullet 怎么产生,怎么换成从 STAR-Q 重写
 
-默认做法是**沿用已保存的 bullet**:`generate-resume` 和 `refine-resume` 只取回每个亮点的标题、已保存的 bullet(`resumeBullet`)、标签和技术栈,并按原文使用 bullet,只做贴近 JD 的轻微措辞调整。
+默认做法是**沿用已保存的 bullet**:`generate-resume` 使用已保存的 bullet(`resumeBullet`)和选材理由，`refine-resume` 按需读取标题、bullet、标签和技术栈。写作只做贴近 JD 的轻微措辞调整。
 
-要改成**根据 STAR-Q 内容重新撰写 bullet**,在 `generate-resume` 和 `refine-resume` 两个 skill 里各做两处修改:
+要改成**根据 STAR-Q 内容重新撰写 bullet**，把读取列改为 `title`、`situation`、`task`、`action`、`result`、`quantify`、`tags`、`skills`。初次生成的列在 `src/lib/agent/resumeWorkflow.ts` 中配置，对话修改的列在 `refine-resume/skill.json` 的 `toolArgs.get_highlights.fields` 中配置。同步修改两个 skill 的写作规则，让模型根据这些字段组织事实。
 
-1. `skill.json`:把 `toolArgs.get_highlights.fields` 改为
+## 怎么调整篇幅目标
 
-   ```json
-   ["title", "situation", "task", "action", "result", "quantify", "tags", "skills"]
-   ```
-
-2. `SKILL.md`:把正文里这一句(两个 skill 里一字不差)
-
-   ```
-   For each bullet, use the highlight's resumeBullet exactly as get_highlights returns it: the only change allowed is light rewording toward the JD's terms, and never add content that is not in resumeBullet.
-   ```
-
-   换成
-
-   ```
-   For each bullet, rewrite the highlight from the situation, task, action, result and quantify that get_highlights returns for it, bringing out the results and numbers relevant to the JD, and never add content that is not in situation, task, action, result or quantify.
-   ```
-
-两处要一起改:只改其中一处,模型会拿不到需要的内容,或拿到了却被要求不用。
-
-## 怎么关闭"压到一页"
-
-篇幅要求只写在 knowledge `resume-one-page-fitting` 里。两种做法任选其一:
-
-- 从 `generate-resume` 和 `refine-resume` 的 `skill.json` 的 `references` 里去掉 `"resume-one-page-fitting"`。去掉后能编译通过即算完成,不再检查页数和填充率。
-- 或者改写 `resume-one-page-fitting/SKILL.md` 开头的页数与填充率要求(目标是 `compile_document` 返回的 `pageCount` 为 1 且 `fillRatio` 不低于 0.9),例如改成两页。
+- 排版和对话修改共用 `resume-one-page-fitting/SKILL.md` 的指引。生成目标是一页且填充率达到 95%，或填充率达到 92% 且剩余行数不超过 4。对话修改保留 90% 的下限。
+- 达标且没有疑似重叠的首稿可跳过排版模型。修改生成目标时，同步更新 `src/lib/agent/resumeWorkflow.ts` 的自动验收条件。
+- 达到单页排版目标的草稿才会用于估算容量。其亮点数、估算行数、页数和填充率按资料库、模板 ID 和模板源码版本保存在本地。后续选材用这些指标估算篇幅。
 
 ## 经历提取(`extract-highlights`)怎么改
 
@@ -92,6 +71,6 @@
 
 ## 怎么改流程
 
-编辑 `resume-generation/SKILL.md` 里的自然语言步骤(增删步骤、改变顺序或说明)。下次生成时会自动重新规划;没有现成 skill 能完成的新步骤,由模型生成新的 step skill 放到 `generated/` 下。
+编辑 `resume-generation/SKILL.md` 可以调整任务说明。要改变内置的任务图，同时修改 `resume-generation/skill.json` 的 `taskGraph` 与应用中对应的输入和草稿交接。任务图或提示词变化后，应用会重新规划。
 
-注意:流程里必须保留一个由 `generate-resume` 完成的步骤,它的结果就是最终的简历。
+注意:内置流程将 `fit-resume` 选定的草稿交付为最终简历。

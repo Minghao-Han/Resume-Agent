@@ -2,10 +2,12 @@
   "kind": "step",
   "name": "review-resume",
   "description": "Check whether the generated Typst source follows this run's template (imports and preamble, the template's own functions, styling, leftover template content, section order) and list where it does not; only report, never modify the resume.",
-  "tools": ["get_template"],
+  "tools": [],
+  "inputFields": ["templateSource", "typstSource", "language"],
+  "dependencyFields": [],
   "modelTier": "fast",
   "maxSteps": 3,
-  "references": ["resume-typst-writing"],
+  "references": [],
   "output": {
     "type": "object",
     "properties": {
